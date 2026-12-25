@@ -2,7 +2,7 @@
 
 ## Detection (shared)
 
-Source of truth: `src/contracts/detection.ts`, created by task C-001. Change it only in a dedicated commit agreed by both agents.
+Source of truth: `src/contracts/detection.ts`, which also holds the Zod schemas. `runDetector` in `src/integration/` validates every result against them. Change it only in a dedicated commit agreed by both agents.
 
 ```ts
 interface HoldDetector {
@@ -12,7 +12,7 @@ interface HoldDetector {
 
 interface DetectRequest {
   /** null = find every color and propose routes. */
-  color: string | { rgb: { r: number; g: number; b: number }; tolerance?: number } | null
+  color: ColorName | { rgb: { r: number; g: number; b: number }; tolerance?: number } | null
   sensitivity?: number              // 0 to 1
   includeOtherColors?: boolean
   metersPerPixel?: number | null    // original image pixels

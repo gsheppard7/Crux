@@ -149,9 +149,12 @@ export function EditorCanvas({
     }
   }
 
-  useEffect(() => {
+  // Leaving the outline tool, by any route, discards the unfinished outline.
+  const [draftTool, setDraftTool] = useState(tool)
+  if (tool !== draftTool) {
+    setDraftTool(tool)
     if (tool !== 'outline') setDraft([])
-  }, [tool])
+  }
 
   const closeOutline = useCallback(() => {
     if (draft.length < 3) return

@@ -46,6 +46,17 @@ describe('App', () => {
     expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
   })
 
+  it('discards an unfinished outline when the tool changes', () => {
+    render(<App initialRoute={sample} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
+    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
+    fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+    expect(screen.getByTestId('outline-draft')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'v' })
+    fireEvent.keyDown(window, { key: 'o' })
+    expect(screen.queryByTestId('outline-draft')).not.toBeInTheDocument()
+  })
+
   it('drags a hold (one undo step) and resizes it with the handle', async () => {
     const route = sample()
     const hold = route.holds[2]

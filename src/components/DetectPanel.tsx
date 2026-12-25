@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import type { Hold, Route } from '../model/schema'
 import { NAMED_COLORS, type NamedColorName, type Rgb } from '../detect/color'
-import { detectHolds, type DetectResult } from '../detect/detect'
+import { classicalDetector } from '../integration/classicalDetector'
+import { detectionToHolds } from '../integration/detectionToHolds'
+import { loadImageData, runDetector } from '../integration/runDetector'
 import { Button, Field, Section, Toggle } from './form'
 
 export interface DetectPanelProps {
   route: Route
   /** Called after a successful run. Parent merges holds / floorV into the route. */
-  onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta?: DetectResult) => void
+  onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta?: { startHoldIds: string[]; finishHoldIds: string[] }) => void
   pickMode: boolean
   onRequestPick: () => void
   sampledColor: Rgb | null
@@ -45,8 +47,8 @@ export function DetectPanel({
     setSummary(null)
     setWarnings([])
     try {
-      const img = await loadImage(route.image.dataUrl)
-      const result = await detectHolds(img, {
+      const image = await loadImageData(route.image.dataUrl)
+      const result = await runDetector(classicalDetector, image, {
         color: sampledColor ? { rgb: sampledColor, tolerance: 18 } : named,
         sensitivity,
         includeOtherColors: includeOther,
@@ -54,14 +56,15 @@ export function DetectPanel({
         wallAngleDeg: route.wall.angleDeg,
       })
       setWarnings(result.warnings)
+      const { holds, startHoldIds, finishHoldIds } = detectionToHolds(result)
+      const inRoute = holds.filter((h) => h.inRoute).length
+      const { floorV } = result.wall
       setSummary(
-        `${result.stats.targetCount} route hold${result.stats.targetCount === 1 ? '' : 's'}` +
-          (result.stats.count > result.stats.targetCount
-            ? ` (+${result.stats.count - result.stats.targetCount} other)`
-            : '') +
-          (result.floorV != null ? ` · floor at v=${result.floorV.toFixed(2)}` : ''),
+        `${inRoute} route hold${inRoute === 1 ? '' : 's'}` +
+          (holds.length > inRoute ? ` (+${holds.length - inRoute} other)` : '') +
+          (floorV != null ? ` · floor at v=${floorV.toFixed(2)}` : ''),
       )
-      onApply(result.holds, result.floorV, replaceModel, result)
+      onApply(holds, floorV, replaceModel, { startHoldIds, finishHoldIds })
     } catch (e) {
       setWarnings([e instanceof Error ? e.message : 'Detection failed.'])
     } finally {
@@ -168,13 +171,4 @@ export function DetectPanel({
       )}
     </Section>
   )
-}
-
-function loadImage(src: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('Could not decode the route photo.'))
-    img.src = src
-  })
 }

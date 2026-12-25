@@ -6,9 +6,9 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 
 | ID | Agent | Priority | Status | Depends on | Complexity | Title |
 |---|---|---|---|---|---|---|
-| C-001 | Claude | P0 | READY | - | S | Green build, CI, detection contract |
-| C-002 | Claude | P0 | BLOCKED | C-001 | M | Search stopping and ranking |
-| C-003 | Claude | P0 | BLOCKED | C-001 | M | Data safety and stale-plan fixes |
+| C-001 | Claude | P0 | REVIEW | - | S | Green build, CI, detection contract |
+| C-002 | Claude | P0 | READY | C-001 | M | Search stopping and ranking |
+| C-003 | Claude | P0 | IN_PROGRESS | C-001 | M | Data safety and stale-plan fixes |
 | C-004 | Claude | P0 | BLOCKED | C-002 | M | More reach or flexibility must not break a climb |
 | C-005 | Claude | P1 | BLOCKED | C-002 | M | Continuous limb motion, one body geometry |
 | C-006 | Claude | P1 | BLOCKED | C-002 | M | Planner in a Web Worker |

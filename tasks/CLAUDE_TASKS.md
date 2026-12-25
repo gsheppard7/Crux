@@ -13,6 +13,7 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
   4. Add CI: `npm ci`, `npm run check`.
 - **Acceptance:** `npm run check` passes. Through the contract, holds, roles, and floor line match the old path.
 - **Tests:** schema accepts a valid result and rejects bad references; adapter equivalence on the synthetic wall.
+- **Result (2026-12-24):** typecheck, lint, tests, and build all pass. The contract path matches the direct path for a named color, an eyedropper color, other colors included, and no matches. CI has not run yet because nothing has been pushed.
 
 ## C-002: Search stopping and ranking
 - **Priority / complexity:** P0 / M. **Depends on:** C-001.

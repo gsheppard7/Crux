@@ -399,7 +399,6 @@ function radialOutline(
   const best: { x: number; y: number; r2: number }[] = []
   for (let i = 0; i < bins; i++) best.push({ x: cx, y: cy, r2: -1 })
   for (const p of pixels) {
-    const idx = p.y * W + p.x
     let edge = false
     for (let dy = -1; dy <= 1 && !edge; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
