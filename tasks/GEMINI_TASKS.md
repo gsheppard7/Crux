@@ -15,6 +15,7 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
   4. Record the current detector's baseline, giving it the correct color.
 - **Acceptance:** one command reports precision, recall, and F1 at IoU 0.5, mean mask IoU, type accuracy, route-membership F1, and time per photo. Two runs give identical numbers.
 - **Tests:** metrics on small hand-made cases, including no detections and duplicates.
+- **Progress (branch `gemini/eval-harness`):** Evaluation harness, Zod label/manifest schemas, gym-split leak checker, deterministic table formatter (`src/detect/metrics.ts`), `classical-v0` `HoldDetector` adapter (`src/detect/legacyDetector.ts`), unit tests (`src/detect/metrics.test.ts`), dataset spec (`datasets/gym/`), and manifest validator CLI (`tools/cv/eval.mjs`) are complete. Real-photo baseline numbers remain `BLOCKED` on `PHOTOS` (no synthetic scores reported as real accuracy).
 
 ## G-002: Dataset, model, and license research
 - **Priority / complexity:** P0 / S. **Depends on:** nothing. **Start here.**
