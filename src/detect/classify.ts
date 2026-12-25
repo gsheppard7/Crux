@@ -1,7 +1,21 @@
 import type { Hold, HoldType } from '../model/schema'
 import { createHold } from '../model/route'
-import { DEFAULT_DEPTH_CM } from '../planner/grip'
 import type { SegmentComponent } from './segment'
+
+/** Coarse default hold depths (cm) for legacy UI callers; detectors do not emit depth. */
+const DEFAULT_DEPTH_CM: Record<HoldType, number> = {
+  jug: 7,
+  edge: 3,
+  crimp: 2,
+  sloper: 6,
+  pinch: 5,
+  pocket: 4,
+  undercling: 4,
+  sidepull: 4,
+  volume: 25,
+  'foot-chip': 2,
+  unknown: 4,
+}
 
 export interface ClassifyOptions {
   /** Image pixel width of the *original* photo. */
