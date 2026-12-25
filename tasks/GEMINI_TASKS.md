@@ -23,6 +23,7 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
 - **Steps:** survey climbing-hold datasets and segmentation models that can run in a browser. For each: license for code, weights, and data; size; reported accuracy; browser runtime support, including iPhone Safari. Link every claim to its source.
 - **Acceptance:** a ranked shortlist, a clear commercial-use status for each entry, one recommendation with a fallback, and an estimate of how many labeled photos are needed.
 - **Tests:** none (document).
+- **Result:** Documented commercial-use audit and ranked shortlist in `docs/CV_RESEARCH.md` (branch `gemini/cv-research`). Recommends `RTMDet-Ins-tiny` (Apache 2.0, ~6–8 MB INT8 / ~10–11 MB FP16 ONNX) via `onnxruntime-web` (MIT, WASM SIMD baseline on iPhone Safari) with `RF-DETR-Seg-Nano` (Apache 2.0) as accuracy fallback and G-003 as runtime fallback; flags Ultralytics YOLOv8/11/26, FastSAM, YOLOv9/v10, YOLO-NAS pretrained weights, and GPL-3.0 repo code as AVOID. Estimates ~1,000–2,000 cleared images (including 200–400 Crux-domain photos) for G-004 and ~300–500 crops/class for G-006. G-004 remains BLOCKED on G-001.
 
 ## G-003: Better classical detector, route proposals
 - **Priority / complexity:** P1 / M. **Depends on:** G-001.
