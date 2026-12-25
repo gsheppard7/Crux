@@ -9,7 +9,7 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-001 | Claude | P0 | DONE | - | S | Green build, CI, detection contract |
 | C-002 | Claude | P0 | DONE | C-001 | M | Search stopping and ranking |
 | C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
-| C-004 | Claude | P0 | REVIEW | C-002 | M | More reach or flexibility must not break a climb |
+| C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
 | C-005 | Claude | P1 | READY | C-002 | M | Continuous limb motion, one body geometry |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
 | C-007 | Claude | P1 | READY | C-003 | L | Mobile-first shell |
