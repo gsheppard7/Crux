@@ -5,6 +5,7 @@ import {
   aspectRatioMismatch,
   createEmptyRoute,
   getHold,
+  mergeDetected,
   duplicateHold,
   removeHold,
   replaceImage,
@@ -15,7 +16,6 @@ import {
   updateHold,
   validateRoute,
   setSession,
-  setWall,
 } from './model/route'
 import { sessionFromParts } from './model/session'
 import type { PlanResult } from './planner/types'
@@ -53,7 +53,7 @@ const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled rou
 
 export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const editor = useRouteEditor(initialRoute)
-  const { route, apply, replace } = editor
+  const { route, apply, amend, replace } = editor
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [layout, setLayout] = useState<Layout>('2d')
@@ -119,14 +119,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   const persistSession = useCallback(
     (plan: PlanResult | null, betaIndex: number, stamp: string, c: ClimberProfile, color: string) => {
-      apply((r) =>
-        setSession(
-          r,
-          sessionFromParts(c, color, plan, betaIndex, stamp),
-        ),
-      )
+      amend((r) => setSession(r, sessionFromParts(c, color, plan, betaIndex, stamp)))
     },
-    [apply],
+    [amend],
   )
 
   const handlePlanSaved = useCallback(
@@ -138,7 +133,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   const saveClimbNow = useCallback(async () => {
     if (routeForSave.session !== route.session) {
-      apply(() => routeForSave)
+      amend((r) => setSession(r, routeForSave.session))
     }
     try {
       await saveClimb(routeForSave)
@@ -150,7 +145,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     } catch (e) {
       setToast({ message: (e as Error).message || 'Save failed', tone: 'error' })
     }
-  }, [route, routeForSave, apply])
+  }, [route, routeForSave, amend])
 
   const loadRoute = useCallback(
     (next: Route, message: string) => {
@@ -172,17 +167,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   const applyDetected = useCallback(
     (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta?: { startHoldIds: string[]; finishHoldIds: string[] }) => {
-      apply((r) => {
-        const kept = replaceModelHolds ? r.holds.filter((h) => h.source !== 'model') : r.holds
-        let next: Route = {
-          ...r,
-          holds: [...kept, ...holds],
-          startHoldIds: meta?.startHoldIds?.length ? meta.startHoldIds : r.startHoldIds,
-          finishHoldIds: meta?.finishHoldIds?.length ? meta.finishHoldIds : r.finishHoldIds,
-        }
-        if (floorV != null) next = setWall(next, { floorV })
-        return next
-      })
+      const found = { holds, floorV, startHoldIds: meta?.startHoldIds ?? [], finishHoldIds: meta?.finishHoldIds ?? [] }
+      apply((r) => mergeDetected(r, found, replaceModelHolds))
       setToast({ message: `Detected ${holds.length} hold${holds.length === 1 ? '' : 's'} — adjust as needed`, tone: 'ok' })
     },
     [apply],

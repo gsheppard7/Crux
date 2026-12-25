@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRedo, canUndo, commit, createHistory, HISTORY_LIMIT, redo, undo } from './history'
+import { amend, canRedo, canUndo, commit, createHistory, HISTORY_LIMIT, redo, undo } from './history'
 
 describe('history', () => {
   it('undoes and redoes', () => {
@@ -15,6 +15,16 @@ describe('history', () => {
     h = redo(h)
     expect(h.present).toBe(2)
     expect(canRedo(h)).toBe(true)
+  })
+
+  it('amends the present without an undo step or losing redo', () => {
+    let h = createHistory(1)
+    h = commit(h, 2, { now: 0 })
+    h = undo(h)
+    h = amend(h, 10)
+    expect(h.present).toBe(10)
+    expect(canUndo(h)).toBe(false)
+    expect(redo(h).present).toBe(2)
   })
 
   it('a new commit clears the redo stack', () => {

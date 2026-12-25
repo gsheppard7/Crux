@@ -36,6 +36,11 @@ export function commit<T>(
   return { past, present: next, future: [], lastKey: key, lastAt: now }
 }
 
+/** Update the present without an undo step, for data the user did not edit. */
+export function amend<T>(h: History<T>, next: T): History<T> {
+  return Object.is(next, h.present) ? h : { ...h, present: next }
+}
+
 /** Replace the whole history (e.g. on load) without an undo step. */
 export function reset<T>(present: T): History<T> {
   return createHistory(present)

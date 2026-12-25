@@ -209,6 +209,33 @@ export function toggleInRoute(route: Route, id: string): Route {
   return hold ? updateHold(route, id, { inRoute: !hold.inRoute }) : route
 }
 
+export interface DetectedHolds {
+  holds: Hold[]
+  startHoldIds: string[]
+  finishHoldIds: string[]
+  /** Null keeps the current floor line. */
+  floorV: number | null
+}
+
+/**
+ * Add detected holds, optionally replacing earlier detected ones. Start and
+ * finish keep their current holds when the detector suggests none, except
+ * those that were just replaced.
+ */
+export function mergeDetected(route: Route, found: DetectedHolds, replacePrevious: boolean): Route {
+  const kept = replacePrevious ? route.holds.filter((h) => h.source !== 'model') : route.holds
+  const holds = [...kept, ...found.holds]
+  const ids = new Set(holds.map((h) => h.id))
+  const pick = (suggested: string[], current: string[]) => (suggested.length > 0 ? suggested : current).filter((id) => ids.has(id))
+  const next: Route = {
+    ...route,
+    holds,
+    startHoldIds: pick(found.startHoldIds, route.startHoldIds),
+    finishHoldIds: pick(found.finishHoldIds, route.finishHoldIds),
+  }
+  return found.floorV === null ? next : setWall(next, { floorV: found.floorV })
+}
+
 export function setWall(route: Route, patch: Partial<Wall>): Route {
   const wall = { ...route.wall, ...patch }
   wall.angleDeg = clamp(wall.angleDeg, -45, 90)

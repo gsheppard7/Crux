@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { Route } from '../model/schema'
-import { canRedo, canUndo, commit, createHistory, redo, undo, type History } from '../model/history'
+import { amend, canRedo, canUndo, commit, createHistory, redo, undo, type History } from '../model/history'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 import { loadDefaultSample } from '../samples/sampleRoutes'
 
@@ -14,8 +14,18 @@ export interface CommitOptions {
 type Action =
   | { type: 'commit'; route: Route; opts?: CommitOptions }
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
+  | { type: 'amend'; fn: (r: Route) => Route }
   | { type: 'undo' }
   | { type: 'redo' }
+
+/**
+ * The saved plan and climber are not edits, so undo and redo leave them alone.
+ * A plan that no longer fits the restored route is flagged as stale instead.
+ */
+function keepSession(from: History<Route>, to: History<Route>): History<Route> {
+  if (from.present.id !== to.present.id) return to
+  return amend(to, { ...to.present, session: from.present.session })
+}
 
 function reducer(state: History<Route>, action: Action): History<Route> {
   switch (action.type) {
@@ -23,10 +33,12 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return commit(state, action.route, action.opts)
     case 'apply':
       return commit(state, action.fn(state.present), action.opts)
+    case 'amend':
+      return amend(state, action.fn(state.present))
     case 'undo':
-      return undo(state)
+      return keepSession(state, undo(state))
     case 'redo':
-      return redo(state)
+      return keepSession(state, redo(state))
   }
 }
 
@@ -75,6 +87,7 @@ export function useRouteEditor(initial?: () => Route) {
   const apply = useCallback((fn: (r: Route) => Route, opts?: CommitOptions) => {
     dispatch({ type: 'apply', fn, opts })
   }, [])
+  const amendRoute = useCallback((fn: (r: Route) => Route) => dispatch({ type: 'amend', fn }), [])
   const replace = useCallback((next: Route) => dispatch({ type: 'commit', route: next }), [])
   const doUndo = useCallback(() => dispatch({ type: 'undo' }), [])
   const doRedo = useCallback(() => dispatch({ type: 'redo' }), [])
@@ -83,6 +96,7 @@ export function useRouteEditor(initial?: () => Route) {
     () => ({
       route,
       apply,
+      amend: amendRoute,
       replace,
       undo: doUndo,
       redo: doRedo,
@@ -90,7 +104,7 @@ export function useRouteEditor(initial?: () => Route) {
       canRedo: canRedo(history),
       draftStatus,
     }),
-    [route, apply, replace, doUndo, doRedo, history, draftStatus],
+    [route, apply, amendRoute, replace, doUndo, doRedo, history, draftStatus],
   )
 }
 

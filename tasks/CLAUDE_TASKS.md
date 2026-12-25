@@ -35,6 +35,7 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
   4. Resolve `holdId@patch` references with `holdIdOf` in titles.
 - **Acceptance:** re-detecting with zero matches leaves a route that reloads. Any planner-relevant edit marks the plan stale. Undo after planning undoes the last edit. Volume-side moves name the hold.
 - **Tests:** one regression test per defect.
+- **Result (2026-12-24):** all four defects fixed, each with a regression test. Undo and redo now keep the saved plan and mark it stale if the route no longer matches. Plans saved before this change show the re-run notice once, because the stamp format changed.
 
 ## C-004: More reach or flexibility must not break a climb
 - **Priority / complexity:** P0 / M. **Depends on:** C-002.

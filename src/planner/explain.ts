@@ -1,4 +1,5 @@
 import { HOLD_TYPE_LABELS } from '../ui/theme'
+import { holdIdOf } from './patches'
 import type { Contacts, FootContact, Limb, MoveKind, PlannerContext, PlannerHold, Pose, StanceId, Statics } from './types'
 
 export const LIMB_NAMES: Record<Limb, string> = { LH: 'left hand', RH: 'right hand', LF: 'left foot', RF: 'right foot' }
@@ -112,15 +113,15 @@ export function describeMove(m: MoveDescriptionInput): { title: string; detail: 
   const caveats: string[] = []
 
   if (kind === 'start' || !limb) {
-    const lh = ctx.byId.get(contacts.LH ?? '')
-    const rh = ctx.byId.get(contacts.RH ?? '')
-    const title = contacts.LH === contacts.RH ? `Start matched on ${holdName(lh)}` : `Start: left hand ${holdName(lh)}, right hand ${holdName(rh)}`
+    const lh = ctx.byId.get(holdIdOf(contacts.LH) ?? '')
+    const rh = ctx.byId.get(holdIdOf(contacts.RH) ?? '')
+    const title = lh === rh ? `Start matched on ${holdName(lh)}` : `Start: left hand ${holdName(lh)}, right hand ${holdName(rh)}`
     detail.push(feetSummary(contacts, ctx))
     detail.push(`Hands carry ~${Math.round(m.statics.handShare * 100)}% of your weight; grip effort ${Math.round(m.statics.uMax * 100)}% (${effortLabel(m.statics.uMax)}).`)
     return { title, detail, caveats }
   }
 
-  const target = limb === 'LH' || limb === 'RH' ? contacts[limb] : null
+  const target = limb === 'LH' || limb === 'RH' ? holdIdOf(contacts[limb]) : null
   const hold = target ? ctx.byId.get(target) : undefined
   const foot = limb === 'LF' || limb === 'RF' ? contacts[limb] : null
   const footHold = foot && foot.kind === 'hold' ? ctx.byId.get(foot.id) : undefined

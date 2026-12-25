@@ -1,0 +1,57 @@
+import type { ClimberProfile } from '../climber/profile'
+import type { Route } from '../model/schema'
+
+/** 53-bit string hash (cyrb53). Detects edits; not for security. */
+function hash(text: string): string {
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    a = Math.imul(a ^ c, 2654435761)
+    b = Math.imul(b ^ c, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
+}
+
+/**
+ * Identifies the inputs a plan was made from, so an outdated plan can be
+ * flagged. Covers everything `planBeta` reads, plus hold labels, which appear
+ * in move titles. Leaves out what cannot change a plan: names, notes, colors,
+ * outlines, and the photo itself.
+ */
+export function planStamp(route: Route, profile: ClimberProfile): string {
+  const holds = route.holds.map((h) => [
+    h.id,
+    h.label,
+    h.u,
+    h.v,
+    h.radius,
+    h.type,
+    h.facingDeg,
+    h.inRoute,
+    h.allowHand,
+    h.allowFoot,
+    h.difficulty,
+    h.depthCm,
+    h.confidence,
+    h.source,
+    h.patches,
+  ])
+  const { name: _name, version: _version, ...body } = profile
+  const climber = Object.entries(body).sort(([a], [b]) => (a < b ? -1 : 1))
+  const { angleDeg, metersPerPixel, scaleSource, floorV } = route.wall
+  return `v2:${hash(
+    JSON.stringify([
+      route.id,
+      [route.image.width, route.image.height],
+      [angleDeg, metersPerPixel, scaleSource, floorV],
+      route.footRule,
+      route.startHoldIds,
+      route.finishHoldIds,
+      holds,
+      climber,
+    ]),
+  )}`
+}

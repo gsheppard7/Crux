@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
 import { planBeta, type PlanOptions } from '../planner/search'
+import { planStamp } from '../planner/stamp'
 import type { Beta, BetaStep, PlanResult } from '../planner/types'
 import type { Route } from '../model/schema'
 import { usePlayback } from '../state/usePlayback'
@@ -11,10 +12,6 @@ export interface BetaPlayback {
   beta: Beta | null
   time: number
   ctx: ReturnType<typeof buildContext> | null
-}
-
-function computeRouteStamp(route: Route, profile: ClimberProfile) {
-  return `${route.id}|${route.updatedAt}|${route.holds.length}|${route.wall.angleDeg}|${profile.name}|${profile.heightM}`
 }
 
 export function BetaPanel({
@@ -42,7 +39,7 @@ export function BetaPanel({
   const [betaIndex, setBetaIndex] = useState(initialBetaIndex)
   const [speed, setSpeed] = useState(1)
   const [savedStamp, setSavedStamp] = useState(sessionStamp)
-  const stamp = computeRouteStamp(route, profile)
+  const stamp = useMemo(() => planStamp(route, profile), [route, profile])
   const betas = result?.ok ? result.betas : result?.partial ? [result.partial] : []
   const beta = betas[Math.min(betaIndex, Math.max(0, betas.length - 1))] ?? null
   const stale = result !== null && savedStamp !== stamp

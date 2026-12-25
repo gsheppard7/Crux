@@ -6,6 +6,7 @@ import {
   holdRole,
   holdsByHeight,
   MAX_HOLD_RADIUS,
+  mergeDetected,
   duplicateHold,
   moveHold,
   nextHoldLabel,
@@ -19,6 +20,7 @@ import {
   validateRoute,
 } from './route'
 import type { Route } from './schema'
+import { parseRouteJson, serializeRoute } from './serialize'
 
 const image = { name: 'wall.jpg', width: 1000, height: 1500, dataUrl: null }
 
@@ -149,5 +151,32 @@ describe('semantic validation', () => {
     r = toggleFinish(toggleStart(r, 'a'), 'b')
     r = setWall(r, { scaleSource: 'wall-width' })
     expect(validateRoute(r).filter((i) => i.level !== 'info')).toEqual([])
+  })
+})
+
+describe('merging detected holds', () => {
+  const none = { holds: [], startHoldIds: [], finishHoldIds: [], floorV: null }
+  const detected = (id: string) => createHold({ id, u: 0.5, v: 0.5, source: 'model' })
+  const route = (): Route => ({
+    ...routeWith(createHold({ id: 'mine', u: 0.2, v: 0.8 }), detected('old')),
+    startHoldIds: ['mine', 'old'],
+    finishHoldIds: ['old'],
+  })
+
+  it('leaves a route that reloads when detection finds nothing', () => {
+    const next = mergeDetected(route(), none, true)
+    expect(next.holds.map((h) => h.id)).toEqual(['mine'])
+    expect(next.startHoldIds).toEqual(['mine'])
+    expect(next.finishHoldIds).toEqual([])
+    expect(parseRouteJson(serializeRoute(next)).ok).toBe(true)
+  })
+
+  it('uses suggested start, finish, and floor, and can keep earlier detections', () => {
+    const found = { holds: [detected('new')], startHoldIds: [], finishHoldIds: ['new'], floorV: 0.9 }
+    const next = mergeDetected(route(), found, false)
+    expect(next.holds.map((h) => h.id)).toEqual(['mine', 'old', 'new'])
+    expect(next.startHoldIds).toEqual(['mine', 'old'])
+    expect(next.finishHoldIds).toEqual(['new'])
+    expect(next.wall.floorV).toBe(0.9)
   })
 })
