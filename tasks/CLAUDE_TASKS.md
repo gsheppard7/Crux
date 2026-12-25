@@ -23,6 +23,17 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** replace the depth rule with a cost rule. Keep expanding while a frontier node costs less than the best goal, within `maxDepth` and the time limit.
 - **Acceptance:** V1 effort < 0.6 for the default climber. Effort never rises on the V1 sample as finger strength goes 0.1, 0.5, 1.0. Timings reported before and after.
 - **Tests:** both rules above as unit tests; existing planner tests still pass.
+- **Result (2026-12-24):** done, with quality tests in `src/planner/quality.test.ts`. Development Mac, one run each, nothing else running:
+
+  | Case | Effort before | Effort after | Time before | Time after |
+  |---|---|---|---|---|
+  | V1, default climber, all strategies | 1.16 | 0.42 | 1745 ms | 1755 ms |
+  | V1, finger strength 0.7 | 0.97 | 0.35 | 756 ms | 832 ms |
+  | V1, finger strength 1.0 | 0.77 | 0.28 | 746 ms | 813 ms |
+  | V4, default climber, all strategies | 1.13 | 1.13 | 1702 ms | 1724 ms |
+  | 30 holds, synthetic | 0.58 | 0.58 | 8.0 s (limit) | 8.0 s (limit) |
+
+  No benchmark route got a costlier best beta. V4 is unchanged; see C-004.
 
 ## C-003: Data safety and stale-plan fixes
 - **Priority / complexity:** P0 / M. **Depends on:** C-001.
@@ -35,13 +46,13 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
   4. Resolve `holdId@patch` references with `holdIdOf` in titles.
 - **Acceptance:** re-detecting with zero matches leaves a route that reloads. Any planner-relevant edit marks the plan stale. Undo after planning undoes the last edit. Volume-side moves name the hold.
 - **Tests:** one regression test per defect.
-- **Result (2026-12-24):** all four defects fixed, each with a regression test. Undo and redo now keep the saved plan and mark it stale if the route no longer matches. Plans saved before this change show the re-run notice once, because the stamp format changed.
+- **Result (2026-12-24):** all four defects fixed, each with a regression test. Undo and redo now keep the saved plan and mark it stale if the route no longer matches. Plans saved before this change show the re-run notice once, because the stamp format changed. The avatar is hidden while a plan is stale, because it was being drawn off its holds.
 
 ## C-004: More reach or flexibility must not break a climb
 - **Priority / complexity:** P0 / M. **Depends on:** C-002.
 - **Objective:** a more capable climber never loses a solvable route.
 - **Files:** `src/planner/body.ts` (`solvePose`, `poseCost`, `evaluateStatics`), `src/planner/search.ts` (`tryMove`, `tryDeadpoint`, `stanceList`).
-- **Problem:** the V4 sample fails with +15 cm wingspan, flexibility 1, or core 0. The +15 cm search dies at hold b7 with "deadpoint too hard to catch" after about 520 expansions; a wider beam does not help. Cause not yet traced.
+- **Problem:** the V4 sample fails with +15 cm wingspan, flexibility 1, or core 0. The +15 cm search dies at hold b7 with "deadpoint too hard to catch" after about 520 expansions; a wider beam does not help. Cause not yet traced. The C-002 benchmark found more V4 cases, unchanged by that fix: it fails for a 1.55 m climber and at finger strength 0.1 and 0.3, and effort rises from 1.14 to 1.18 as finger strength goes from 0.7 to 1.0.
 - **Steps:** log every rejected move from the last frontier. Fix the gate or pose optimum responsible. Prefer continuous costs to hard cutoffs. Do not raise limits just to pass.
 - **Acceptance:** both samples solve with +15 cm wingspan and with flexibility 1. Core 0 may fail, but must name a believable reason.
 - **Tests:** a monotonicity table over wingspan, flexibility, finger strength, core, and power on both samples.

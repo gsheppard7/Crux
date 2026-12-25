@@ -861,34 +861,39 @@ export class Planner {
     return { nodes: starts.slice(0, 4), problems }
   }
 
+  /**
+   * Beam search, one move per level. The first sequence to reach the finish is
+   * often a short, strenuous one, so the search goes on while an unfinished
+   * sequence still costs less than the best finished one.
+   */
   search(penalty: Map<string, number>, deadline: number): { goal: Node | null; best: Node | null } {
     const { nodes } = this.startNodes()
     let frontier = nodes
     const bestG = new Map<string, number>()
-    const goals: Node[] = []
-    let firstGoalDepth = Infinity
+    let goal: Node | null = null
+    const offerGoal = (n: Node) => {
+      if (!goal || n.g < goal.g || (n.g === goal.g && n.key < goal.key)) goal = n
+    }
+    const goalCost = () => goal?.g ?? Infinity
     let best: Node | null = nodes[0] ?? null
     const progress = (n: Node) => -n.h
     for (const n of nodes) {
-      if (this.isGoal(n.contacts)) {
-        goals.push(n)
-        firstGoalDepth = -1
-      }
+      if (this.isGoal(n.contacts)) offerGoal(n)
       bestG.set(n.key, n.g)
     }
     for (let depth = 0; depth < this.opts.maxDepth && frontier.length > 0; depth++) {
-      if (goals.length > 0 && depth > firstGoalDepth + 2) break
       if (Date.now() > deadline) break
       const next = new Map<string, Node>()
       for (const node of frontier) {
+        if (node.g >= goalCost()) continue
         this.expanded++
         const consider = (child: Node | string) => {
           if (typeof child === 'string') return
           if (this.isGoal(child.contacts)) {
-            goals.push(child)
-            firstGoalDepth = Math.min(firstGoalDepth, depth)
+            offerGoal(child)
             return
           }
+          if (child.g >= goalCost()) return
           if ((bestG.get(child.key) ?? Infinity) <= child.g) return
           bestG.set(child.key, child.g)
           const prev = next.get(child.key)
@@ -907,6 +912,7 @@ export class Planner {
       frontier = []
       for (const n of [...next.values()].sort((a, b) => a.g + a.h - (b.g + b.h) || a.key.localeCompare(b.key))) {
         if (frontier.length >= this.opts.beamWidth) break
+        if (n.g >= goalCost()) continue
         const hk = `${holdIdOf(n.contacts.LH)}|${holdIdOf(n.contacts.RH)}`
         const count = perHands.get(hk) ?? 0
         if (count >= this.opts.perHandPair) continue
@@ -914,8 +920,7 @@ export class Planner {
         frontier.push(n)
       }
     }
-    goals.sort((a, b) => a.g - b.g || a.key.localeCompare(b.key))
-    return { goal: goals[0] ?? null, best }
+    return { goal, best }
   }
 
   /** Why can't we progress from this node? Reasons for the nearest hand holds that lead toward the finish. */

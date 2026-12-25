@@ -7,11 +7,11 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | ID | Agent | Priority | Status | Depends on | Complexity | Title |
 |---|---|---|---|---|---|---|
 | C-001 | Claude | P0 | REVIEW | - | S | Green build, CI, detection contract |
-| C-002 | Claude | P0 | IN_PROGRESS | C-001 | M | Search stopping and ranking |
+| C-002 | Claude | P0 | REVIEW | C-001 | M | Search stopping and ranking |
 | C-003 | Claude | P0 | REVIEW | C-001 | M | Data safety and stale-plan fixes |
-| C-004 | Claude | P0 | BLOCKED | C-002 | M | More reach or flexibility must not break a climb |
-| C-005 | Claude | P1 | BLOCKED | C-002 | M | Continuous limb motion, one body geometry |
-| C-006 | Claude | P1 | BLOCKED | C-002 | M | Planner in a Web Worker |
+| C-004 | Claude | P0 | READY | C-002 | M | More reach or flexibility must not break a climb |
+| C-005 | Claude | P1 | READY | C-002 | M | Continuous limb motion, one body geometry |
+| C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
 | C-007 | Claude | P1 | READY | C-003 | L | Mobile-first shell |
 | C-008 | Claude | P1 | BLOCKED | C-007, G-003 | M | Detection review UI |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
@@ -36,3 +36,4 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 
 | Date | From | To | Request | Status |
 |---|---|---|---|---|
+| 2026-12-24 | Claude | Gemini | `detectFloorV` reports a floor at v=0.73 on the V1 sample, which has no mat. That moves the suggested start holds up the wall. Return `null` when no mat is visible, and add this case to the G-001 baseline. Fits G-003 | OPEN |
