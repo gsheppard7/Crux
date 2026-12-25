@@ -15,7 +15,10 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
   4. Record the current detector's baseline, giving it the correct color.
 - **Acceptance:** one command reports precision, recall, and F1 at IoU 0.5, mean mask IoU, type accuracy, route-membership F1, and time per photo. Two runs give identical numbers.
 - **Tests:** metrics on small hand-made cases, including no detections and duplicates.
-- **Progress (branch `gemini/eval-harness`):** Evaluation harness, Zod label/manifest schemas, gym-split leak checker, deterministic table formatter (`src/detect/metrics.ts`), `classical-v0` `HoldDetector` adapter (`src/detect/legacyDetector.ts`), unit tests (`src/detect/metrics.test.ts`), dataset spec (`datasets/gym/`), and manifest validator CLI (`tools/cv/eval.mjs`) are complete. Real-photo baseline numbers remain `BLOCKED` on `PHOTOS` (no synthetic scores reported as real accuracy).
+- **Progress (branch `gemini/eval-harness`):** Evaluation harness, Zod label/manifest schemas, gym-split leak checker, deterministic table formatter (`src/detect/metrics.ts`), `classical-v0` `HoldDetector` adapter (`src/detect/legacyDetector.ts`), unit tests (`src/detect/metrics.test.ts`), dataset spec (`datasets/gym/`), and manifest validator CLI (`tools/cv/eval.mjs`) are complete.
+- **Result (real-photo baseline on `classical-v0`):** Ran on 19 real, empty-wall (zero people verified via contact sheet), manually polygon-annotated photos from Tomáš Sláma's `CC BY-SA 4.0` dataset (stored strictly local/gitignored in `datasets/gym/local/`; split by gym: `Boulderhaus` 17 photos = `tune`, `Smichoff` 2 photos = `holdout`, 1,688 labeled holds, 8 route-annotated images). Limitations: 2 gyms (not 3+), no ground-truth wall angle/scale/fine-grained hold types.
+  - All-holds (`color hint + includeOtherColors`): overall **P 19.4%, R 8.3%, F1 11.6%**, mean IoU **0.728**, **77.4 ms/photo** (`tune`: P 14.8%, R 6.3%, F1 8.9%; `holdout`: P 74.5%, R 32.0%, F1 44.8%, IoU 0.761, 58.6 ms).
+  - Route membership (8 `Boulderhaus` photos, ground-truth route color): **P 7.4%, R 7.0%, F1 7.2%, RouteF1 3.3%**, **82.2 ms/photo**.
 
 ## G-002: Dataset, model, and license research
 - **Priority / complexity:** P0 / S. **Depends on:** nothing. **Start here.**

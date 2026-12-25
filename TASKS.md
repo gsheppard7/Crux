@@ -18,9 +18,9 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-010 | Claude | P2 | BLOCKED | C-004 | M | Every profile input matters; fatigue |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
 | C-012 | Claude | P2 | BLOCKED | C-005 | M | Climber in the 3D view |
-| G-001 | Gemini | P0 | BLOCKED | C-001, PHOTOS | M | Evaluation harness and baseline |
+| G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |
 | G-002 | Gemini | P0 | DONE | - | S | Dataset, model, and license research |
-| G-003 | Gemini | P1 | BLOCKED | G-001 | M | Better classical detector, route proposals |
+| G-003 | Gemini | P1 | IN_PROGRESS | G-001 | M | Better classical detector, route proposals |
 | G-004 | Gemini | P1 | BLOCKED | G-001, G-002 | L | In-browser segmentation model |
 | G-005 | Gemini | P1 | BLOCKED | G-003 | M | Route grouping and start/finish |
 | G-006 | Gemini | P2 | BLOCKED | G-004 | L | Hold type and facing classifier |

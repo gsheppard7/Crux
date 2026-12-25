@@ -1,0 +1,10 @@
+# Local downloaded evaluation images and raw third-party archives.
+# Keep out of git unless provenance, license, and privacy (no identifiable people) are explicitly approved.
+local/
+images/
+raw/
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.zip
