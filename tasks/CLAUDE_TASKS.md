@@ -1,0 +1,109 @@
+# Claude tasks
+
+Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`; search for the named function if they have moved. All tasks: agent Claude; `npm run check` must pass.
+
+## C-001: Green build, CI, detection contract
+- **Priority / complexity:** P0 / S. **Depends on:** nothing.
+- **Objective:** make the committed code pass its own checks, and create the boundary that lets Gemini replace the detector.
+- **Files:** `src/detect/segment.ts:402` (one-line exception to ownership), `src/components/EditorCanvas.tsx:152`, `src/components/DetectPanel.tsx`, new `src/contracts/detection.ts`, new `src/integration/`, new `.github/workflows/ci.yml`.
+- **Steps:**
+  1. Remove the unused `idx`. Clear the outline draft without `setState` inside an effect.
+  2. Add contract types and Zod schemas as in [API_CONTRACTS.md](../docs/API_CONTRACTS.md).
+  3. Wrap `detectHoldsFromImageData` as a `HoldDetector`; add the adapter from `DetectionResult` to `Hold[]`; call both from `DetectPanel`.
+  4. Add CI: `npm ci`, `npm run check`.
+- **Acceptance:** `npm run check` passes. Through the contract, holds, roles, and floor line match the old path.
+- **Tests:** schema accepts a valid result and rejects bad references; adapter equivalence on the synthetic wall.
+
+## C-002: Search stopping and ranking
+- **Priority / complexity:** P0 / M. **Depends on:** C-001.
+- **Objective:** return the best beta the search can find, not the first short one.
+- **Files:** `src/planner/search.ts:864-919` (`search`), `src/planner/planner.test.ts`.
+- **Problem:** line 880 stops two levels after the first goal. V1 sample, default climber: effort 1.16 at cost 20.7. With eight more levels: 0.42 at cost 14.2.
+- **Steps:** replace the depth rule with a cost rule. Keep expanding while a frontier node costs less than the best goal, within `maxDepth` and the time limit.
+- **Acceptance:** V1 effort < 0.6 for the default climber. Effort never rises on the V1 sample as finger strength goes 0.1, 0.5, 1.0. Timings reported before and after.
+- **Tests:** both rules above as unit tests; existing planner tests still pass.
+
+## C-003: Data safety and stale-plan fixes
+- **Priority / complexity:** P0 / M. **Depends on:** C-001.
+- **Objective:** stop losing user work and stop showing outdated beta as current.
+- **Files:** `src/App.tsx:120` (`persistSession`), `src/App.tsx:173` (`applyDetected`), `src/model/route.ts`, `src/model/history.ts`, `src/state/useRouteEditor.ts`, `src/components/BetaPanel.tsx:16` (`computeRouteStamp`), `src/planner/explain.ts` (`describeMove`).
+- **Steps:**
+  1. Move the detection merge into `model/route.ts`. Drop start/finish IDs whose holds were removed.
+  2. Build the stamp from every planner input: holds, wall, foot rule, start/finish, full profile.
+  3. Save plan results without creating an undo step.
+  4. Resolve `holdId@patch` references with `holdIdOf` in titles.
+- **Acceptance:** re-detecting with zero matches leaves a route that reloads. Any planner-relevant edit marks the plan stale. Undo after planning undoes the last edit. Volume-side moves name the hold.
+- **Tests:** one regression test per defect.
+
+## C-004: More reach or flexibility must not break a climb
+- **Priority / complexity:** P0 / M. **Depends on:** C-002.
+- **Objective:** a more capable climber never loses a solvable route.
+- **Files:** `src/planner/body.ts` (`solvePose`, `poseCost`, `evaluateStatics`), `src/planner/search.ts` (`tryMove`, `tryDeadpoint`, `stanceList`).
+- **Problem:** the V4 sample fails with +15 cm wingspan, flexibility 1, or core 0. The +15 cm search dies at hold b7 with "deadpoint too hard to catch" after about 520 expansions; a wider beam does not help. Cause not yet traced.
+- **Steps:** log every rejected move from the last frontier. Fix the gate or pose optimum responsible. Prefer continuous costs to hard cutoffs. Do not raise limits just to pass.
+- **Acceptance:** both samples solve with +15 cm wingspan and with flexibility 1. Core 0 may fail, but must name a believable reason.
+- **Tests:** a monotonicity table over wingspan, flexibility, finger strength, core, and power on both samples.
+
+## C-005: Continuous limb motion, one body geometry
+- **Priority / complexity:** P1 / M. **Depends on:** C-002.
+- **Objective:** the avatar moves like a body and matches the plan.
+- **Files:** `src/avatar/skeleton.ts:219` (`lerpContacts`), `:231` (`skeletonAt`), `:132` (`skeletonFromPose`), `src/planner/body.ts:39` (`shoulderGap`, `hipGap`).
+- **Problem:** the moving hand jumps 1.27 m in one 1/20-move sample. 78 of 141 sampled frames of the V1 beta show an overstretched limb. The likely cause is that the planner uses a 0.15 m shoulder gap and the renderer draws shoulders at z = 0.30 m.
+- **Steps:** interpolate the moving limb's target point between contacts, with a lift arc. Handle two-foot swaps in sequence. Blend stance yaw. Share one set of body offsets.
+- **Acceptance:** no joint moves more than 10 cm per 1/60 of a move. Overstretched frames < 2% on both samples. Planted limbs stay on their holds.
+- **Tests:** sample every beta at 60 frames per move and assert the limits.
+
+## C-006: Planner in a Web Worker
+- **Priority / complexity:** P1 / M. **Depends on:** C-002.
+- **Objective:** the page stays responsive while planning.
+- **Files:** new `src/planner/planner.worker.ts`, new `src/planner/planClient.ts`, `src/components/BetaPanel.tsx:50` (`run`).
+- **Steps:** send route (without the photo) and profile to a module worker. Support cancel and "newest request wins". Fall back to a direct call where workers are unavailable. Then profile `solvePose`.
+- **Acceptance:** no main-thread task over 100 ms while planning. The 60-hold synthetic route finishes in under 4 s on the development Mac (it hit the 8 s limit in the audit).
+- **Tests:** client protocol with a fake worker; same result as a direct call.
+
+## C-007: Mobile-first shell
+- **Priority / complexity:** P1 / L. **Depends on:** C-003.
+- **Objective:** photo, confirm holds, beta: comfortable on a phone.
+- **Files:** `src/App.tsx`, `src/components/EditorCanvas.tsx`, `src/components/BetaPanel.tsx`, `src/index.css`.
+- **Problem:** at 390 px the toolbar takes about 220 px, the tool and zoom bars overlap and hide the finish hold, and playback controls sit below the photo.
+- **Steps:** split `App.tsx` into state and shell. Add a bottom sheet with Photo, Holds, and Beta steps, an overflow menu for import/export, two-finger pinch-zoom and pan, and playback over the photo. Keep the desktop layout.
+- **Acceptance:** full flow at 390x844 with no overlap or horizontal scroll. Touch targets at least 44 px. Avatar and controls visible together.
+- **Tests:** two-pointer gesture tests; screenshots at 390 px and 1440 px.
+
+## C-008: Detection review UI
+- **Priority / complexity:** P1 / M. **Depends on:** C-007, G-003.
+- **Objective:** make correcting detections fast.
+- **Files:** `src/components/DetectPanel.tsx`, `src/integration/detectionToHolds.ts`.
+- **Steps:** show route proposals as choices. Step through uncertain holds with type, delete, and merge actions.
+- **Acceptance:** the next uncertain hold is one tap away. Correcting a typical photo takes under 60 s.
+- **Tests:** component tests with a fixture `DetectionResult`.
+
+## C-009: PWA and static deploy
+- **Priority / complexity:** P1 / S. **Depends on:** C-007. **Needs from user:** hosting account and domain choice.
+- **Files:** `index.html`, `public/`, `vite.config.ts`, `.github/workflows/`.
+- **Steps:** manifest, icons, service worker, static hosting, privacy note, and an "estimates only" safety notice.
+- **Acceptance:** installable on iOS and Android. Works offline after the first load.
+- **Tests:** build smoke test; manual install check on a phone.
+
+## C-010: Every profile input matters; fatigue
+- **Priority / complexity:** P2 / M. **Depends on:** C-004.
+- **Files:** `src/climber/profile.ts`, `src/planner/grip.ts`, `src/components/ClimberModal.tsx`.
+- **Problem:** `weightKg` and `ageYears` are never read by the planner.
+- **Steps:** use weight or remove it; remove age unless a defensible use exists. Add cumulative fatigue per hand, with recovery on good holds. Document sources and mark estimates.
+- **Acceptance:** each remaining input changes a result in the expected direction.
+- **Tests:** extend the C-004 table; a long route gets harder with fatigue.
+
+## C-011: Hooks, inside flags, planner stages
+- **Priority / complexity:** P2 / L. **Depends on:** C-010.
+- **Files:** `src/planner/patches.ts:70` (`derivePatches`), `src/planner/search.ts:341` (`asFoot`), `src/planner/body.ts`.
+- **Problem:** no `toe` patch is ever derived, and heel hooks are offered only on volumes.
+- **Steps:** split `search.ts` into candidates, evaluation, and ranking with no behavior change. Then add techniques one at a time.
+- **Acceptance:** one fixture per technique where it is the sensible choice, and one where it is not.
+- **Tests:** those fixtures; sample-route results unchanged by the split.
+
+## C-012: Climber in the 3D view
+- **Priority / complexity:** P2 / M. **Depends on:** C-005.
+- **Files:** `src/components/WallPreview3D.tsx`, `src/avatar/skeleton.ts`.
+- **Steps:** draw the existing 3D skeleton inside the wall group, driven by the same playback time.
+- **Acceptance:** 2D and 3D show the same pose at the same time.
+- **Tests:** joint positions agree through the shared wall frame.

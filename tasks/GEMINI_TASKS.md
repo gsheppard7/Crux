@@ -1,0 +1,66 @@
+# Gemini tasks
+
+Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check` must pass for anything under `src/`. Line numbers refer to commit `d3f8aa1`.
+
+**How detection works today:** the user picks a color. `segmentHolds` downsizes the photo to 640 px, estimates the wall color, keeps pixels matching the chosen color, and groups them. `classifyComponent` guesses type from size, elongation, and highlight position. `classifyHolds` takes the topmost hold as finish and the lowest one or two as start. All tests use synthetic ellipses, so real accuracy is unknown.
+
+## G-001: Evaluation harness and baseline
+- **Priority / complexity:** P0 / M. **Depends on:** C-001 merged, PHOTOS from the user.
+- **Objective:** measure detection before changing it.
+- **Files:** new `tools/cv/`, new `datasets/gym/` (labels; confirm with the user before committing photos), new `src/detect/metrics.ts`.
+- **Steps:**
+  1. Define a label file per photo: hold outlines, type, facing if known, route ID, start/finish, wall angle, one known measurement, gym, lighting.
+  2. Write one command that runs any `HoldDetector` over the set and prints a table per photo and overall.
+  3. Split by gym, never by photo: tuning gyms and held-out gyms.
+  4. Record the current detector's baseline, giving it the correct color.
+- **Acceptance:** one command reports precision, recall, and F1 at IoU 0.5, mean mask IoU, type accuracy, route-membership F1, and time per photo. Two runs give identical numbers.
+- **Tests:** metrics on small hand-made cases, including no detections and duplicates.
+
+## G-002: Dataset, model, and license research
+- **Priority / complexity:** P0 / S. **Depends on:** nothing. **Start here.**
+- **Objective:** choose what G-004 will build on.
+- **Files:** new `docs/CV_RESEARCH.md`.
+- **Steps:** survey climbing-hold datasets and segmentation models that can run in a browser. For each: license for code, weights, and data; size; reported accuracy; browser runtime support, including iPhone Safari. Link every claim to its source.
+- **Acceptance:** a ranked shortlist, a clear commercial-use status for each entry, one recommendation with a fallback, and an estimate of how many labeled photos are needed.
+- **Tests:** none (document).
+
+## G-003: Better classical detector, route proposals
+- **Priority / complexity:** P1 / M. **Depends on:** G-001.
+- **Objective:** find holds of every color without asking the user first.
+- **Files:** `src/detect/segment.ts:483` (`segmentHolds`), `src/detect/color.ts`, new `src/detect/detector.ts`.
+- **Steps:** detect everything that is not wall. Group holds by color into `RouteProposal`s. Compensate for lighting. Return a `DetectionResult` directly and remove the import from `src/planner/grip.ts` in `src/detect/classify.ts:3`.
+- **Acceptance:** F1 beats the G-001 baseline on held-out gyms, with no color input. Under 1 s on a 2400 px photo on the development Mac.
+- **Tests:** multi-color synthetic wall; harness results recorded.
+
+## G-004: In-browser segmentation model
+- **Priority / complexity:** P1 / L. **Depends on:** G-001, G-002. **Ask the user before any paid or long training run.**
+- **Objective:** a learned detector behind the same contract.
+- **Files:** `src/detect/model/`, `tools/cv/train/`. Request the runtime dependency through `TASKS.md`.
+- **Steps:** export the chosen model for the browser. Run it off the main thread. Fall back to G-003 if it cannot load.
+- **Acceptance:** beats G-003 on held-out gyms. Target: recall at least 0.90, precision at least 0.85. Download size and time per photo reported on a real iPhone.
+- **Tests:** contract conformance; fallback path; pre- and post-processing.
+
+## G-005: Route grouping and start/finish
+- **Priority / complexity:** P1 / M. **Depends on:** G-003.
+- **Objective:** decide which holds belong to one problem.
+- **Files:** `src/detect/routes.ts`, `src/detect/classify.ts:161` (`classifyHolds`).
+- **Steps:** separate similar colors, handle two problems of one color, and use start/finish tags where visible.
+- **Acceptance:** route-membership F1 and start/finish accuracy reported by lighting and color.
+- **Tests:** two same-color routes; similar hues; missing tags.
+
+## G-006: Hold type and facing classifier
+- **Priority / complexity:** P2 / L. **Depends on:** G-004.
+- **Objective:** replace the shape rules.
+- **Files:** `src/detect/classify.ts:50` (`classifyComponent`).
+- **Problem:** confidence is a fixed value between 0.32 and 0.45, and `pocket` is never produced.
+- **Steps:** predict probabilities over types, plus facing. Calibrate them. Return `unknown` when unsure.
+- **Acceptance:** confusion matrix and calibration error on held-out gyms. Beats the shape rules.
+- **Tests:** probabilities are valid; every hold type can be produced.
+
+## G-007: Perspective and scale
+- **Priority / complexity:** P2 / M. **Depends on:** G-001.
+- **Objective:** reduce reach errors from angled photos.
+- **Files:** `src/detect/wall.ts`, `src/detect/segment.ts:197` (`detectFloorV`).
+- **Steps:** estimate a homography from panel seams or bolt-hole grids where visible. Estimate scale from known spacing. Return `null` when evidence is weak.
+- **Acceptance:** error against measured walls reported. Never overrides a user calibration.
+- **Tests:** synthetic grids with known warps; photos with no grid return `null`.

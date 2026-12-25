@@ -1,3 +1,5 @@
+> Superseded by [ARCHITECTURE.md](ARCHITECTURE.md). Kept for history.
+
 # Planner, avatar, detect, library (implemented)
 
 The pieces sketched here originally as M2/M3 now live in the app:

@@ -1,0 +1,38 @@
+# Task board
+
+Single source of truth for status. Details are in the linked task files. Rules are in [AGENTS.md](AGENTS.md).
+
+Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is relative: S, M, L.
+
+| ID | Agent | Priority | Status | Depends on | Complexity | Title |
+|---|---|---|---|---|---|---|
+| C-001 | Claude | P0 | READY | - | S | Green build, CI, detection contract |
+| C-002 | Claude | P0 | BLOCKED | C-001 | M | Search stopping and ranking |
+| C-003 | Claude | P0 | BLOCKED | C-001 | M | Data safety and stale-plan fixes |
+| C-004 | Claude | P0 | BLOCKED | C-002 | M | More reach or flexibility must not break a climb |
+| C-005 | Claude | P1 | BLOCKED | C-002 | M | Continuous limb motion, one body geometry |
+| C-006 | Claude | P1 | BLOCKED | C-002 | M | Planner in a Web Worker |
+| C-007 | Claude | P1 | BLOCKED | C-003 | L | Mobile-first shell |
+| C-008 | Claude | P1 | BLOCKED | C-007, G-003 | M | Detection review UI |
+| C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
+| C-010 | Claude | P2 | BLOCKED | C-004 | M | Every profile input matters; fatigue |
+| C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
+| C-012 | Claude | P2 | BLOCKED | C-005 | M | Climber in the 3D view |
+| G-001 | Gemini | P0 | BLOCKED | C-001, PHOTOS | M | Evaluation harness and baseline |
+| G-002 | Gemini | P0 | READY | - | S | Dataset, model, and license research |
+| G-003 | Gemini | P1 | BLOCKED | G-001 | M | Better classical detector, route proposals |
+| G-004 | Gemini | P1 | BLOCKED | G-001, G-002 | L | In-browser segmentation model |
+| G-005 | Gemini | P1 | BLOCKED | G-003 | M | Route grouping and start/finish |
+| G-006 | Gemini | P2 | BLOCKED | G-004 | L | Hold type and facing classifier |
+| G-007 | Gemini | P2 | BLOCKED | G-001 | M | Perspective and scale |
+
+## External blockers
+
+| ID | Needed from | What |
+|---|---|---|
+| PHOTOS | User | 20-30 gym photos the project may use, ideally from 3+ gyms with mixed lighting, each with wall angle and one known measurement |
+
+## Cross-agent requests
+
+| Date | From | To | Request | Status |
+|---|---|---|---|---|

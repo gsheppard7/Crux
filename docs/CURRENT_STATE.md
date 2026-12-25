@@ -1,0 +1,59 @@
+# Current state
+
+Audited 2026-12-24 at commit `d3f8aa1` (branch `realism`). **Measured** means it was run. **Read** means it was found in the code but not executed. Later progress is recorded in [TASKS.md](../TASKS.md).
+
+## Summary
+
+Crux is a sound prototype of about 10,000 lines. It needs no rewrite. It is not ready to publish: recommended beta is often wrong, detection has never been measured on a real photo, and the commit does not pass its own build.
+
+## Stack
+
+React 19, TypeScript 6, Vite 8, Tailwind 4, Three.js with React Three Fiber, Zod 4, Vitest 5. Client-only. Climbs are stored in IndexedDB, drafts in `localStorage`. There are no computer vision models or datasets.
+
+## Features
+
+| Area | State |
+|---|---|
+| Route editor, undo, import/export, local library | Working |
+| Climber profile | Working UI; weight and age have no effect |
+| Beta planner | Partial: beam search over hand and foot contacts, 7 stances, deadpoints, 3 strategies. Results unreliable |
+| Biomechanics | Partial: pelvis position and lean, reach, high-step limit, heuristic loads, barn-door check. No fatigue or inside flags |
+| Animation | Partial: 2D stick figure on the photo. The 3D view shows no climber |
+| Hold detection | Partial: classical color segmentation. The user must pick the color |
+| Hold classification | Weak: shape rules with fixed confidence |
+| Route identification | Color match only. Start and finish guessed by height |
+| Wall geometry | Manual angle and scale; floor line detected; no perspective correction |
+| Phone UI | Poor |
+| Deployment | None: no CI, hosting, PWA manifest, error reporting, or license file |
+
+## Main problems
+
+| # | Problem | Evidence | Task |
+|---|---|---|---|
+| 1 | Search stops two levels after its first goal, so it returns poor beta. The V1 sample is "At your limit" for a V5 climber | Measured: effort 1.16 at cost 20.7; 0.42 at cost 14.2 when allowed to continue | C-002 |
+| 2 | More reach or flexibility can make a climb impossible | Measured: V4 sample fails with +15 cm wingspan or flexibility 1. Cause not traced | C-004 |
+| 3 | The avatar's hand teleports between holds | Measured: 1.27 m in one 1/20-move sample | C-005 |
+| 4 | The drawn body disagrees with the plan | Measured: overstretched limb in 78 of 141 frames | C-005 |
+| 5 | Detection accuracy is unknown | Read: tests use synthetic ellipses only | G-001 |
+| 6 | Re-detecting with no matches can leave a draft that will not reload | Measured | C-003 |
+| 7 | `npm run build` fails | Measured: `segment.ts:402`, `EditorCanvas.tsx:153` | C-001 |
+| 8 | Planning freezes the page | Measured: 1.7 s on samples, 7.3 s with 30 holds, 8.0 s (the limit) with 60 | C-006 |
+| 9 | "Re-run" notice misses most edits | Measured: moving or retyping a hold, changing finger strength or wingspan | C-003 |
+| 10 | Moves to a volume's side are titled "hold" | Measured | C-003 |
+| 11 | Running a plan adds an undo step | Read | C-003 |
+| 12 | No toe hooks; heel hooks only on volumes | Read | C-011 |
+| 13 | The classifier never produces `pocket` | Read | G-006 |
+| 14 | At 390 px the toolbar takes about 220 px, controls overlap, and playback is below the photo | Measured (screenshot) | C-007 |
+| 15 | No pinch-zoom on touch screens | Read | C-007 |
+
+## Tests
+
+100 tests passed in 13.5 s. Coverage of coordinates, serialization, history, and the editor is good. Planner tests check that a plan exists and is legal, not that it is sensible, which is why problems 1 and 2 went unnoticed.
+
+## Bundle
+
+Main script 460 kB (147 kB gzipped). The 3D view is a separate 948 kB chunk (252 kB gzipped), loaded on demand.
+
+## Reusable as is
+
+`src/model/*`, `src/lib/library.ts`, `src/lib/imageFile.ts`, `src/planner/patches.ts`, `twoBoneIk` in `src/avatar/skeleton.ts`, `src/components/form.tsx`.
