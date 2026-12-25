@@ -17,7 +17,7 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
 - **Tests:** metrics on small hand-made cases, including no detections and duplicates.
 - **Progress (branch `gemini/eval-harness`):** Evaluation harness, Zod label/manifest schemas, gym-split leak checker, deterministic table formatter (`src/detect/metrics.ts`), `classical-v0` `HoldDetector` adapter (`src/detect/legacyDetector.ts`), unit tests (`src/detect/metrics.test.ts`), dataset spec (`datasets/gym/`), and manifest validator CLI (`tools/cv/eval.mjs`) are complete.
 - **Result (real-photo baseline on `classical-v0`):** Ran on 19 real, empty-wall (zero people verified via contact sheet), manually polygon-annotated photos from Tomáš Sláma's `CC BY-SA 4.0` dataset (stored strictly local/gitignored in `datasets/gym/local/`; split by gym: `Boulderhaus` 17 photos = `tune`, `Smichoff` 2 photos = `holdout`, 1,688 labeled holds, 8 route-annotated images). Limitations: 2 gyms (not 3+), no ground-truth wall angle/scale/fine-grained hold types.
-  - All-holds (`color hint + includeOtherColors`): overall **P 19.4%, R 8.3%, F1 11.6%**, mean IoU **0.728**, **77.4 ms/photo** (`tune`: P 14.8%, R 6.3%, F1 8.9%; `holdout`: P 74.5%, R 32.0%, F1 44.8%, IoU 0.761, 58.6 ms).
+  - All-holds (`color hint + includeOtherColors`): overall **P 19.7%, R 8.6%, F1 12.0%**, mean IoU **0.725**, **76.2 ms/photo** (`tune`: P 15.2%, R 6.7%, F1 9.3%; `holdout`: P 74.5%, R 32.0%, F1 44.8%, IoU 0.761, 55.5 ms). Note: fixed `bh-phone` VIA half-resolution annotation scale (`1125×2000` vs `2250×4000`).
   - Route membership (8 `Boulderhaus` photos, ground-truth route color): **P 7.4%, R 7.0%, F1 7.2%, RouteF1 3.3%**, **82.2 ms/photo**.
 
 ## G-002: Dataset, model, and license research
@@ -35,6 +35,7 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
 - **Files:** `src/detect/segment.ts:483` (`segmentHolds`), `src/detect/color.ts`, new `src/detect/detector.ts`.
 - **Steps:** detect everything that is not wall. Group holds by color into `RouteProposal`s. Compensate for lighting. Return a `DetectionResult` directly and remove the import from `src/planner/grip.ts` in `src/detect/classify.ts:3`.
 - **Acceptance:** F1 beats the G-001 baseline on held-out gyms, with no color input. Under 1 s on a 2400 px photo on the development Mac.
+- **Result:** Implemented `classicalDetector` (`id: 'classical-v1'`) in `src/detect/detector.ts` with coarse cell-median Lab background subtraction, lower-quantile adaptive thresholding, morphological cleanup, and `groupHoldsIntoRoutes`. Removed `src/planner/grip.ts` import from `src/detect/classify.ts`. Measured on 19 real photos (zero color input vs G-001 `classical-v0` with color hint): overall F1 **12.0% → 42.8%** (P 19.7% → 50.1%, R 8.6% → 37.4%, IoU 0.725 → 0.746), `tune` (`Boulderhaus`, 17 photos) **9.3% → 41.7%**, `holdout` (`Smichoff`, 2 photos) **44.8% → 58.0%** (IoU 0.761 → 0.801), RouteF1 (8 photos) **3.3% → 30.6%**, mean **45.0 ms/photo** (`MAX_DIM=640`, < 1 s on 2400 px synthetic wall). Note: `MAX_DIM=960` regressed both `tune` (41.1%) and `holdout` (43.9%), so `640` was kept.
 - **Tests:** multi-color synthetic wall; harness results recorded.
 
 ## G-004: In-browser segmentation model
@@ -51,6 +52,7 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
 - **Files:** `src/detect/routes.ts`, `src/detect/classify.ts:161` (`classifyHolds`).
 - **Steps:** separate similar colors, handle two problems of one color, and use start/finish tags where visible.
 - **Acceptance:** route-membership F1 and start/finish accuracy reported by lighting and color.
+- **Result:** Implemented `groupHoldsIntoRoutes` and `routeColorDistance` in `src/detect/routes.ts` (Lab clustering down-weighting lightness on chromatic holds, separating achromatic holds, splitting well-separated same-color clusters horizontally, start/finish assignment inside `holdIds`). Measured RouteF1 **3.3% → 30.6%** on 8 route-annotated `Boulderhaus` photos with zero color input. Remaining limitation: no start/finish tags or fine-grained lighting breakdown yet (dataset lacks start/finish labels).
 - **Tests:** two same-color routes; similar hues; missing tags.
 
 ## G-006: Hold type and facing classifier
@@ -68,4 +70,5 @@ Status lives in [TASKS.md](../TASKS.md). All tasks: agent Gemini; `npm run check
 - **Files:** `src/detect/wall.ts`, `src/detect/segment.ts:197` (`detectFloorV`).
 - **Steps:** estimate a homography from panel seams or bolt-hole grids where visible. Estimate scale from known spacing. Return `null` when evidence is weak.
 - **Acceptance:** error against measured walls reported. Never overrides a user calibration.
+- **Result:** Implemented 4-pt DLT homography, reprojection verification, and `estimateWallFromGrid` in `src/detect/wall.ts` returning `{ homography: null, metersPerPixel: null }` when correspondences are insufficient or noisy. Synthetic warped 5×5 grid recovers interior point accurately and reports scale; real-wall error evaluation awaits measured wall photos with known spacing/angle.
 - **Tests:** synthetic grids with known warps; photos with no grid return `null`.

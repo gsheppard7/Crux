@@ -20,17 +20,17 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-012 | Claude | P2 | BLOCKED | C-005 | M | Climber in the 3D view |
 | G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |
 | G-002 | Gemini | P0 | DONE | - | S | Dataset, model, and license research |
-| G-003 | Gemini | P1 | IN_PROGRESS | G-001 | M | Better classical detector, route proposals |
+| G-003 | Gemini | P1 | REVIEW | G-001 | M | Better classical detector, route proposals |
 | G-004 | Gemini | P1 | BLOCKED | G-001, G-002 | L | In-browser segmentation model |
-| G-005 | Gemini | P1 | BLOCKED | G-003 | M | Route grouping and start/finish |
+| G-005 | Gemini | P1 | REVIEW | G-003 | M | Route grouping and start/finish |
 | G-006 | Gemini | P2 | BLOCKED | G-004 | L | Hold type and facing classifier |
-| G-007 | Gemini | P2 | BLOCKED | G-001 | M | Perspective and scale |
+| G-007 | Gemini | P2 | REVIEW | G-001 | M | Perspective and scale |
 
 ## External blockers
 
 | ID | Needed from | What |
 |---|---|---|
-| PHOTOS | User | 20-30 gym photos the project may use, ideally from 3+ gyms with mixed lighting, each with wall angle and one known measurement |
+| PHOTOS | User | Partial unblocked via Tomáš Sláma `CC BY-SA 4.0` (19 photos, 2 gyms, kept local/gitignored). Still needed for G-007 real-wall error & G-004 training/eval: 3rd+ gym, wall angles, known measurements, fine-grained hold types |
 
 ## Cross-agent requests
 

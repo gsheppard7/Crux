@@ -42,3 +42,33 @@ export {
   type DetectOptions,
   type DetectResult,
 } from './detect'
+
+export { classicalDetector } from './detector'
+export { legacyClassicalDetector } from './legacyDetector'
+export { groupHoldsIntoRoutes, routeColorDistance, type RouteGroupingOptions } from './routes'
+export {
+  applyHomography,
+  computeHomography4Pt,
+  estimateWallFromGrid,
+  meanReprojectionError,
+  type GridCalibrationInput,
+  type Point2D,
+} from './wall'
+export {
+  DatasetManifestSchema,
+  HoldLabelSchema,
+  PhotoLabelSchema,
+  evaluateDataset,
+  evaluatePhoto,
+  findGymSplitLeaks,
+  formatEvaluationTable,
+  holdMaskIoU,
+  runDetectorBenchmark,
+  type AggregateMetrics,
+  type BenchmarkCase,
+  type DatasetEvaluationReport,
+  type DatasetManifest,
+  type HoldLabel,
+  type PhotoEvaluation,
+  type PhotoLabel,
+} from './metrics'

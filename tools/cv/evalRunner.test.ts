@@ -1,13 +1,15 @@
+/* global process */
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { legacyClassicalDetector } from './legacyDetector'
+import { classicalDetector } from '../../src/detect/detector'
+import { legacyClassicalDetector } from '../../src/detect/legacyDetector'
 import {
   DatasetManifestSchema,
   evaluateDataset,
   formatEvaluationTable,
   type PhotoLabel,
-} from './metrics'
+} from '../../src/detect/metrics'
 
 const manifestEnv = process.env.CRUX_EVAL_MANIFEST
 
@@ -79,7 +81,23 @@ describe.skipIf(!manifestEnv)('G-001 real-photo evaluation runner', () => {
     console.log('\n=== BASELINE: ROUTE MEMBERSHIP (ground-truth route color) ===')
     console.log(formatEvaluationTable(routeReport))
 
+    // Mode C: classical-v1 (G-003) with NO color input (color: null)
+    const v1Entries = []
+    for (const photo of manifest.photos) {
+      const image = loadRgba(manifestDir, photo.id)
+      const result = await classicalDetector.detect(image, {
+        color: null,
+        sensitivity: 0.55,
+        metersPerPixel: photo.knownMeasurement?.metersPerPixel ?? null,
+        wallAngleDeg: photo.wallAngleDeg ?? undefined,
+      })
+      v1Entries.push({ photo, result })
+    }
+    const v1Report = evaluateDataset('classical-v1 (color: null)', v1Entries)
+    console.log('\n=== G-003: classical-v1 (NO COLOR INPUT) ===')
+    console.log(formatEvaluationTable(v1Report))
+
     expect(allReport.splitLeaks).toEqual([])
-    expect(allReport.overall.photos).toBe(manifest.photos.length)
+    expect(v1Report.overall.photos).toBe(manifest.photos.length)
   })
 })

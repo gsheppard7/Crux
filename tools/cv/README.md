@@ -13,10 +13,17 @@ node tools/cv/eval.mjs datasets/gym/manifest.json
 Run the metrics unit tests and deterministic synthetic benchmark:
 
 ```bash
-npx vitest run src/detect/metrics.test.ts src/detect/detect.test.ts
+npx vitest run src/detect/metrics.test.ts src/detect/detect.test.ts src/detect/detector.test.ts src/detect/wall.test.ts
+```
+
+Run the real-photo head-to-head benchmark (`classical-v0` vs `classical-v1`):
+
+```bash
+CRUX_EVAL_MANIFEST=datasets/gym/local/manifest.json npx vitest run tools/cv/evalRunner.test.ts
 ```
 
 ## Status
 
-- Harness, schemas, `legacyClassicalDetector` (`classical-v0`), and metrics tests are ready.
-- Real-photo baseline numbers are **not yet recorded** because **G-001** is still waiting on `PHOTOS` (20–30 consented gym photos from 3+ gyms). Do not report synthetic test numbers as real-world accuracy.
+- Harness, schemas, `legacyClassicalDetector` (`classical-v0`), `classicalDetector` (`classical-v1`), `groupHoldsIntoRoutes`, and `estimateWallFromGrid` are complete and tested.
+- Real-photo benchmark runs locally against 19 empty-wall `CC BY-SA 4.0` images across 2 gyms (`Boulderhaus` = `tune`, `Smichoff` = `holdout`), kept gitignored under `datasets/gym/local/`.
+- Still needed for full **G-001/G-007/G-004** coverage: a 3rd+ gym, ground-truth wall angles, known scale measurements, and fine-grained hold types.
