@@ -56,6 +56,19 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** log every rejected move from the last frontier. Fix the gate or pose optimum responsible. Prefer continuous costs to hard cutoffs. Do not raise limits just to pass.
 - **Acceptance:** both samples solve with +15 cm wingspan and with flexibility 1. Core 0 may fail, but must name a believable reason.
 - **Tests:** a monotonicity table over wingspan, flexibility, finger strength, core, and power on both samples.
+- **Result (2026-12-24):** done, with no limit raised. Two causes:
+  1. Each move was judged in the pose chosen for hanging, not for letting go. `shiftPose` now finds the best legal pose for the release, and the body settles back afterwards.
+  2. A high smear was only offered when a foot could no longer stay on, so climbers with more reach or flexibility never got it. It is now also offered when the foot is over a leg's length below the hips and no hold would raise it.
+
+  | V4 sample | Before | After |
+  |---|---|---|
+  | Default climber: cost, effort, moves | 59.7, 1.13, 14 | 54.4, 1.18, 13 |
+  | Wingspan +8, +15, +25 cm | all fail | all solve |
+  | Flexibility 0, 0.8, 1 | all fail | all solve |
+  | Core 0.1 | fails | solves |
+
+  V1 plans are unchanged at every level tested. V4 planning takes about 1.4 times as long; V1 is unchanged. Failure messages now name a strength limit when a hold is reachable but cannot be held. Tests are in `src/planner/ability.test.ts`.
+- **Still open:** V4 fails for a 1.55 m climber, and at finger strength or power 0.3 or below. Those may be fair; they need real climbs to judge. More ability can still give a costlier or higher-effort V4 beta (for example +15 cm costs 58.6), because the search is not exhaustive and minimizes total cost, not peak effort.
 
 ## C-005: Continuous limb motion, one body geometry
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
@@ -97,6 +110,7 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** manifest, icons, service worker, static hosting, privacy note, and an "estimates only" safety notice.
 - **Acceptance:** installable on iOS and Android. Works offline after the first load.
 - **Tests:** build smoke test; manual install check on a phone.
+- **From G-002:** pick a host that can send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, so a later in-browser model can use several threads.
 
 ## C-010: Every profile input matters; fatigue
 - **Priority / complexity:** P2 / M. **Depends on:** C-004.

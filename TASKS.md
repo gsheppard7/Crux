@@ -6,16 +6,16 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 
 | ID | Agent | Priority | Status | Depends on | Complexity | Title |
 |---|---|---|---|---|---|---|
-| C-001 | Claude | P0 | REVIEW | - | S | Green build, CI, detection contract |
-| C-002 | Claude | P0 | REVIEW | C-001 | M | Search stopping and ranking |
-| C-003 | Claude | P0 | REVIEW | C-001 | M | Data safety and stale-plan fixes |
-| C-004 | Claude | P0 | READY | C-002 | M | More reach or flexibility must not break a climb |
+| C-001 | Claude | P0 | DONE | - | S | Green build, CI, detection contract |
+| C-002 | Claude | P0 | DONE | C-001 | M | Search stopping and ranking |
+| C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
+| C-004 | Claude | P0 | REVIEW | C-002 | M | More reach or flexibility must not break a climb |
 | C-005 | Claude | P1 | READY | C-002 | M | Continuous limb motion, one body geometry |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
 | C-007 | Claude | P1 | READY | C-003 | L | Mobile-first shell |
 | C-008 | Claude | P1 | BLOCKED | C-007, G-003 | M | Detection review UI |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
-| C-010 | Claude | P2 | BLOCKED | C-004 | M | Every profile input matters; fatigue |
+| C-010 | Claude | P2 | READY | C-004 | M | Every profile input matters; fatigue |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
 | C-012 | Claude | P2 | BLOCKED | C-005 | M | Climber in the 3D view |
 | G-001 | Gemini | P0 | BLOCKED | C-001, PHOTOS | M | Evaluation harness and baseline |

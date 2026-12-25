@@ -1,7 +1,7 @@
 import type { Route } from '../model/schema'
 import { dynamicGain, type ClimberProfile } from '../climber/profile'
 import { buildContext } from './context'
-import { centerOfMass, contactPoint, evaluateStatics, hipPos, isHand, limbReach, shoulderPos, side, solvePose, stanceGate, type PoseResult } from './body'
+import { centerOfMass, contactPoint, evaluateStatics, hipPos, isHand, limbReach, shoulderPos, shiftPose, side, solvePose, stanceGate, type PoseResult } from './body'
 import { smearEffectiveness } from './grip'
 import { describeMove, effortLabel, holdName, stanceLabel } from './explain'
 import { handPatch, handTarget, holdIdOf, primaryPatch } from './patches'
@@ -74,6 +74,9 @@ const MOVE_LIMIT = 1.2
 /** A deadpoint must be caught with margin. */
 const CATCH_LIMIT = 0.92
 
+/** Reasons about holding on, as opposed to reaching. */
+const isStrengthReason = (r: string) => /^(too hard|can't let go|barn door|deadpoint)/.test(r)
+
 interface Move {
   kind: MoveKind
   limb: Limb
@@ -124,6 +127,9 @@ const q = (v: number) => Math.round(v / 0.05) * 0.05
 
 export class Planner {
   private poseCache = new Map<string, PoseResult>()
+  private releaseCache = new Map<string, PoseResult>()
+  /** Expanded positions by hand pair, so a failure can be explained from every foot position tried. */
+  private tried = new Map<string, Map<string, Node>>()
   expanded = 0
   strategy: BetaStrategy = 'straight'
   private readonly gain: number
@@ -143,6 +149,21 @@ export class Planner {
     if (!r) {
       r = solvePose(c, this.ctx, stance)
       this.poseCache.set(key, r)
+    }
+    return r
+  }
+
+  /** The pose in this stance that best holds on while `limb` is off, with the grip limits as the yardstick. */
+  releasePose(c: Contacts, limb: Limb, from: PoseResult, midLimit: number, swing = 1): PoseResult {
+    const key = `${contactsKey(c)}|${from.pose.stance}|${limb}|${midLimit}|${swing}`
+    let r = this.releaseCache.get(key)
+    if (!r) {
+      r = shiftPose(from, c, this.ctx, (p) => {
+        const on = evaluateStatics(c, p, this.ctx)
+        if (on.barnDoor > 0.08 && !on.opposed) return Number.POSITIVE_INFINITY
+        return Math.max(on.uMax, evaluateStatics(c, p, this.ctx, limb, swing).uMax / midLimit)
+      })
+      this.releaseCache.set(key, r)
     }
     return r
   }
@@ -226,16 +247,20 @@ export class Planner {
   }
 
   /**
-   * Wall smears only when this foot has no hold of its own.
-   * The hold the other foot is on does not count.
+   * Wall smears only when no free hold helps this foot. The hold the other foot
+   * is on does not count. For a foot more than a leg's length below the hips,
+   * neither does a hold that would not raise it.
    */
   smearOptions(pose: Pose, limb: 'LF' | 'RF', contacts: Contacts): FootContact[] {
     const other = contacts[limb === 'LF' ? 'RF' : 'LF']
     const taken = other?.kind === 'hold' ? other.id : null
     const hip = hipPos(pose, this.ctx, side(limb))
     const yMax = this.footYMax(contacts)
+    const cur = contacts[limb]
+    const curY = !cur ? null : cur.kind === 'smear' ? cur.y : (lookup(this.ctx, cur.id)?.y ?? null)
+    const lags = curY !== null && this.naturalHipY(contacts) - curY > this.ctx.dims.leg
     const nearby = this.ctx.footHolds.some(
-      (h) => h.id !== taken && h.y <= yMax + 0.02 && h.y >= 0.03 && Math.hypot(h.x - hip.x, h.y - hip.y) <= this.ctx.footReach + 0.35,
+      (h) => h.id !== taken && (!lags || h.y > curY + 0.05) && h.y <= yMax + 0.02 && h.y >= 0.03 && Math.hypot(h.x - hip.x, h.y - hip.y) <= this.ctx.footReach + 0.35,
     )
     if (nearby) return []
     return this.wallSmears(pose, limb, yMax, taken)
@@ -574,8 +599,13 @@ export class Planner {
     if (!launch.feasible) {
       launch = { pose: node.pose, feasible: true, stretch: node.stretch, cost: 0, violations: [] }
     }
-    const launchU = evaluateStatics(node.contacts, launch.pose, this.ctx, limb).uMax
-    if (launchU > 1 + 0.25 * this.ctx.profile.power) return null
+    const launchLimit = 1 + 0.25 * this.ctx.profile.power
+    let launchU = evaluateStatics(node.contacts, launch.pose, this.ctx, limb).uMax
+    if (launchU > launchLimit) {
+      launch = this.releasePose(node.contacts, limb, launch, launchLimit)
+      launchU = evaluateStatics(node.contacts, launch.pose, this.ctx, limb).uMax
+    }
+    if (launchU > launchLimit) return null
     for (const stance of ['square', launchStance] as const) {
       const pr = this.pose(contacts, stance)
       // The catch may sit up to dynamicGain past the arrived shoulder. The launch
@@ -702,12 +732,15 @@ export class Planner {
     const stances = this.stanceList(node, limb, contacts)
     let best: Node | null = null
     let bestFail = 'out of reach'
+    const failed = (reason: string) => {
+      if (!isStrengthReason(bestFail) || isStrengthReason(reason)) bestFail = reason
+    }
     const cutting = !isHand(limb) && contacts[limb] === null && !node.contacts[limb === 'LF' ? 'RF' : 'LF']
     for (let i = 0; i < stances.length; i++) {
       const stance = stances[i]
       const gate = stanceGate(contacts, stance, ctx)
       if (!gate.ok) {
-        bestFail = gate.reason
+        failed(gate.reason)
         continue
       }
       let placed = contacts
@@ -719,27 +752,38 @@ export class Planner {
           pr = rescued.pose
         }
       }
-      const stretched = Math.max(0, ...Object.values(pr.stretch).map((s) => s ?? 0))
+      let stretched = Math.max(0, ...Object.values(pr.stretch).map((s) => s ?? 0))
       if (stance === 'square' && (stretched >= 0.9 || !pr.feasible)) {
         const hip = this.hipFor(limb)
         if (!stances.includes(hip)) stances.push(hip)
       }
       if (!pr.feasible) {
-        bestFail = `out of reach (${pr.violations.join(', ') || 'no pose'})`
+        failed(`out of reach (${pr.violations.join(', ') || 'no pose'})`)
         continue
       }
-      const after = evaluateStatics(placed, pr.pose, ctx)
+      const swing = cutting ? 1.25 : 1
+      let after = evaluateStatics(placed, pr.pose, ctx)
+      let uMid = evaluateStatics(placed, pr.pose, ctx, limb, swing).uMax
+      if (after.uMax > 1 || uMid > MOVE_LIMIT) {
+        const shifted = this.releasePose(placed, limb, pr, MOVE_LIMIT, swing)
+        uMid = evaluateStatics(placed, shifted.pose, ctx, limb, swing).uMax
+        // The shift is for letting go. Settle back once the limb lands, if that pose holds.
+        if (after.uMax > 1 || (after.barnDoor > 0.08 && !after.opposed)) {
+          pr = shifted
+          stretched = Math.max(0, ...Object.values(pr.stretch).map((s) => s ?? 0))
+          after = evaluateStatics(placed, pr.pose, ctx)
+        }
+      }
       if (after.barnDoor > 0.08 && !after.opposed) {
-        bestFail = 'barn door: no hold opposes the swing'
+        failed('barn door: no hold opposes the swing')
         continue
       }
       if (after.uMax > 1) {
-        bestFail = `too hard to hold (${Math.round(after.uMax * 100)}% of grip capacity)`
+        failed(`too hard to hold (${Math.round(after.uMax * 100)}% of grip capacity)`)
         continue
       }
-      const uMid = evaluateStatics(placed, pr.pose, ctx, limb, cutting ? 1.25 : 1).uMax
       if (uMid > MOVE_LIMIT) {
-        bestFail = `can't let go to move (${Math.round(uMid * 100)}% on the remaining holds)`
+        failed(`can't let go to move (${Math.round(uMid * 100)}% on the remaining holds)`)
         continue
       }
       const child = this.price(node, limb, placed, pr, after, uMid, false, penalty)
@@ -887,6 +931,9 @@ export class Planner {
       for (const node of frontier) {
         if (node.g >= goalCost()) continue
         this.expanded++
+        const hands = `${node.contacts.LH}|${node.contacts.RH}`
+        if (!this.tried.has(hands)) this.tried.set(hands, new Map())
+        this.tried.get(hands)!.set(node.key, node)
         const consider = (child: Node | string) => {
           if (typeof child === 'string') return
           if (this.isGoal(child.contacts)) {
@@ -928,6 +975,7 @@ export class Planner {
     const { ctx } = this
     const out: string[] = []
     const held = [node.contacts.LH, node.contacts.RH]
+    const from = [node, ...[...(this.tried.get(held.join('|'))?.values() ?? [])].filter((n) => n.key !== node.key)].slice(0, 16)
     const progressWith = (id: string) => this.heuristic({ ...node.contacts, LH: id, RH: id })
     const here = Math.min(...held.map((id) => (id ? progressWith(id) : Infinity)))
     const hands = held.map((id) => lookup(ctx, id!)!).filter(Boolean)
@@ -937,13 +985,20 @@ export class Planner {
       .sort((a, b) => dist(a) - dist(b) || a.id.localeCompare(b.id))
       .slice(0, 3)
     for (const h of upward) {
-      const reasons = (['LH', 'RH'] as const).map((limb) => [limb, this.tryMove(node, limb, h.id, new Map())] as const)
+      const reasons = (['LH', 'RH'] as const).map((limb) => {
+        const results = from.map((n) => this.tryMove(n, limb, h.id, new Map()))
+        // Out of reach only if it is from every foot position; otherwise say what stopped the hand.
+        const strength = results.find((r) => typeof r === 'string' && isStrengthReason(r))
+        return [limb, results.find((r) => typeof r !== 'string') ?? strength ?? results[0]] as const
+      })
       if (reasons.every(([, r]) => typeof r === 'string')) {
         const text = [...new Set(reasons.map(([limb, r]) => `${limb === 'LH' ? 'left' : 'right'} hand ${r as string}`))]
         out.push(`${holdName(h)}: ${text.join('; ')}`)
       }
     }
-    if (out.length === 0 && upward.length === 0) out.push('No usable hand holds closer to the finish.')
+    if (out.length === 0) {
+      out.push(upward.length === 0 ? 'No usable hand holds closer to the finish.' : 'The next holds can be reached, but every way on from them is a dead end.')
+    }
     return out
   }
 }

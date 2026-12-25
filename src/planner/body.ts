@@ -332,6 +332,22 @@ export function solvePose(contacts: Contacts, ctx: PlannerContext, stance: Stanc
   return describePose(best.pose, best.cost, ctx, pts)
 }
 
+/**
+ * Shift the body, keeping every contact, to lower `score`. `solvePose` finds a
+ * comfortable hang; letting go of a limb needs the weight over what stays on.
+ * Only legal poses count, so this never widens a limit. Deterministic.
+ */
+export function shiftPose(start: PoseResult, contacts: Contacts, ctx: PlannerContext, score: (p: Pose) => number): PoseResult {
+  const pts: Partial<Record<Limb, Vec2>> = {}
+  for (const limb of ['LH', 'RH', 'LF', 'RF'] as const) {
+    const p = contactPoint(contacts, limb, ctx)
+    if (p) pts[limb] = p
+  }
+  const legal = (p: Pose) => (describePose(p, 0, ctx, pts).feasible ? score(p) : Number.POSITIVE_INFINITY)
+  const { pose } = patternSearch(start.pose, legal)
+  return pose === start.pose ? start : describePose(pose, poseCost(pose, contacts, ctx, pts), ctx, pts)
+}
+
 function describePose(pose: Pose, cost: number, ctx: PlannerContext, pts: Partial<Record<Limb, Vec2>>): PoseResult {
   const stretch: Partial<Record<Limb, number>> = {}
   const violations: string[] = []
