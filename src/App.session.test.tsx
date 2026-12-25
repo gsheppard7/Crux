@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route } from './model/schema'
@@ -34,16 +34,19 @@ describe('saved beta and undo', () => {
     fireEvent.click(screen.getByRole('button', { name: /Find beta/ }))
     expect(await screen.findByText(/Verdict/, undefined, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.queryByText(/re-run/)).not.toBeInTheDocument()
+    expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
 
     // Undo reverses the angle edit, not the planning, and the plan stays visible.
     fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
     expect(angle().value).toBe('0')
     expect(screen.getByText(/Verdict/)).toBeInTheDocument()
     expect(screen.getByText(/re-run/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('avatar-overlay')).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: /Undo/ })).toBeDisabled()
 
     fireEvent.click(screen.getByRole('button', { name: /Redo/ }))
     expect(angle().value).toBe('5')
     expect(screen.queryByText(/re-run/)).not.toBeInTheDocument()
+    expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
   })
 })

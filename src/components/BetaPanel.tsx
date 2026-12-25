@@ -88,6 +88,7 @@ export function BetaPanel({
           }}
           speed={speed}
           setSpeed={setSpeed}
+          stale={stale}
           route={route}
           profile={profile}
           onPlayback={onPlayback}
@@ -105,6 +106,7 @@ function BetaResult({
   setBetaIndex,
   speed,
   setSpeed,
+  stale,
   route,
   profile,
   onPlayback,
@@ -116,12 +118,15 @@ function BetaResult({
   setBetaIndex: (i: number) => void
   speed: number
   setSpeed: (s: number) => void
+  /** The route or climber no longer matches the plan. */
+  stale: boolean
   route: Route
   profile: ClimberProfile
   onPlayback: (p: BetaPlayback) => void
 }) {
   const playback = usePlayback(beta?.steps.length ?? 0, speed)
-  const ctx = useMemo(() => (beta ? buildContext(route, profile) : null), [beta, route, profile])
+  // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
+  const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
 
   useEffect(() => {
     onPlayback({ beta, time: playback.time, ctx })
