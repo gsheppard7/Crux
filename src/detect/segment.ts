@@ -190,9 +190,26 @@ function madOfDeltas(labs: Lab[], center: Lab): number {
   return Math.max(1.5, mad)
 }
 
+function medianLabOfBand(data: ImageData, y0: number, y1: number, xStep: number): Lab | null {
+  const { width: W, height: H, data: buf } = data
+  const ys = Math.max(0, y0)
+  const ye = Math.min(H, y1)
+  if (ys >= ye) return null
+  const samples: Lab[] = []
+  for (let y = ys; y < ye; y++) {
+    for (let x = 0; x < W; x += xStep) {
+      const i = (y * W + x) * 4
+      if (buf[i + 3]! < 128) continue
+      samples.push(rgbToLab(pixelRgb(buf, i)))
+    }
+  }
+  return samples.length > 0 ? medianLab(samples) : null
+}
+
 /**
- * Mat = bottom-band color differing from wall. Scan rows from bottom; rows
- * with ≥55% mat-colored set floorV at the top of that contiguous band.
+ * Mat = bottom-band color differing from wall with a sharp horizontal boundary.
+ * Scan rows from bottom; rows with ≥55% mat-colored set floorV at the top of
+ * that contiguous band. Smooth lighting gradients and vignettes are rejected.
  */
 export function detectFloorV(data: ImageData, wallLab: Lab): number | null {
   const { width: W, height: H } = data
@@ -210,6 +227,7 @@ export function detectFloorV(data: ImageData, wallLab: Lab): number | null {
   if (deltaE(matLab, wallLab) < 12) return null
 
   let floorRow = H
+  let matBottomRow = -1
   let inMat = false
   for (let y = H - 1; y >= 0; y--) {
     let matCount = 0
@@ -219,6 +237,7 @@ export function detectFloorV(data: ImageData, wallLab: Lab): number | null {
     }
     const frac = matCount / W
     if (frac >= 0.55) {
+      if (!inMat) matBottomRow = y
       inMat = true
       floorRow = y
     } else if (inMat) {
@@ -227,7 +246,33 @@ export function detectFloorV(data: ImageData, wallLab: Lab): number | null {
       break
     }
   }
-  if (!inMat) return null
+  if (!inMat || matBottomRow < 0) return null
+
+  // Mat must touch the bottom of the frame and span a meaningful height
+  // (avoids thin panel seams or floating shadows in the lower wall).
+  const maxBottomGap = Math.max(4, Math.round(H * 0.04))
+  const minMatRows = Math.max(4, Math.round(H * 0.03))
+  if (matBottomRow < H - 1 - maxBottomGap) return null
+  if (matBottomRow - floorRow + 1 < minMatRows) return null
+
+  // Verify a sharp horizontal edge at floorRow rather than a smooth lighting
+  // gradient or radial vignette darkening the bottom of the wall.
+  const band = Math.max(3, Math.round(H * 0.025))
+  const xStep = Math.max(1, Math.floor(W / 64))
+  const belowLab = medianLabOfBand(data, floorRow, floorRow + band, xStep)
+  const aboveLab = medianLabOfBand(data, floorRow - band, floorRow, xStep)
+  if (!belowLab || !aboveLab) return null
+  const stepDelta = deltaE(aboveLab, belowLab)
+  if (stepDelta < 12) return null
+
+  const farAboveLab = floorRow >= band + 2 ? medianLabOfBand(data, floorRow - 2 * band, floorRow - band, xStep) : null
+  const farBelowLab =
+    floorRow + 2 * band <= H ? medianLabOfBand(data, floorRow + band, floorRow + 2 * band, xStep) : null
+  const aboveSlope = farAboveLab ? deltaE(aboveLab, farAboveLab) : 0
+  const belowSlope = farBelowLab ? deltaE(belowLab, farBelowLab) : 0
+  const localSlope = Math.max(aboveSlope, belowSlope)
+  if (stepDelta < 2.2 * Math.max(1, localSlope)) return null
+
   return floorRow / H
 }
 

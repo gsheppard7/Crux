@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "crux-gym-eval-example",
+  "photos": [
+    {
+      "id": "gym-a-001",
+      "imagePath": "images/gym-a-001.jpg",
+      "width": 1800,
+      "height": 2400,
+      "gym": "Example Gym A",
+      "split": "holdout",
+      "lighting": "overhead-even",
+      "wallAngleDeg": 15,
+      "knownMeasurement": {
+        "description": "4-foot plywood panel width (1.22 m over 610 px)",
+        "metersPerPixel": 0.002
+      },
+      "targetColor": "pink",
+      "holds": [
+        {
+          "id": "h1",
+          "center": { "u": 0.35, "v": 0.72 },
+          "radius": 0.04,
+          "outline": [
+            { "u": 0.31, "v": 0.70 },
+            { "u": 0.39, "v": 0.70 },
+            { "u": 0.39, "v": 0.74 },
+            { "u": 0.31, "v": 0.74 }
+          ],
+          "type": "jug",
+          "facingDeg": 0,
+          "routeId": "route-pink-1",
+          "isStart": true,
+          "isFinish": false,
+          "color": "#ec4899"
+        }
+      ],
+      "notes": "Example entry only; do not commit real photos without permission."
+    }
+  ]
+}

@@ -176,4 +176,70 @@ describe('segment + detect', () => {
     const targets = seg.components.filter((c) => c.isTarget)
     expect(targets.length).toBeGreaterThanOrEqual(3)
   })
+
+  it('returns null floorV on a V1-style gradient wall with vignette and no mat', () => {
+    const W = 320
+    const H = 400
+    const data = createImageData(W, H, { r: 214, g: 211, b: 209 })
+    const top = { r: 214, g: 211, b: 209 } // #d6d3d1
+    const bot = { r: 168, g: 162, b: 158 } // #a8a29e
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const t = Math.min(1, Math.max(0, 0.25 * (x / W) + 0.75 * (y / H)))
+        let r = top.r + (bot.r - top.r) * t
+        let g = top.g + (bot.g - top.g) * t
+        let b = top.b + (bot.b - top.b) * t
+        // Radial vignette matching wallArt.ts (0 from r<=0.6, up to 0.45 black at edge)
+        const dx = (x / W - 0.5) / 0.5
+        const dy = (y / H - 0.5) / 0.5
+        const dist = Math.hypot(dx, dy)
+        const vFactor = Math.max(0, Math.min(1, (dist - 0.6) / 0.9)) * 0.45
+        const keep = 1 - vFactor
+        r *= keep
+        g *= keep
+        b *= keep
+        const i = (y * W + x) * 4
+        data.data[i] = Math.round(r)
+        data.data[i + 1] = Math.round(g)
+        data.data[i + 2] = Math.round(b)
+        data.data[i + 3] = 255
+      }
+    }
+    const wallLab = rgbToLab({ r: 200, g: 196, b: 193 })
+    expect(detectFloorV(data, wallLab)).toBeNull()
+  })
+
+  it('still detects floorV when a gradient wall has a real dark mat', () => {
+    const W = 320
+    const H = 400
+    const data = createImageData(W, H, { r: 214, g: 211, b: 209 })
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const t = y / H
+        const i = (y * W + x) * 4
+        data.data[i] = Math.round(214 - 46 * t)
+        data.data[i + 1] = Math.round(211 - 49 * t)
+        data.data[i + 2] = Math.round(209 - 51 * t)
+        data.data[i + 3] = 255
+      }
+    }
+    const matH = Math.floor(H * 0.16)
+    fillRect(data, 0, H - matH, W, matH, { r: 35, g: 38, b: 42 })
+    const floorV = detectFloorV(data, rgbToLab({ r: 198, g: 194, b: 191 }))
+    expect(floorV).not.toBeNull()
+    expect(floorV!).toBeCloseTo((H - matH) / H, 1)
+  })
+
+  it('returns null floorV on a flat wall or thin bottom seam without a mat', () => {
+    const W = 320
+    const H = 400
+    const wall = { r: 210, g: 195, b: 175 }
+    const data = createImageData(W, H, wall)
+    const wallLab = rgbToLab(wall)
+    expect(detectFloorV(data, wallLab)).toBeNull()
+
+    // Thin dark seam (3 px) near the bottom should not be treated as a mat.
+    fillRect(data, 0, H - 3, W, 3, { r: 30, g: 30, b: 30 })
+    expect(detectFloorV(data, wallLab)).toBeNull()
+  })
 })
