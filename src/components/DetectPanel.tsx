@@ -1,23 +1,75 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { DetectionResult, RouteProposal } from '../contracts/detection'
 import type { Hold, Route } from '../model/schema'
-import { NAMED_COLORS, type NamedColorName, type Rgb } from '../detect/color'
+import { hexToRgb, matchesNamedColor, NAMED_COLORS, type NamedColorName, type Rgb } from '../detect/color'
 import { classicalDetector } from '../integration/classicalDetector'
 import { detectionToHolds } from '../integration/detectionToHolds'
 import { loadImageData, runDetector } from '../integration/runDetector'
 import { Button, Field, Section, Toggle } from './form'
 
+/** The climb and photo a detection was made on. */
+export interface DetectionSource {
+  routeId: string
+  photo: string | null
+}
+
+export interface DetectionMeta {
+  startHoldIds: string[]
+  finishHoldIds: string[]
+  /** Ignore the holds if the route has moved on from this. */
+  source: DetectionSource
+}
+
 export interface DetectPanelProps {
   route: Route
-  /** Called after a successful run. Parent merges holds / floorV into the route. */
-  onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta?: { startHoldIds: string[]; finishHoldIds: string[] }) => void
+  /** Called once a proposal is chosen. Parent merges holds / floorV into the route. */
+  onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta: DetectionMeta) => void
   pickMode: boolean
   onRequestPick: () => void
   sampledColor: Rgb | null
   onClearSample: () => void
 }
 
+interface Run {
+  source: DetectionSource
+  result: DetectionResult
+  includeOther: boolean
+  /** Index of the applied proposal, or null while the user has not chosen. */
+  chosen: number | null
+}
+
+/**
+ * At or below this, ask the user to check the route. The grouping step gives at
+ * most 0.8 to routes it had to separate by guesswork. Not calibrated on photos.
+ */
+const LOW_CONFIDENCE = 0.8
+
 function rgbCss(c: Rgb): string {
   return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`
+}
+
+const sourceOf = (route: Route): DetectionSource => ({ routeId: route.id, photo: route.image.dataUrl })
+const sameSource = (a: DetectionSource, b: DetectionSource) => a.routeId === b.routeId && a.photo === b.photo
+
+const countHolds = (n: number) => `${n} hold${n === 1 ? '' : 's'}`
+const percent = (confidence: number) => `about ${Math.round(confidence * 100)}% confidence`
+
+function colorLabel(hex: string | null): string {
+  const rgb = hex === null ? null : hexToRgb(hex)
+  return (rgb && NAMED_COLORS.find((c) => matchesNamedColor(rgb, c.name))?.label) ?? 'Unnamed color'
+}
+
+/** Where a proposal starts and finishes, to tell routes of one color apart. */
+function describePath(result: DetectionResult, proposal: RouteProposal): string {
+  const side = (ids: string[]) => {
+    const us = result.holds.filter((h) => ids.includes(h.id)).map((h) => h.center.u)
+    if (us.length === 0) return null
+    const u = us.reduce((sum, x) => sum + x, 0) / us.length
+    return u < 0.4 ? 'left' : u > 0.6 ? 'right' : 'middle'
+  }
+  const start = side(proposal.startIds)
+  const finish = side(proposal.finishIds)
+  return [start && `starts ${start}`, finish && `finishes ${finish}`].filter(Boolean).join(', ')
 }
 
 export function DetectPanel({
@@ -28,26 +80,37 @@ export function DetectPanel({
   sampledColor,
   onClearSample,
 }: DetectPanelProps) {
-  const [named, setNamed] = useState<NamedColorName>('pink')
+  const [named, setNamed] = useState<NamedColorName | null>(null)
   const [sensitivity, setSensitivity] = useState(0.55)
   const [includeOther, setIncludeOther] = useState(false)
   const [replaceModel, setReplaceModel] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [summary, setSummary] = useState<string | null>(null)
-  const [warnings, setWarnings] = useState<string[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [lastRun, setLastRun] = useState<Run | null>(null)
+
+  const latestSource = useRef(sourceOf(route))
+  useLayoutEffect(() => {
+    latestSource.current = sourceOf(route)
+  })
 
   const canRun = Boolean(route.image.dataUrl) && !busy
+  // Results for another photo or climb are never shown or applied.
+  const run = lastRun && sameSource(lastRun.source, sourceOf(route)) ? lastRun : null
 
-  async function run() {
-    if (!route.image.dataUrl) {
-      setWarnings(['Load a wall photo before running detection.'])
-      return
-    }
+  function choose(from: Run, index: number) {
+    const { holds, startHoldIds, finishHoldIds } = detectionToHolds(from.result, index, from.includeOther)
+    setLastRun({ ...from, chosen: index })
+    onApply(holds, from.result.wall.floorV, replaceModel, { startHoldIds, finishHoldIds, source: from.source })
+  }
+
+  async function detect() {
+    const source = sourceOf(route)
+    if (!source.photo) return
     setBusy(true)
-    setSummary(null)
-    setWarnings([])
+    setError(null)
+    setLastRun(null)
     try {
-      const image = await loadImageData(route.image.dataUrl)
+      const image = await loadImageData(source.photo)
       const result = await runDetector(classicalDetector, image, {
         color: sampledColor ? { rgb: sampledColor, tolerance: 18 } : named,
         sensitivity,
@@ -55,29 +118,42 @@ export function DetectPanel({
         metersPerPixel: route.wall.metersPerPixel,
         wallAngleDeg: route.wall.angleDeg,
       })
-      setWarnings(result.warnings)
-      const { holds, startHoldIds, finishHoldIds } = detectionToHolds(result)
-      const inRoute = holds.filter((h) => h.inRoute).length
-      const { floorV } = result.wall
-      setSummary(
-        `${inRoute} route hold${inRoute === 1 ? '' : 's'}` +
-          (holds.length > inRoute ? ` (+${holds.length - inRoute} other)` : '') +
-          (floorV != null ? ` · floor at v=${floorV.toFixed(2)}` : ''),
-      )
-      onApply(holds, floorV, replaceModel, { startHoldIds, finishHoldIds })
+      if (!sameSource(source, latestSource.current)) {
+        setError('The photo or climb changed during detection, so the result was discarded. Run detection again.')
+        return
+      }
+      const next: Run = { source, result, includeOther, chosen: null }
+      if (result.routes.length === 1) choose(next, 0)
+      else setLastRun(next)
     } catch (e) {
-      setWarnings([e instanceof Error ? e.message : 'Detection failed.'])
+      setError(e instanceof Error ? e.message : 'Detection failed.')
     } finally {
       setBusy(false)
     }
   }
 
+  const filtered = sampledColor !== null || named !== null
+
   return (
     <Section title="Auto-detect">
-      <Field label="Route color">
+      <Field label="Route color (optional)">
         {() => (
           <div className="space-y-2">
             <div className="flex flex-wrap gap-1.5" role="listbox" aria-label="Named hold colors">
+              <button
+                type="button"
+                role="option"
+                aria-selected={!filtered}
+                onClick={() => {
+                  onClearSample()
+                  setNamed(null)
+                }}
+                className={`h-7 rounded-md border-2 px-2 text-xs font-medium transition ${
+                  filtered ? 'border-stone-700 hover:border-stone-500' : 'border-amber-400 ring-1 ring-amber-400/40'
+                }`}
+              >
+                Any color
+              </button>
               {NAMED_COLORS.map((c) => {
                 const selected = !sampledColor && named === c.name
                 return (
@@ -86,6 +162,7 @@ export function DetectPanel({
                     type="button"
                     role="option"
                     aria-selected={selected}
+                    aria-label={c.label}
                     title={c.label}
                     onClick={() => {
                       onClearSample()
@@ -122,8 +199,10 @@ export function DetectPanel({
             </div>
             <p className="text-[11px] text-stone-500">
               {sampledColor
-                ? 'Matching pixels near the sampled color (Lab ΔE).'
-                : `Matching named color: ${named}.`}
+                ? 'Only looking for routes near the sampled color.'
+                : named
+                  ? `Only looking for ${named} routes.`
+                  : 'Looking for routes of every color.'}
             </p>
           </div>
         )}
@@ -147,28 +226,96 @@ export function DetectPanel({
       <Toggle
         checked={includeOther}
         onChange={setIncludeOther}
-        label="Include other-color holds"
-        title="Keep non-route holds as off-route annotations"
+        label="Include holds outside the route"
+        title="Keep the other detected holds as off-route annotations"
       />
       <Toggle
         checked={replaceModel}
         onChange={setReplaceModel}
         label="Replace previous auto holds"
-        title="Remove holds with source=model before applying"
+        title="Remove uncorrected auto-detected holds before applying"
       />
 
-      <Button variant="primary" disabled={!canRun} onClick={() => void run()} className="w-full">
+      <Button variant="primary" disabled={!canRun} onClick={() => void detect()} className="w-full">
         {busy ? 'Detecting…' : 'Run detection'}
       </Button>
 
-      {summary && <p className="text-sm text-stone-200">{summary}</p>}
-      {warnings.length > 0 && (
+      <div aria-live="polite" className="space-y-2">
+        {run && <RunSummary run={run} filtered={filtered} />}
+        {run && run.chosen === null && run.result.routes.length > 0 && (
+          <>
+            <ul aria-label="Route proposals" className="space-y-1.5">
+              {run.result.routes.map((p, i) => (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    onClick={() => choose(run, i)}
+                    className="flex w-full items-center gap-2.5 rounded-md border border-stone-700 px-2.5 py-2 text-left hover:border-amber-500"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-6 w-6 shrink-0 rounded border border-stone-600"
+                      style={{ backgroundColor: p.color ?? 'transparent' }}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-stone-100">
+                        {colorLabel(p.color)} · {countHolds(p.holdIds.length)}
+                      </span>{' '}
+                      <span className="block text-xs text-stone-400">{describePath(run.result, p)}</span>{' '}
+                      <span className={`block text-xs ${p.confidence <= LOW_CONFIDENCE ? 'text-amber-200' : 'text-stone-400'}`}>
+                        {percent(p.confidence)}
+                        {p.confidence <= LOW_CONFIDENCE && ' (low)'}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11px] text-stone-500">Confidence is the detector’s own estimate, not measured accuracy.</p>
+            <Button variant="ghost" onClick={() => setLastRun(null)}>
+              Keep current holds
+            </Button>
+          </>
+        )}
+        {error && <p className="text-sm text-amber-200">{error}</p>}
+      </div>
+
+      {run && run.result.warnings.length > 0 && (
         <ul className="space-y-1 text-[11px] leading-snug text-amber-200/90">
-          {warnings.map((w) => (
+          {run.result.warnings.map((w) => (
             <li key={w}>⚠ {w}</li>
           ))}
         </ul>
       )}
     </Section>
+  )
+}
+
+function RunSummary({ run, filtered }: { run: Run; filtered: boolean }) {
+  const { routes, holds } = run.result
+  if (routes.length === 0) {
+    return (
+      <p className="text-sm text-amber-200">
+        No route found, so your holds were not changed.
+        {holds.length > 0 && ` ${countHolds(holds.length)} seen, but not enough of one color to suggest a route.`}{' '}
+        {filtered ? 'Try Any color, another color or a higher sensitivity.' : 'Try a higher sensitivity, or add holds by hand.'}
+      </p>
+    )
+  }
+  if (run.chosen === null) {
+    return <p className="text-sm text-stone-200">Found {routes.length} possible routes. Choose the one you want to climb.</p>
+  }
+  const applied = routes[run.chosen]
+  const others = holds.length - applied.holdIds.length
+  return (
+    <>
+      <p className="text-sm text-stone-200">
+        {colorLabel(applied.color)} route: {countHolds(applied.holdIds.length)}, {percent(applied.confidence)} (an estimate, not measured accuracy).
+        {others > 0 && ` ${countHolds(others)} outside it ${run.includeOther ? 'added as off-route' : 'left out'}.`}
+      </p>
+      {applied.confidence <= LOW_CONFIDENCE && (
+        <p className="text-sm text-amber-200">Low confidence. Check the holds, start and finish before finding beta.</p>
+      )}
+    </>
   )
 }

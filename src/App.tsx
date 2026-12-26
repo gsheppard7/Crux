@@ -34,7 +34,7 @@ import { IssuesPanel } from './components/IssuesPanel'
 import { BetaPanel, type BetaPlayback } from './components/BetaPanel'
 import { ClimberModal } from './components/ClimberModal'
 import { LibraryModal } from './components/LibraryModal'
-import { DetectPanel } from './components/DetectPanel'
+import { DetectPanel, type DetectionMeta } from './components/DetectPanel'
 import { AvatarOverlay } from './components/AvatarOverlay'
 import { Modal } from './components/Modal'
 import { Button, MenuItem, Section } from './components/form'
@@ -191,9 +191,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   )
 
   const applyDetected = useCallback(
-    (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta?: { startHoldIds: string[]; finishHoldIds: string[] }) => {
-      const found = { holds, floorV, startHoldIds: meta?.startHoldIds ?? [], finishHoldIds: meta?.finishHoldIds ?? [] }
-      apply((r) => mergeDetected(r, found, replaceModelHolds))
+    (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, { startHoldIds, finishHoldIds, source }: DetectionMeta) => {
+      const found = { holds, floorV, startHoldIds, finishHoldIds }
+      // Checked here too, because a photo or climb change may be queued ahead of this edit.
+      apply((r) => (r.id === source.routeId && r.image.dataUrl === source.photo ? mergeDetected(r, found, replaceModelHolds) : r))
       setToast({ message: `Detected ${holds.length} hold${holds.length === 1 ? '' : 's'} — adjust as needed`, tone: 'ok' })
     },
     [apply],
