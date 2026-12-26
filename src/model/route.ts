@@ -101,6 +101,29 @@ function normalizeFacing(deg: number | null): number | null {
   return ((Math.round(deg) % 360) + 360) % 360
 }
 
+/**
+ * Fields a user corrects on a detected hold: position, size, shape, type,
+ * usage, and route membership. Changing one makes the hold the user's own, so
+ * re-detection keeps it.
+ */
+const CORRECTION_FIELDS = [
+  'u',
+  'v',
+  'radius',
+  'outline',
+  'facingDeg',
+  'depthCm',
+  'patches',
+  'type',
+  'allowHand',
+  'allowFoot',
+  'inRoute',
+] as const satisfies readonly (keyof Hold)[]
+
+function isCorrected(before: Hold, after: Hold): boolean {
+  return CORRECTION_FIELDS.some((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+}
+
 export function updateHold(route: Route, id: string, patch: Partial<Omit<Hold, 'id'>>): Route {
   let changed = false
   const holds = route.holds.map((h) => {
@@ -120,6 +143,7 @@ export function updateHold(route: Route, id: string, patch: Partial<Omit<Hold, '
     }
     if (next.difficulty !== null) next.difficulty = clamp(Math.round(next.difficulty), 1, 5)
     if (next.depthCm !== null) next.depthCm = clamp(next.depthCm, 0, 200)
+    if (next.source === 'model' && isCorrected(h, next)) next.source = 'manual'
     return next
   })
   if (!changed) return route
@@ -183,25 +207,27 @@ function toggleIn(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 }
 
+/** Holds after the user toggled one as start or finish, which also confirms a detected hold. */
+function holdsAfterToggle(route: Route, hold: Hold, nowChosen: boolean): Hold[] {
+  const inRoute = hold.inRoute || nowChosen
+  const source = hold.source === 'model' ? 'manual' : hold.source
+  if (inRoute === hold.inRoute && source === hold.source) return route.holds
+  return route.holds.map((h) => (h.id === hold.id ? { ...h, inRoute, source } : h))
+}
+
 /** Toggling a hold into start/finish also puts it in the route. */
 export function toggleStart(route: Route, id: string): Route {
   const hold = getHold(route, id)
   if (!hold) return route
   const startHoldIds = toggleIn(route.startHoldIds, id)
-  const holds = startHoldIds.includes(id) && !hold.inRoute
-    ? route.holds.map((h) => (h.id === id ? { ...h, inRoute: true } : h))
-    : route.holds
-  return { ...route, holds, startHoldIds }
+  return { ...route, holds: holdsAfterToggle(route, hold, startHoldIds.includes(id)), startHoldIds }
 }
 
 export function toggleFinish(route: Route, id: string): Route {
   const hold = getHold(route, id)
   if (!hold) return route
   const finishHoldIds = toggleIn(route.finishHoldIds, id)
-  const holds = finishHoldIds.includes(id) && !hold.inRoute
-    ? route.holds.map((h) => (h.id === id ? { ...h, inRoute: true } : h))
-    : route.holds
-  return { ...route, holds, finishHoldIds }
+  return { ...route, holds: holdsAfterToggle(route, hold, finishHoldIds.includes(id)), finishHoldIds }
 }
 
 export function toggleInRoute(route: Route, id: string): Route {
@@ -218,15 +244,42 @@ export interface DetectedHolds {
 }
 
 /**
- * Add detected holds, optionally replacing earlier detected ones. Start and
- * finish keep their current holds when the detector suggests none, except
- * those that were just replaced.
+ * Whether two annotations are likely the same physical hold: centers close
+ * relative to the larger circle, and sizes comparable, so a small hold bolted
+ * onto a volume still counts as its own hold.
+ */
+function sameSpot(image: RouteImage, a: Hold, b: Hold): boolean {
+  const large = Math.max(a.radius, b.radius)
+  const small = Math.min(a.radius, b.radius)
+  // Radius is a fraction of the image width, so measure v in widths too.
+  const distance = Math.hypot(a.u - b.u, ((a.v - b.v) * image.height) / image.width)
+  return distance <= 0.8 * large && small * 3 >= large
+}
+
+/**
+ * Add detected holds, optionally replacing earlier detected ones. Holds the
+ * user placed or corrected always stay, and detections on top of them are
+ * skipped.
+ *
+ * Start and finish keep their current holds when the detector suggests none,
+ * except those that were just replaced. If the user already chose holds, a
+ * suggestion is only used where it re-finds a current choice.
  */
 export function mergeDetected(route: Route, found: DetectedHolds, replacePrevious: boolean): Route {
   const kept = replacePrevious ? route.holds.filter((h) => h.source !== 'model') : route.holds
-  const holds = [...kept, ...found.holds]
+  const own = kept.filter((h) => h.source !== 'model')
+  const added = found.holds.filter((h) => !own.some((o) => sameSpot(route.image, h, o)))
+  const holds = [...kept, ...added]
   const ids = new Set(holds.map((h) => h.id))
-  const pick = (suggested: string[], current: string[]) => (suggested.length > 0 ? suggested : current).filter((id) => ids.has(id))
+  const pick = (suggestedIds: string[], currentIds: string[]): string[] => {
+    const suggested = suggestedIds.filter((id) => ids.has(id))
+    if (suggested.length === 0) return currentIds.filter((id) => ids.has(id))
+    const chosen = currentIds.filter((id) => own.some((h) => h.id === id))
+    if (chosen.length === 0) return suggested
+    const current = route.holds.filter((h) => currentIds.includes(h.id))
+    const refound = added.filter((h) => suggested.includes(h.id) && current.some((c) => sameSpot(route.image, h, c)))
+    return [...chosen, ...refound.map((h) => h.id)]
+  }
   const next: Route = {
     ...route,
     holds,

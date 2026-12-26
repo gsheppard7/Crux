@@ -1,10 +1,29 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { Route } from '../model/schema'
+import { couldBeSamePhoto, imageSignature, loadClimbPhoto } from '../lib/library'
+import type { Route, RouteImage } from '../model/schema'
 import { amend, canRedo, canUndo, commit, createHistory, redo, undo, type History } from '../model/history'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 import { loadDefaultSample } from '../samples/sampleRoutes'
 
 export const DRAFT_STORAGE_KEY = 'crux:draft:v1'
+/** Which photo a draft stored without its photo was made on. */
+const DRAFT_PHOTO_KEY = 'crux:draft-photo:v1'
+
+/**
+ * Run `fn` when the app is hidden or the page goes away. iOS may stop the app
+ * soon after, so asynchronous work started here is not guaranteed to finish.
+ */
+export function onAppHide(fn: () => void): () => void {
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') fn()
+  }
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pagehide', fn)
+  return () => {
+    document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('pagehide', fn)
+  }
+}
 
 export interface CommitOptions {
   coalesceKey?: string
@@ -15,8 +34,19 @@ type Action =
   | { type: 'commit'; route: Route; opts?: CommitOptions }
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
   | { type: 'amend'; fn: (r: Route) => Route }
+  | { type: 'restore-photo'; routeId: string; photo: RouteImage }
   | { type: 'undo' }
   | { type: 'redo' }
+
+/**
+ * Put a recovered photo back without touching any edit. Undo and redo states
+ * get it too, since the user may have edited while it was loading.
+ */
+function restorePhoto(state: History<Route>, routeId: string, photo: RouteImage): History<Route> {
+  const fill = (r: Route): Route =>
+    r.id === routeId && !r.image.dataUrl && couldBeSamePhoto(r.image, photo) ? { ...r, image: photo } : r
+  return { ...state, past: state.past.map(fill), present: fill(state.present), future: state.future.map(fill) }
+}
 
 /**
  * The saved plan and climber are not edits, so undo and redo leave them alone.
@@ -35,6 +65,8 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return commit(state, action.fn(state.present), action.opts)
     case 'amend':
       return amend(state, action.fn(state.present))
+    case 'restore-photo':
+      return restorePhoto(state, action.routeId, action.photo)
     case 'undo':
       return keepSession(state, undo(state))
     case 'redo':
@@ -55,18 +87,42 @@ export function loadDraft(storage: Storage | undefined = globalThis.localStorage
   }
 }
 
+const photoKeyValue = (routeId: string, image: RouteImage) => `${routeId}|${imageSignature(image)}`
+
+/** Remember which photo the draft left out, so an older one is never put under newer holds. */
+function rememberOmittedPhoto(route: Route) {
+  try {
+    localStorage.removeItem(DRAFT_PHOTO_KEY)
+    localStorage.setItem(DRAFT_PHOTO_KEY, photoKeyValue(route.id, route.image))
+  } catch {
+    // Recovery then relies on the file name and pixel size alone.
+  }
+}
+
+/** False when the draft is known to have been made on a different photo. */
+function photoFitsDraft(routeId: string, photo: RouteImage): boolean {
+  try {
+    const expected = localStorage.getItem(DRAFT_PHOTO_KEY)
+    return !expected?.startsWith(`${routeId}|`) || expected === photoKeyValue(routeId, photo)
+  } catch {
+    return true
+  }
+}
+
 function saveDraft(route: Route): DraftStatus {
   try {
     localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(route))
+    if (route.image.dataUrl) localStorage.removeItem(DRAFT_PHOTO_KEY)
     return 'saved'
   } catch {
     // Most likely a quota error from a large embedded photo.
     try {
       localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(route, { embedImage: false }))
-      return 'saved-without-image'
     } catch {
       return 'failed'
     }
+    if (route.image.dataUrl) rememberOmittedPhoto(route)
+    return 'saved-without-image'
   }
 }
 
@@ -77,12 +133,38 @@ export function useRouteEditor(initial?: () => Route) {
   const [draftStatus, setDraftStatus] = useState<DraftStatus>('idle')
   const route = history.present
 
-  const timer = useRef<number | undefined>(undefined)
+  /** The route not yet written to the draft, or null when the draft is current. */
+  const unsaved = useRef<Route | null>(null)
+  const flushDraft = useCallback(() => {
+    if (!unsaved.current) return
+    const status = saveDraft(unsaved.current)
+    if (status !== 'failed') unsaved.current = null
+    setDraftStatus(status)
+  }, [])
   useEffect(() => {
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setDraftStatus(saveDraft(route)), 400)
-    return () => window.clearTimeout(timer.current)
-  }, [route])
+    unsaved.current = route
+    const timer = window.setTimeout(flushDraft, 400)
+    return () => window.clearTimeout(timer)
+  }, [route, flushDraft])
+  useEffect(() => onAppHide(flushDraft), [flushDraft])
+
+  // A draft too large for localStorage is stored without its photo. The library may still have it.
+  const routeId = route.id
+  const photoMissing = !route.image.dataUrl
+  useEffect(() => {
+    if (!photoMissing) return
+    let cancelled = false
+    loadClimbPhoto(routeId)
+      .then((photo) => {
+        if (photo && !cancelled && photoFitsDraft(routeId, photo)) dispatch({ type: 'restore-photo', routeId, photo })
+      })
+      .catch(() => {
+        // The canvas already says the photo is missing and how to attach it.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [routeId, photoMissing])
 
   const apply = useCallback((fn: (r: Route) => Route, opts?: CommitOptions) => {
     dispatch({ type: 'apply', fn, opts })
