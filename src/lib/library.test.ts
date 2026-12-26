@@ -4,7 +4,7 @@ import { createEmptyRoute, createHold, addHold, setSession } from '../model/rout
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { sessionFromParts } from '../model/session'
 import { DEFAULT_AVATAR_COLOR } from '../ui/avatarTheme'
-import { deleteClimb, listClimbs, loadClimb, saveClimb } from './library'
+import { deleteClimb, listClimbs, loadClimb, loadClimbPhoto, saveClimb } from './library'
 
 /** Minimal valid 1×1 PNG as a data URL. */
 const TINY_PNG =
@@ -98,5 +98,46 @@ describe('climb library', () => {
     expect(again.thumbDataUrl).toBe(first.thumbDataUrl)
     expect(again.name).toBe('Renamed')
     expect(again.grade).toBe('V3')
+  })
+
+  it('returns holds with exactly the normalized coordinates that were saved', async () => {
+    const outline = [
+      { u: 0.1234567890123, v: 0.2 },
+      { u: 1 / 3, v: 0.2 },
+      { u: 0.2, v: 2 / 3 },
+    ]
+    const route = addHold(
+      minimalRoute('r_coords'),
+      createHold({ id: 'h2', u: 1 / 3, v: 0.9876543210987, radius: 0.0217, outline, source: 'model' }),
+    )
+    await saveClimb(route)
+    expect((await loadClimb(route.id)).holds).toEqual(route.holds)
+  })
+
+  it('keeps the stored photo when the same climb is saved without one', async () => {
+    const route = minimalRoute('r_keep_photo')
+    await saveClimb(route)
+    await saveClimb({ ...route, name: 'Edited', image: { ...route.image, dataUrl: null } })
+    const loaded = await loadClimb(route.id)
+    expect(loaded.name).toBe('Edited')
+    expect(loaded.image.dataUrl).toBe(TINY_PNG)
+    expect(await loadClimbPhoto(route.id)).toEqual(route.image)
+  })
+
+  it('does not put an old photo under a route made on a different one', async () => {
+    const route = minimalRoute('r_other_photo')
+    await saveClimb(route)
+    await saveClimb({ ...route, image: { name: 'other.png', width: 2, height: 3, dataUrl: null } })
+    expect((await loadClimb(route.id)).image).toEqual({ name: 'other.png', width: 2, height: 3, dataUrl: null })
+    expect(await loadClimbPhoto(route.id)).toBeNull()
+  })
+
+  it('does not let a slow older save replace a newer one', async () => {
+    const route = minimalRoute('r_order')
+    // The first save waits for a thumbnail; the second, as on hide, does not.
+    const slow = saveClimb({ ...route, name: 'Older' })
+    const quick = saveClimb({ ...route, name: 'Newer' }, { thumbnail: false })
+    await Promise.all([slow, quick])
+    expect((await loadClimb(route.id)).name).toBe('Newer')
   })
 })

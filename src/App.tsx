@@ -21,10 +21,10 @@ import { sessionFromParts } from './model/session'
 import type { PlanResult } from './planner/types'
 import { parseRouteJson, routeFileName, serializeRoute } from './model/serialize'
 import { sampleRoutes } from './samples/sampleRoutes'
-import { useRouteEditor } from './state/useRouteEditor'
+import { onAppHide, useRouteEditor } from './state/useRouteEditor'
 import { downloadText, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
-import { deleteClimb, saveClimb } from './lib/library'
+import { deleteClimb, saveClimb, type SaveOptions } from './lib/library'
 import type { Rgb } from './detect/color'
 import { EditorCanvas, type Tool } from './components/EditorCanvas'
 import { HoldInspector, Kbd } from './components/HoldInspector'
@@ -37,13 +37,14 @@ import { LibraryModal } from './components/LibraryModal'
 import { DetectPanel } from './components/DetectPanel'
 import { AvatarOverlay } from './components/AvatarOverlay'
 import { Modal } from './components/Modal'
-import { Button } from './components/form'
+import { Button, MenuItem, Section } from './components/form'
+import { PhoneHeader, StepBar, type Layout, type PhoneStep } from './components/PhoneShell'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { loadAvatarColor, saveAvatarColor } from './ui/avatarTheme'
+import { PHONE_QUERY, useMediaQuery } from './ui/useMediaQuery'
 
 const WallPreview3D = lazy(() => import('./components/WallPreview3D'))
 
-type Layout = '2d' | 'split' | '3d'
 type Toast = { message: string; tone: 'ok' | 'warn' | 'error' }
 
 const isTypingTarget = (t: EventTarget | null) =>
@@ -57,6 +58,11 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [layout, setLayout] = useState<Layout>('2d')
+  const phone = useMediaQuery(PHONE_QUERY)
+  const [step, setStep] = useState<PhoneStep>('photo')
+  const [panelOpen, setPanelOpen] = useState(true)
+  const [playbackSlot, setPlaybackSlot] = useState<HTMLDivElement | null>(null)
+  const panelRef = useRef<HTMLElement>(null)
   const [pendingImage, setPendingImage] = useState<RouteImage | null>(null)
   const [importErrors, setImportErrors] = useState<string[] | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
@@ -72,7 +78,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const imageInput = useRef<HTMLInputElement>(null)
   const jsonInput = useRef<HTMLInputElement>(null)
   const onPlayback = useCallback((p: BetaPlayback) => setPlayback(p), [])
-  const saveTimer = useRef<number | null>(null)
+  const [librarySaveError, setLibrarySaveError] = useState<string | null>(null)
+  /** The route the library has not confirmed yet, and the one a flush is already writing. */
+  const unsavedClimb = useRef<Route | null>(null)
+  const flushingClimb = useRef<Route | null>(null)
 
   const routeForSave = useMemo(
     () =>
@@ -89,18 +98,36 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [route, climber, avatarColor],
   )
 
+  /** Save to the library and show any failure until a later save succeeds. */
+  const persistClimb = useCallback(async (r: Route, opts?: SaveOptions): Promise<boolean> => {
+    try {
+      await saveClimb(r, opts)
+      if (unsavedClimb.current === r) unsavedClimb.current = null
+      setLibrarySaveError(null)
+      return true
+    } catch (e) {
+      setLibrarySaveError((e as Error | null)?.message || 'Storage is unavailable.')
+      return false
+    }
+  }, [])
+
+  /** Start writing unsaved work now. The write is asynchronous, so iOS can still cut it off. */
+  const flushClimb = useCallback(() => {
+    const r = unsavedClimb.current
+    if (!r || flushingClimb.current === r) return
+    flushingClimb.current = r
+    void persistClimb(r, { thumbnail: false }).then(() => {
+      if (flushingClimb.current === r) flushingClimb.current = null
+    })
+  }, [persistClimb])
+
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
-    if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => {
-      void saveClimb(routeForSave).catch(() => {
-        /* non-critical */
-      })
-    }, 1200)
-    return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    }
-  }, [routeForSave])
+    unsavedClimb.current = routeForSave
+    const timer = window.setTimeout(() => void persistClimb(routeForSave), 1200)
+    return () => window.clearTimeout(timer)
+  }, [routeForSave, persistClimb])
+  useEffect(() => onAppHide(flushClimb), [flushClimb])
 
   const selected = getHold(route, selectedId)
   const issues = useMemo(() => validateRoute(route), [route])
@@ -135,20 +162,20 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     if (routeForSave.session !== route.session) {
       amend((r) => setSession(r, routeForSave.session))
     }
-    try {
-      await saveClimb(routeForSave)
+    // A failure is shown by the save alert.
+    if (await persistClimb(routeForSave)) {
       setToast({
         message:
           'Climb saved with photo, holds, wall & scale, climber profile, avatar color, and beta plan (when you have run Find beta).',
         tone: 'ok',
       })
-    } catch (e) {
-      setToast({ message: (e as Error).message || 'Save failed', tone: 'error' })
     }
-  }, [route, routeForSave, amend])
+  }, [route, routeForSave, amend, persistClimb])
 
   const loadRoute = useCallback(
     (next: Route, message: string) => {
+      // Replacing the route cancels its autosave timer, so save the outgoing climb first.
+      flushClimb()
       replace(next)
       setSelectedId(null)
       if (next.session) {
@@ -158,11 +185,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         saveAvatarColor(next.session.avatarColor)
       }
       setToast({ message, tone: 'ok' })
-      void saveClimb(next).catch(() => {
-        /* non-critical */
-      })
+      void persistClimb(next)
     },
-    [replace],
+    [replace, flushClimb, persistClimb],
   )
 
   const applyDetected = useCallback(
@@ -346,13 +371,33 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [apply, editor, setView])
 
+  // The hold list scrolls its selected row into view. On a phone that would hide the inspector above it.
+  useEffect(() => {
+    if (phone && panelRef.current) panelRef.current.scrollTop = 0
+  }, [phone, step, selectedId])
+
+  const goToStep = (next: PhoneStep) => {
+    setStep(next)
+    setPanelOpen(true)
+    setPickMode(false)
+    if (next === 'beta') setTool('select')
+  }
+  /** Phones show one step's panels at a time. They stay mounted, so nothing entered is lost. */
+  const hiddenUnless = (s: PhoneStep) => phone && step !== s
+
+  const clearHolds = () => {
+    apply((r) => ({ ...r, holds: [], startHoldIds: [], finishHoldIds: [] }))
+    setSelectedId(null)
+    setToast({ message: 'Cleared all holds (undo to restore)', tone: 'warn' })
+  }
+
   const mismatch = pendingImage ? aspectRatioMismatch(route.image, pendingImage) : 0
   const showEditor = layout !== '3d'
   const show3D = layout !== '2d'
 
   return (
     <div
-      className="flex h-dvh flex-col bg-stone-950 text-stone-100"
+      className="safe-x flex h-dvh flex-col overflow-hidden bg-stone-950 text-stone-100"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
@@ -360,7 +405,33 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         if (file) handleFile(file)
       }}
     >
-      <header className="flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 py-2">
+      {phone && (
+        <PhoneHeader
+          name={route.name}
+          grade={route.grade}
+          canUndo={editor.canUndo}
+          canRedo={editor.canRedo}
+          onUndo={editor.undo}
+          onRedo={editor.redo}
+          onSave={() => void saveClimbNow()}
+          layout={layout}
+          onLayoutChange={setLayout}
+          menu={[
+            { title: 'Open climbs', detail: 'Saved climbs and samples', onClick: () => setLibraryOpen(true) },
+            { title: 'Climber', detail: 'Body, strength and avatar color', onClick: () => setClimberOpen(true) },
+            { title: 'Import JSON', onClick: () => jsonInput.current?.click() },
+            { title: 'Export with photo', disabled: !route.image.dataUrl, onClick: () => exportRoute(true) },
+            { title: 'Export without photo', onClick: () => exportRoute(false) },
+            { title: 'Clear holds', disabled: route.holds.length === 0, onClick: clearHolds },
+            { title: 'Help', detail: 'Gestures and shortcuts', onClick: () => setHelpOpen(true) },
+          ]}
+        />
+      )}
+      {phone && editor.draftStatus === 'failed' && (
+        <div className="border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">Autosave failed. Export from the ⋯ menu to keep your work.</div>
+      )}
+      {/* Desktop toolbar. It stays mounted on phones because it also holds the file inputs. */}
+      <header hidden={phone} className="safe-header flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 pb-2">
         <div className="mr-2 flex items-center gap-2">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
           <div className="leading-tight">
@@ -429,18 +500,14 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         <Button
           variant="ghost"
           disabled={route.holds.length === 0}
-          onClick={() => {
-            apply((r) => ({ ...r, holds: [], startHoldIds: [], finishHoldIds: [] }))
-            setSelectedId(null)
-            setToast({ message: 'Cleared all holds (undo to restore)', tone: 'warn' })
-          }}
+          onClick={clearHolds}
           title="Remove all holds from this route (undoable)"
         >
           Clear holds
         </Button>
 
         <div className="ml-auto flex items-center gap-2">
-          <span className="hidden text-xs text-stone-500 md:inline" title="Drafts are stored in this browser's localStorage">
+          <span className={`text-xs text-stone-500 ${editor.draftStatus === 'failed' ? '' : 'hidden md:inline'}`} title="Drafts are stored in this browser's localStorage">
             {editor.draftStatus === 'saved'
               ? 'Draft autosaved'
               : editor.draftStatus === 'saved-without-image'
@@ -494,8 +561,14 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         />
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
-        <main className={`flex min-h-[60vh] min-w-0 flex-1 md:min-h-0 ${layout === 'split' ? 'flex-col xl:flex-row' : ''}`}>
+      {librarySaveError && (
+        <div role="alert" className="border-b border-rose-700 bg-rose-950 px-3 py-2 text-sm text-rose-100">
+          Your latest changes are not saved in Climbs ({librarySaveError}). Use Export JSON to keep a copy.
+        </div>
+      )}
+
+      <div className={`flex min-h-0 flex-1 overflow-hidden ${phone ? 'flex-col landscape:flex-row' : ''}`}>
+        <main className={`flex min-h-0 min-w-0 flex-1 ${phone ? 'flex-col' : layout === 'split' ? 'flex-col xl:flex-row' : ''}`}>
           {showEditor && (
             <div className="relative min-h-0 min-w-0 flex-1">
               <EditorCanvas
@@ -507,6 +580,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
                 view={view}
                 onViewChange={setView}
                 apply={apply}
+                cancelEdit={editor.cancelEdit}
+                compact={phone}
+                readOnly={phone && step === 'beta'}
                 pickMode={pickMode}
                 onPickColor={(rgb) => {
                   setSampledColor(rgb)
@@ -514,7 +590,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
                   setToast({ message: 'Sampled hold color from photo', tone: 'ok' })
                 }}
                 overlay={
-                  playback.beta && playback.ctx
+                  playback.beta && playback.ctx && !hiddenUnless('beta')
                     ? (t, image) => (
                         <AvatarOverlay
                           beta={playback.beta!}
@@ -545,42 +621,76 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
               </ErrorBoundary>
             </div>
           )}
+          {phone && (
+            <div ref={setPlaybackSlot} hidden={step !== 'beta'} data-testid="playback-slot" className="shrink-0 border-t border-stone-800 bg-stone-900 px-3 py-1 empty:hidden" />
+          )}
         </main>
 
         <aside
-          className="w-full shrink-0 border-t border-stone-800 bg-stone-900/60 md:w-80 md:overflow-y-auto md:border-t-0 md:border-l xl:w-[360px]"
+          ref={panelRef}
+          hidden={phone && !panelOpen}
+          className={`shrink-0 overflow-y-auto border-stone-800 bg-stone-900/60 ${
+            phone
+              ? `overscroll-contain border-t landscape:h-auto landscape:w-80 landscape:border-t-0 landscape:border-l ${step === 'beta' ? 'h-[24dvh]' : 'h-[34dvh]'}`
+              : 'safe-bottom w-80 border-l xl:w-[360px]'
+          }`}
           aria-label="Inspector"
         >
-          <BetaPanel
-            key={`beta-${route.id}-${route.session?.stamp ?? 'new'}`}
-            route={route}
-            profile={climber}
-            sessionStamp={route.session?.stamp ?? ''}
-            initialPlan={(route.session?.plan as PlanResult | null) ?? null}
-            initialBetaIndex={route.session?.betaIndex ?? 0}
-            onEditClimber={() => setClimberOpen(true)}
-            onPlayback={onPlayback}
-            onPlanSaved={handlePlanSaved}
-          />
-          <DetectPanel
-            route={route}
-            onApply={applyDetected}
-            pickMode={pickMode}
-            onRequestPick={() => setPickMode(true)}
-            sampledColor={sampledColor}
-            onClearSample={() => setSampledColor(null)}
-          />
-          <HoldInspector route={route} hold={selected} apply={apply} onSelect={setSelectedId} />
-          <HoldList route={route} selectedId={selected?.id ?? null} onSelect={setSelectedId} apply={apply} />
-          <RoutePanel route={route} selected={selected} apply={apply} />
-          <IssuesPanel issues={issues} onSelect={setSelectedId} />
+          <div hidden={hiddenUnless('beta')}>
+            <BetaPanel
+              key={`beta-${route.id}-${route.session?.stamp ?? 'new'}`}
+              route={route}
+              profile={climber}
+              sessionStamp={route.session?.stamp ?? ''}
+              initialPlan={(route.session?.plan as PlanResult | null) ?? null}
+              initialBetaIndex={route.session?.betaIndex ?? 0}
+              onEditClimber={() => setClimberOpen(true)}
+              onPlayback={onPlayback}
+              onPlanSaved={handlePlanSaved}
+              controlsSlot={phone ? playbackSlot : null}
+            />
+          </div>
+          <div hidden={hiddenUnless('photo')}>
+            {phone && (
+              <Section title="Wall photo">
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" onClick={() => imageInput.current?.click()}>
+                    {route.image.dataUrl ? 'Choose another photo' : 'Choose photo'}
+                  </Button>
+                  <Button onClick={() => setLibraryOpen(true)}>Open climbs</Button>
+                </div>
+              </Section>
+            )}
+            <DetectPanel
+              route={route}
+              onApply={applyDetected}
+              pickMode={pickMode}
+              onRequestPick={() => setPickMode(true)}
+              sampledColor={sampledColor}
+              onClearSample={() => setSampledColor(null)}
+            />
+          </div>
+          <div hidden={hiddenUnless('holds')}>
+            <HoldInspector route={route} hold={selected} apply={apply} onSelect={setSelectedId} />
+            <HoldList route={route} selectedId={selected?.id ?? null} onSelect={setSelectedId} apply={apply} />
+          </div>
+          <div hidden={hiddenUnless('photo')}>
+            <RoutePanel route={route} selected={selected} apply={apply} />
+          </div>
+          <div hidden={hiddenUnless('holds')}>
+            <IssuesPanel issues={issues} onSelect={setSelectedId} />
+          </div>
         </aside>
       </div>
+
+      {phone && <StepBar step={step} onStep={goToStep} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} />}
 
       {toast && (
         <div
           role="status"
-          className={`fixed bottom-4 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded-lg border px-4 py-2 text-sm shadow-xl ${
+          className={`pointer-events-none fixed z-50 rounded-lg border px-4 py-2 text-sm shadow-xl ${
+            phone ? 'safe-toast-phone inset-x-4' : 'safe-toast left-1/2 max-w-xl -translate-x-1/2'
+          } ${
             toast.tone === 'error'
               ? 'border-rose-700 bg-rose-950 text-rose-100'
               : toast.tone === 'warn'
@@ -662,6 +772,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
             <Shortcut k="Drag hold">Move it · drag the white handle to resize</Shortcut>
             <Shortcut k="Drag photo">Pan (or hold Space / middle mouse)</Shortcut>
             <Shortcut k="Wheel / pinch">Zoom at cursor · 0 to fit</Shortcut>
+            <Shortcut k="Two fingers">Zoom and pan. A second finger cancels a hold you are adding or dragging</Shortcut>
             <Shortcut k="S / F / R">Toggle start / finish / in-route</Shortcut>
             <Shortcut k="Arrows">Nudge 1 px (Shift: 10 px)</Shortcut>
             <Shortcut k="[ / ]">Shrink / grow selected hold</Shortcut>
@@ -700,20 +811,6 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         }}
       />
     </div>
-  )
-}
-
-function MenuItem({ onClick, title, detail, disabled }: { onClick: () => void; title: string; detail: string; disabled?: boolean }) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className="block w-full rounded-md px-3 py-2 text-left hover:bg-stone-800 disabled:opacity-40"
-    >
-      <div className="text-sm font-medium">{title}</div>
-      <div className="text-xs text-stone-400">{detail}</div>
-    </button>
   )
 }
 

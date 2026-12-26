@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { amend, canRedo, canUndo, commit, createHistory, HISTORY_LIMIT, redo, undo } from './history'
+import { amend, canRedo, canUndo, commit, createHistory, HISTORY_LIMIT, redo, rollback, undo } from './history'
 
 describe('history', () => {
   it('undoes and redoes', () => {
@@ -60,6 +60,18 @@ describe('history', () => {
     h = commit(h, 2, { coalesceKey: 'k', now: 1 })
     expect(h.past).toEqual([0])
     expect(h.present).toBe(2)
+  })
+
+  it('rolls back a cancelled gesture without leaving undo or losing redo', () => {
+    let h = commit(createHistory(0), 1)
+    h = undo(h)
+    h = commit(h, 5, { coalesceKey: 'drag1', sticky: true })
+    h = commit(h, 6, { coalesceKey: 'drag1', sticky: true })
+    expect(rollback(h, 'other')).toBe(h)
+    h = rollback(h, 'drag1')
+    expect(h.present).toBe(0)
+    expect(canUndo(h)).toBe(false)
+    expect(redo(h).present).toBe(1)
   })
 
   it('ignores no-op commits and caps history length', () => {

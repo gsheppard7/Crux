@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import 'fake-indexeddb/auto'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
+import { loadClimb, saveClimb } from './lib/library'
 import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route } from './model/schema'
+import { serializeRoute } from './model/serialize'
+import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
+import { stubMediaQueries } from './test/media'
 
 /** One reach from a start jug to a finish jug, so planning is quick. */
 function shortRoute(): Route {
@@ -26,6 +31,41 @@ function shortRoute(): Route {
   }
 }
 
+const PHOTO = 'data:image/png;base64,AAAA'
+
+function photoRoute(id: string, dataUrl: string | null = PHOTO): Route {
+  return { ...shortRoute(), id, image: { name: 'image.jpg', width: 1000, height: 1500, dataUrl } }
+}
+
+const angleInput = () => screen.getByLabelText<HTMLInputElement>('Wall angle degrees')
+const setAngle = (deg: number) => fireEvent.change(angleInput(), { target: { value: String(deg) } })
+
+function hideApp() {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+  fireEvent(document, new Event('visibilitychange'))
+}
+
+/** localStorage that has room for a route but not for a photo. */
+function limitLocalStorage() {
+  const proto = Object.getPrototypeOf(localStorage) as Storage
+  const setItem = proto.setItem
+  vi.spyOn(proto, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+    if (value.includes('data:image')) throw new Error('QuotaExceededError')
+    setItem.call(this, key, value)
+  })
+}
+
+function failLibrary(message: string) {
+  return vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+    throw new Error(message)
+  })
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  Reflect.deleteProperty(document, 'visibilityState')
+})
+
 describe('saved beta and undo', () => {
   it('keeps the plan out of undo history and flags it when the route changes', async () => {
     render(<App initialRoute={shortRoute} />)
@@ -48,5 +88,134 @@ describe('saved beta and undo', () => {
     expect(angle().value).toBe('5')
     expect(screen.queryByText(/re-run/)).not.toBeInTheDocument()
     expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
+  })
+})
+
+describe('phone flow', () => {
+  afterEach(() => stubMediaQueries(null))
+
+  it('plays the beta beside the photo, saves and reopens', async () => {
+    stubMediaQueries(['max-width', 'coarse'])
+    render(<App initialRoute={() => ({ ...photoRoute('phone-flow'), name: 'Phone climb' })} />)
+    const steps = within(screen.getByRole('navigation', { name: 'Steps' }))
+    fireEvent.click(steps.getByRole('button', { name: /Beta/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Find beta/ }))
+    expect(await screen.findByText(/Verdict/, undefined, { timeout: 5000 })).toBeInTheDocument()
+
+    // The controls are next to the photo, so hiding the panel leaves them and the climber visible.
+    fireEvent.click(steps.getByRole('button', { name: 'Hide panel' }))
+    const controls = within(screen.getByTestId('playback-slot'))
+    expect(controls.getByRole('button', { name: 'Play' })).toBeVisible()
+    expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
+    fireEvent.click(controls.getByRole('button', { name: 'Next' }))
+    expect(Number(controls.getByRole<HTMLInputElement>('slider', { name: 'Playback position' }).value)).toBe(1)
+
+    // The climber does not cover the holds while editing them.
+    fireEvent.click(steps.getByRole('button', { name: /Holds/ }))
+    expect(screen.queryByTestId('avatar-overlay')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // jsdom never decodes images, so the save waits for the thumbnail to time out.
+    expect(await screen.findByText(/Climb saved/, undefined, { timeout: 8000 })).toBeInTheDocument()
+    fireEvent.click(steps.getByRole('button', { name: /Photo/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open climbs' }))
+    const saved = await screen.findByRole('list', { name: 'Saved climbs' })
+    const row = within(saved).getAllByRole('listitem').find((li) => li.textContent?.includes('Phone climb'))
+    fireEvent.click(within(row!).getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(/Loaded “Phone climb”/)).toBeInTheDocument()
+  })
+})
+
+describe('saving when the app is hidden', () => {
+  it.each([
+    ['visibilitychange', hideApp],
+    ['pagehide', () => void fireEvent(window, new Event('pagehide'))],
+  ])('writes pending edits on %s instead of waiting for the timers', async (name, hide) => {
+    const id = `flush-${name}`
+    render(<App initialRoute={() => photoRoute(id)} />)
+    setAngle(5)
+    expect(loadDraft()).toBeNull()
+
+    hide()
+    // The draft write is synchronous. The library write only starts here, and
+    // must finish before the 1.2 s autosave could have done it instead.
+    expect(loadDraft()?.wall.angleDeg).toBe(5)
+    await waitFor(async () => expect((await loadClimb(id)).wall.angleDeg).toBe(5), { timeout: 800 })
+  })
+
+  it('shows a library save failure until a save succeeds', async () => {
+    const open = failLibrary('Storage is full')
+    render(<App initialRoute={() => photoRoute('save-failure')} />)
+    setAngle(5)
+    hideApp()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Storage is full')
+
+    open.mockRestore()
+    setAngle(6)
+    hideApp()
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect((await loadClimb('save-failure')).wall.angleDeg).toBe(6)
+  })
+})
+
+describe('reopening a draft stored without its photo', () => {
+  it('recovers the photo from the library after a reload', async () => {
+    limitLocalStorage()
+    const first = render(<App initialRoute={() => photoRoute('reload')} />)
+    setAngle(5)
+    hideApp()
+    expect(loadDraft()?.image.dataUrl).toBeNull()
+    await waitFor(async () => expect((await loadClimb('reload')).wall.angleDeg).toBe(5))
+    first.unmount()
+
+    render(<App />)
+    expect(await screen.findByAltText('Wall photo')).toHaveAttribute('src', PHOTO)
+    expect(angleInput().value).toBe('5')
+  })
+
+  it('takes only the photo from an older library copy, and undo keeps it', async () => {
+    const saved = photoRoute('newer-draft')
+    await saveClimb(saved)
+    const draft = {
+      ...setWall(saved, { angleDeg: 20 }),
+      name: 'Newer draft',
+      holds: saved.holds.map((h) => (h.id === 's' ? { ...h, u: 0.123456789 } : h)),
+    }
+    localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(draft, { embedImage: false }))
+
+    render(<App />)
+    setAngle(25) // An edit made while the photo is still loading.
+    expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
+    expect(await screen.findByAltText('Wall photo')).toHaveAttribute('src', PHOTO)
+    expect(angleInput().value).toBe('25')
+
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+    expect(angleInput().value).toBe('20')
+    expect(screen.getByAltText('Wall photo')).toHaveAttribute('src', PHOTO)
+    fireEvent.click(screen.getByRole('button', { name: /Redo/ }))
+    expect(angleInput().value).toBe('25')
+
+    hideApp()
+    await waitFor(async () => expect((await loadClimb('newer-draft')).wall.angleDeg).toBe(25))
+    const stored = await loadClimb('newer-draft')
+    expect(stored.name).toBe('Newer draft')
+    expect(stored.holds).toEqual(draft.holds)
+    expect(stored.image.dataUrl).toBe(PHOTO)
+  })
+
+  it('does not attach an older photo that only shares its name and size', async () => {
+    await saveClimb(photoRoute('replaced-photo'))
+    limitLocalStorage()
+    const open = failLibrary('Storage is full')
+    const first = render(<App initialRoute={() => photoRoute('replaced-photo', `${PHOTO}BBBB`)} />)
+    hideApp()
+    await screen.findByRole('alert')
+    first.unmount()
+    open.mockRestore()
+
+    render(<App />)
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
+    expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
+    expect(screen.getByText(/Photo not embedded/)).toBeInTheDocument()
   })
 })
