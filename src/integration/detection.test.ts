@@ -1,8 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { COLOR_NAMES, DetectionResultSchema, type DetectionResult, type HoldDetector } from '../contracts/detection'
-import { NAMED_COLORS } from '../detect/color'
-import { detectHoldsFromImageData } from '../detect/detect'
+import {
+  COLOR_NAMES,
+  DetectionResultSchema,
+  type ColorName,
+  type DetectionResult,
+  type DetectRequest,
+  type HoldDetector,
+} from '../contracts/detection'
+import { hexToRgb, matchesNamedColor, NAMED_COLORS, type NamedColorName } from '../detect/color'
+import { buildSyntheticFixtures } from '../detect/fixtures/synthetic'
+import { legacyClassicalDetector } from '../detect/legacyDetector'
+import { evaluatePhoto, type HoldLabel, type PhotoLabel } from '../detect/metrics'
 import { createImageData } from '../detect/segment'
+import { defaultMetersPerPixel } from '../model/coords'
+import { MAX_HOLD_RADIUS } from '../model/route'
 import type { Hold } from '../model/schema'
 import { classicalDetector } from './classicalDetector'
 import { detectionToHolds } from './detectionToHolds'
@@ -84,30 +95,116 @@ describe('detection contract', () => {
   })
 })
 
-describe('classical detector through the contract', () => {
-  it.each([
-    ['named color', { color: 'pink' as const, sensitivity: 0.6 }],
-    ['other colors and scale', { color: 'pink' as const, includeOtherColors: true, metersPerPixel: 0.007 }],
-    ['eyedropper', { color: { rgb: BLUE, tolerance: 18 } }],
-    ['no matches', { color: 'green' as const }],
-  ])('gives the same route as calling it directly: %s', async (_name, request) => {
-    const direct = detectHoldsFromImageData(wallPhoto(), request)
-    const result = await runDetector(classicalDetector, wallPhoto(), request)
-    const viaContract = detectionToHolds(result)
-    const strip = (holds: Hold[]) => holds.map((h) => ({ ...h, id: '' }))
-    const labels = (holds: Hold[], ids: string[]) => ids.map((id) => holds.find((h) => h.id === id)?.label)
+describe('detection to holds', () => {
+  const twoRoutes = (): DetectionResult => {
+    const result = valid()
+    result.holds.push({ ...result.holds[0], id: 'c', center: { u: 0.9, v: 0.3 } }, { ...result.holds[0], id: 'd', center: { u: 0.8, v: 0.6 } })
+    result.routes.push({ id: 'r2', color: null, holdIds: ['c', 'd'], startIds: ['d'], finishIds: ['c'], confidence: 0.6 })
+    return result
+  }
+  const at = (holds: Hold[], ids: string[]) => ids.map((id) => holds.find((h) => h.id === id)?.u)
 
-    expect(strip(viaContract.holds)).toEqual(strip(direct.holds))
-    expect(labels(viaContract.holds, viaContract.startHoldIds)).toEqual(labels(direct.holds, direct.startHoldIds))
-    expect(labels(viaContract.holds, viaContract.finishHoldIds)).toEqual(labels(direct.holds, direct.finishHoldIds))
-    expect(result.wall.floorV).toBe(direct.floorV)
-    expect(result.warnings).toEqual(direct.warnings)
-    if (request.color !== 'green') expect(viaContract.holds.length).toBeGreaterThan(1)
+  it('uses the chosen proposal for membership, start and finish', () => {
+    const { holds, startHoldIds, finishHoldIds } = detectionToHolds(twoRoutes(), 1)
+    expect(holds.map((h) => h.inRoute)).toEqual([false, false, true, true])
+    expect(at(holds, startHoldIds)).toEqual([0.8])
+    expect(at(holds, finishHoldIds)).toEqual([0.9])
   })
 
-  it('asks for a color instead of guessing', async () => {
+  it('can leave out holds outside the chosen proposal', () => {
+    const { holds, startHoldIds, finishHoldIds } = detectionToHolds(twoRoutes(), 1, false)
+    expect(holds.map((h) => [h.u, h.label])).toEqual([[0.9, '1'], [0.8, '2']])
+    expect(at(holds, startHoldIds)).toEqual([0.8])
+    expect(at(holds, finishHoldIds)).toEqual([0.9])
+  })
+})
+
+describe('app detector', () => {
+  const isColor = (name: NamedColorName) => (item: { color: string | null }) => item.color !== null && matchesNamedColor(hexToRgb(item.color), name)
+
+  it('proposes routes of every color when none is requested', async () => {
     const result = await runDetector(classicalDetector, wallPhoto(), { color: null })
+    expect(result.detectorId).toBe('classical-v1')
+    expect(result.routes.some(isColor('pink'))).toBe(true)
+    expect(result.routes.some(isColor('blue'))).toBe(true)
+  })
+
+  it.each([
+    ['named color', { color: 'pink' as const }, isColor('pink')],
+    ['eyedropper', { color: { rgb: BLUE, tolerance: 18 } }, isColor('blue')],
+  ])('limits holds and routes to the requested color: %s', async (_name, request, matches) => {
+    const result = await runDetector(classicalDetector, wallPhoto(), request)
+    expect(result.routes.length).toBeGreaterThan(0)
+    expect(result.holds.every(matches)).toBe(true)
+  })
+
+  it('adds other holds without proposing routes of other colors', async () => {
+    const only = await runDetector(classicalDetector, wallPhoto(), { color: 'pink' })
+    const withOthers = await runDetector(classicalDetector, wallPhoto(), { color: 'pink', includeOtherColors: true })
+    expect(withOthers.routes).toEqual(only.routes)
+    expect(withOthers.holds.length).toBeGreaterThan(only.holds.length)
+    expect(withOthers.holds.every((h) => h.radius <= MAX_HOLD_RADIUS)).toBe(true)
+  })
+
+  it('finds nothing for a color that is not on the wall', async () => {
+    const result = await runDetector(classicalDetector, wallPhoto(), { color: 'green' })
     expect(result.holds).toEqual([])
-    expect(result.warnings[0]).toMatch(/color/)
+    expect(result.routes).toEqual([])
+  })
+})
+
+/**
+ * The app's detector against the color detector it replaced (classical-v0), on
+ * the synthetic fixtures and with the request the panel sends. These images are
+ * drawn, so the numbers say nothing about accuracy on real photos.
+ */
+describe('app detector compared with the one it replaced', () => {
+  type Mode = 'color filter' | 'color filter + others' | 'any color'
+  const MODES: Mode[] = ['color filter', 'color filter + others', 'any color']
+
+  /** Score what the mode was asked for: with a color, only routes of that color. */
+  function labelsFor(photo: PhotoLabel, mode: Mode): PhotoLabel {
+    const { targetColor } = photo
+    if (typeof targetColor !== 'string') throw new Error(`${photo.id} needs a named target color`)
+    if (mode === 'any color') return photo
+    const isTarget = (h: HoldLabel) => h.color !== null && matchesNamedColor(hexToRgb(h.color), targetColor)
+    if (mode === 'color filter') return { ...photo, holds: photo.holds.filter(isTarget) }
+    return { ...photo, holds: photo.holds.map((h) => (isTarget(h) ? h : { ...h, routeId: null, isStart: false, isFinish: false })) }
+  }
+
+  it('reports every mode, with no regression when a color is chosen', async () => {
+    const lines: string[] = []
+    const regressions: { mode: Mode; text: string }[] = []
+
+    for (const mode of MODES) {
+      for (const { photo, image } of buildSyntheticFixtures()) {
+        const labels = labelsFor(photo, mode)
+        const request: DetectRequest = {
+          color: mode === 'any color' ? null : (photo.targetColor as ColorName),
+          sensitivity: 0.55,
+          includeOtherColors: mode === 'color filter + others',
+          metersPerPixel: defaultMetersPerPixel(photo),
+          wallAngleDeg: 0,
+        }
+        const score = async (detector: HoldDetector) => {
+          const e = evaluatePhoto(labels, await runDetector(detector, image, request))
+          return { 'hold F1': e.f1, 'route F1': e.routeF1 ?? 0, start: e.startAccuracy ?? 0, finish: e.finishAccuracy ?? 0 }
+        }
+        const before = await score(legacyClassicalDetector)
+        const after = await score(classicalDetector)
+        const cells = (Object.keys(before) as (keyof typeof before)[]).map((metric) => {
+          const change = `${metric} ${before[metric].toFixed(2)} -> ${after[metric].toFixed(2)}`
+          if (after[metric] < before[metric] - 0.02) regressions.push({ mode, text: `${mode} | ${photo.id} | ${change}` })
+          return change
+        })
+        lines.push(`${mode.padEnd(21)} | ${photo.id.padEnd(23)} | ${cells.join(' | ')}`)
+      }
+    }
+
+    console.log(
+      ['', '=== APP DETECTOR, SYNTHETIC FIXTURES: classical-v0 -> classical-v1 ===', ...lines, `Regressions: ${regressions.length || 'none'}`, ...regressions.map((r) => r.text)].join('\n'),
+    )
+    // If this fails, send color requests to legacyClassicalDetector instead and report why.
+    expect(regressions.filter((r) => r.mode === 'color filter').map((r) => r.text)).toEqual([])
   })
 })
