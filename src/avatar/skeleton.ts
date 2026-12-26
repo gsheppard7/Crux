@@ -389,12 +389,13 @@ function pathAt({ path, time }: Timing, t: number): number {
 
 /**
  * Skeleton at continuous playback time `s` where floor(s) is the step index
- * and frac(s) is progress through that step's motion (0 = previous pose, 1 = settled).
+ * and frac(s) is progress through that step's motion (0 = previous pose).
+ * `s = steps.length` is the last step, settled.
  */
 export function skeletonAt(beta: Beta, ctx: PlannerContext, s: number): { skeleton: Skeleton; step: BetaStep; t: number } {
   const steps = beta.steps
   const max = Math.max(0, steps.length - 1)
-  const clamped = Math.min(max + 0.999, Math.max(0, s))
+  const clamped = Math.min(max + 1, Math.max(0, s))
   const i = Math.min(max, Math.floor(clamped))
   const t = clamped - i
   const step = steps[i]

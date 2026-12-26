@@ -108,7 +108,10 @@ describe('phone flow', () => {
     expect(controls.getByRole('button', { name: 'Play' })).toBeVisible()
     expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
     fireEvent.click(controls.getByRole('button', { name: 'Next' }))
-    expect(Number(controls.getByRole<HTMLInputElement>('slider', { name: 'Playback position' }).value)).toBe(1)
+    const position = () => controls.getByRole<HTMLInputElement>('slider', { name: 'Playback position' })
+    expect(Number(position().value)).toBe(1)
+    fireEvent.click(controls.getByRole('button', { name: 'Last' }))
+    expect(position().value).toBe(position().max)
 
     // The climber does not cover the holds while editing them.
     fireEvent.click(steps.getByRole('button', { name: /Holds/ }))
@@ -217,5 +220,46 @@ describe('reopening a draft stored without its photo', () => {
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)))
     expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
     expect(screen.getByText(/Photo not embedded/)).toBeInTheDocument()
+
+    // Saving the newer holds to the library must not pair them with the older photo either.
+    setAngle(7)
+    hideApp()
+    await waitFor(async () => expect((await loadClimb('replaced-photo')).wall.angleDeg).toBe(7))
+    expect((await loadClimb('replaced-photo')).image.dataUrl).toBeNull()
+    expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
+  })
+})
+
+describe('deleting the open climb', () => {
+  it('stays deleted after pending autosaves, undo and a reload', async () => {
+    const first = render(<App initialRoute={() => ({ ...photoRoute('delete-open'), name: 'Delete me' })} />)
+    setAngle(5)
+    hideApp()
+    await waitFor(async () => expect((await loadClimb('delete-open')).wall.angleDeg).toBe(5))
+    expect(loadDraft()?.id).toBe('delete-open')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Climbs' }))
+    const saved = await screen.findByRole('list', { name: 'Saved climbs' })
+    const row = within(saved).getAllByRole('listitem').find((li) => li.textContent?.includes('Delete me'))
+    setAngle(6) // Leaves a draft save and a library save pending.
+    fireEvent.click(within(row!).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/Climb removed/)).toBeInTheDocument()
+
+    // The draft is replaced at once, not after its timer.
+    expect(loadDraft()?.id).not.toBe('delete-open')
+    expect(localStorage.getItem(DRAFT_STORAGE_KEY)).not.toContain(PHOTO)
+    expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeDisabled()
+
+    // Longer than the 1.2 s autosave.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1500)))
+    hideApp()
+    await expect(loadClimb('delete-open')).rejects.toThrow(/not found/)
+
+    first.unmount()
+    render(<App />)
+    hideApp()
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)))
+    await expect(loadClimb('delete-open')).rejects.toThrow(/not found/)
   })
 })

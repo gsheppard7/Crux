@@ -79,8 +79,9 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Acceptance:** no joint moves more than 10 cm per 1/60 of a move. Overstretched frames < 2% on both samples. Planted limbs stay on their holds.
 - **Tests:** sample every beta at 60 frames per move and assert the limits.
 - **Progress (2026-12-26):** code and tests are written in `src/avatar/skeleton.ts` and `skeleton.test.ts`, covering every step above. No `npm run check` result or before and after figures are recorded, so the acceptance limits are unconfirmed. The command that prints the figures is in [TESTING.md](../docs/TESTING.md).
-- **First check run (2026-12-26):** `npm run check` failed with 2 of 246 tests failing, both in `skeleton.test.ts`. The visible one: V4 "Feet up", step 4, left elbow moved 16.5 cm in one frame against the 10 cm limit. The other failure was cut off in the log. Move timing now samples fast stretches more finely, with a regression test; the limit is unchanged. Not yet re-run.
-- **To finish:** pass the check, record the table here, and watch both samples play. If a limit fails, report the value and do not loosen it.
+- **First check run (2026-12-26):** `npm run check` failed with 2 of 246 tests failing, both in `skeleton.test.ts`. The visible one: V4 "Feet up", step 4, left elbow moved 16.5 cm in one frame against the 10 cm limit. The other failure was cut off in the log. Move timing now samples fast stretches more finely, with a regression test; the limit is unchanged.
+- **Later (2026-12-26):** a later `npm run check` was reported to build successfully, but its log did not include the motion figures. Review then found that Last and the slider stopped at the start of the last move. Both now reach the settled final pose, and the motion tests measure that frame. `npm run check` now ends by printing the motion table. Not yet re-run since this change.
+- **To finish:** pass the check, copy the table and planning times here, and watch both samples play. If a limit fails, report the value and do not loosen it.
 
 ## C-006: Planner in a Web Worker
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
@@ -100,7 +101,7 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Tests:** two-pointer gesture tests; screenshots at 390 px and 1440 px.
 - **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). No check, simulator build, screenshot or phone test is recorded.
 - **To finish:** pass the check, take the screenshots, confirm no overlap or horizontal scroll at 390x844, and record the simulator build.
-- **Found in review, not fixed:** deleting the open climb does not last, because its draft saves it again. Seven smaller defects are listed with it in [IOS.md](../docs/IOS.md#defects-found-while-writing-this).
+- **Found in review, changed since (not yet re-run):** deleting the open climb now removes its draft, pending saves and undo history. A library save no longer puts an older photo under holds placed on a newer one. Smaller defects and their state are in [IOS.md](../docs/IOS.md#defects-found-while-writing-this).
 
 ## C-008: Detection review UI
 - **Priority / complexity:** P1 / M. **Depends on:** C-007, G-003.
@@ -110,6 +111,7 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Acceptance:** the next uncertain hold is one tap away. Correcting a typical photo takes under 60 s.
 - **Tests:** component tests with a fixture `DetectionResult`.
 - **Progress (2026-12-26):** only the route choice is written. The panel uses classical-v1, color is optional, and several proposals are shown with color, hold count and confidence. Component tests and an old-versus-new comparison on synthetic images are written; no results are recorded.
+- **Route grouping comparison (2026-12-26):** `src/integration/detection.test.ts` now also scores the same detections with and without the G-005 overlap split. It fails unless route F1 rises on the overlapping same-color fixture and no score falls on any fixture. The "without" version is rebuilt from the current code, not taken from an old commit. Figures not recorded yet.
 - **To finish:** stepping through uncertain holds with type, delete and merge actions, and timing the correction of a typical photo. Record the comparison too. C-007 and G-003 are still open.
 
 ## C-009: PWA and static deploy

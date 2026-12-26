@@ -23,9 +23,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Crux uses the camera when you choose to photograph a climbing wall. The photo stays on this device unless you export or share it.</string>
+	<string>Crux uses the camera when you choose to photograph a climbing wall. Crux saves the photo in the app and does not upload it. Device backups may include it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Crux opens the wall photos you choose. They stay on this device unless you export or share them.</string>
+	<string>Crux opens the wall photos you choose. It saves them in the app and does not upload them. Device backups may include them.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

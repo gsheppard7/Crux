@@ -597,7 +597,7 @@ export function EditorCanvas({
           }}
         >
           <span className="rounded bg-stone-900/80 px-3 py-1">
-            Photo not embedded ({image.width}×{image.height}) — attach it from the toolbar
+            Photo not embedded ({image.width}×{image.height}) — {compact ? 'choose it in the Photo step' : 'attach it from the toolbar'}
           </span>
         </div>
       )}

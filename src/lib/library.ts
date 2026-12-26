@@ -37,6 +37,43 @@ export function couldBeSamePhoto(a: RouteImage, b: RouteImage): boolean {
   return a.name === b.name && a.width === b.width && a.height === b.height
 }
 
+/** Which photo a draft stored without its photo was made on. */
+const DRAFT_PHOTO_KEY = 'crux:draft-photo:v1'
+
+const photoKeyValue = (routeId: string, image: RouteImage) => `${routeId}|${imageSignature(image)}`
+
+/** Remember which photo the draft left out, so an older one is never put under newer holds. */
+export function rememberOmittedPhoto(routeId: string, image: RouteImage) {
+  try {
+    localStorage.removeItem(DRAFT_PHOTO_KEY)
+    localStorage.setItem(DRAFT_PHOTO_KEY, photoKeyValue(routeId, image))
+  } catch {
+    // Recovery then relies on the file name and pixel size alone.
+  }
+}
+
+export function forgetOmittedPhoto() {
+  try {
+    localStorage.removeItem(DRAFT_PHOTO_KEY)
+  } catch {
+    // Without storage there is nothing to forget.
+  }
+}
+
+/**
+ * Whether a stored photo may fill in for a missing one. False when the name or
+ * size differs, or when the draft is known to have been made on another photo.
+ */
+export function canRestorePhoto(routeId: string, missing: RouteImage, stored: RouteImage): boolean {
+  if (!couldBeSamePhoto(missing, stored)) return false
+  try {
+    const expected = localStorage.getItem(DRAFT_PHOTO_KEY)
+    return !expected?.startsWith(`${routeId}|`) || expected === photoKeyValue(routeId, stored)
+  } catch {
+    return true
+  }
+}
+
 function decodeImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image()
@@ -145,7 +182,8 @@ const lastWrite = new Map<string, number>()
 
 /**
  * Save a climb with its photo. A route whose photo is missing (a draft stored
- * without it) keeps the photo already in the library.
+ * without it) keeps the photo already in the library, unless its holds are
+ * known to have been placed on a different one.
  */
 export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<ClimbMeta> {
   const order = ++saveCount
@@ -155,7 +193,7 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
     let image = route.image
     if (prior && !image.dataUrl) {
       const stored = await getPhoto(db, route.id)
-      if (stored && couldBeSamePhoto(stored, image)) image = stored
+      if (stored && canRestorePhoto(route.id, image, stored)) image = stored
     }
     const sig = imageSignature(image)
     let thumbDataUrl = prior?.imageSignature === sig ? prior.thumbDataUrl : null
@@ -206,6 +244,8 @@ export async function loadClimb(id: string): Promise<Route> {
 export async function deleteClimb(id: string): Promise<void> {
   const db = await openDb()
   try {
+    // A save still making its thumbnail must not bring the climb back.
+    lastWrite.set(id, ++saveCount)
     const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readwrite')
     tx.objectStore(CLIMBS_STORE).delete(id)
     tx.objectStore(CLIMB_DATA_STORE).delete(id)

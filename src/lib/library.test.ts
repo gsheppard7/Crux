@@ -4,7 +4,9 @@ import { createEmptyRoute, createHold, addHold, setSession } from '../model/rout
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { sessionFromParts } from '../model/session'
 import { DEFAULT_AVATAR_COLOR } from '../ui/avatarTheme'
-import { deleteClimb, listClimbs, loadClimb, loadClimbPhoto, saveClimb } from './library'
+import type { Hold } from '../model/schema'
+import version1Climb from '../../fixtures/minimal-route.crux.json?raw'
+import { deleteClimb, listClimbs, loadClimb, loadClimbPhoto, rememberOmittedPhoto, saveClimb } from './library'
 
 /** Minimal valid 1×1 PNG as a data URL. */
 const TINY_PNG =
@@ -130,6 +132,51 @@ describe('climb library', () => {
     await saveClimb({ ...route, image: { name: 'other.png', width: 2, height: 3, dataUrl: null } })
     expect((await loadClimb(route.id)).image).toEqual({ name: 'other.png', width: 2, height: 3, dataUrl: null })
     expect(await loadClimbPhoto(route.id)).toBeNull()
+  })
+
+  it('does not restore a same-named photo when the holds were placed on another one', async () => {
+    const route = minimalRoute('r_replaced')
+    await saveClimb(route)
+    rememberOmittedPhoto(route.id, { ...route.image, dataUrl: `${TINY_PNG}AAAA` })
+    await saveClimb({ ...route, name: 'Newer holds', image: { ...route.image, dataUrl: null } })
+    const loaded = await loadClimb(route.id)
+    expect(loaded.name).toBe('Newer holds')
+    expect(loaded.image.dataUrl).toBeNull()
+  })
+
+  it('opens a climb stored in the version 1 format with unchanged coordinates', async () => {
+    await listClimbs() // Creates the stores.
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('crux', 1)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const tx = db.transaction('climbData', 'readwrite')
+        tx.objectStore('climbData').put(version1Climb, 'fixture-minimal')
+        tx.onerror = () => reject(tx.error)
+        tx.oncomplete = () => {
+          db.close()
+          resolve()
+        }
+      }
+    })
+    const place = ({ id, u, v, radius }: Pick<Hold, 'id' | 'u' | 'v' | 'radius'>) => ({ id, u, v, radius })
+    const stored = JSON.parse(version1Climb) as { holds: Hold[] }
+
+    const loaded = await loadClimb('fixture-minimal')
+    expect(loaded.holds.map(place)).toEqual(stored.holds.map(place))
+    await saveClimb(loaded)
+    expect((await loadClimb('fixture-minimal')).holds).toEqual(loaded.holds)
+  })
+
+  it('does not let a save still in progress bring back a deleted climb', async () => {
+    const route = minimalRoute('r_deleted')
+    await saveClimb(route, { thumbnail: false })
+    const slow = saveClimb({ ...route, name: 'Late' })
+    await deleteClimb(route.id)
+    await slow
+    expect(await listClimbs()).toEqual([])
+    await expect(loadClimb(route.id)).rejects.toThrow(/not found/i)
   })
 
   it('does not let a slow older save replace a newer one', async () => {

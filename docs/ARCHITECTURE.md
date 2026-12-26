@@ -38,7 +38,7 @@ ClimberProfile ─────────────────────�
 2. **Detection sits behind a contract.** The UI and planner never import detector internals. See [API_CONTRACTS.md](API_CONTRACTS.md).
 3. **`planBeta(route, profile)` stays the planner's entry point** while its stages are separated (C-011).
 4. **Heavy work leaves the main thread.** Planner first (C-006), then the learned detector (G-004).
-5. **Phone web app first, then iPhone.** An installable web app, later wrapped with Capacitor so one codebase serves both.
+5. **Phone web app first, then iPhone.** One web codebase serves both. The iPhone app is a small Swift host that bundles the web build; see [IOS.md](IOS.md).
 6. **Saved routes stay portable.** Format changes follow [route-schema.md](route-schema.md).
 
 ## Planner in brief

@@ -76,7 +76,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
-- **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is still open, the draft remains and the climb comes back; see defect 1.
+- **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
 - **Deleting everything:** delete the app. There is no "erase all data" control. Exported files and device backups are not affected.
 - **Backups:** the app does not exclude its storage from iPhone backups, so climbs and photos may be included in them. Not tested.
 
@@ -98,18 +98,18 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. None are fixed here.
+Found by reading the code, not by running it. "Changed" means the code is written; no check run or iPhone test of these changes is recorded here.
 
-| # | Where | Problem |
+| # | Problem | State |
 |---|---|---|
-| 1 | `src/App.tsx:125`, `src/components/LibraryModal.tsx:117` | Deleting the open climb does not clear the draft. The climb is saved again after the next edit, or about a second after relaunch. **Fix before making any deletion promise.** |
-| 2 | `ios/Crux/Info.plist:26`, `:28` | Says photos stay on the device unless exported, but device backups may include them. Check, then reword or exclude the data. |
-| 3 | `src/App.tsx:251` | Says "Exported" before the share sheet opens, and even if the export fails or is cancelled. |
-| 4 | `src/lib/imageFile.ts:59` | Discards the export data after 1 second. A large export might fail if iOS is slow to read it. |
-| 5 | `src/lib/imageFile.ts:22` | Refuses a photo if iOS gives no file type. |
-| 6 | `src/components/EditorCanvas.tsx:600` | Tells phone users to attach a photo "from the toolbar", which phones do not have. |
-| 7 | `src/detect/detector.ts:122` | Uses `gB[i11]` where `gB[i01]` looks intended, which skews the wall color estimate. Sent to Gemini in [TASKS.md](../TASKS.md). |
-| 8 | `docs/ARCHITECTURE.md:41` | Still plans to use Capacitor. The host is plain Swift. |
+| 1 | Deleting the open climb left its draft, which saved it again | Changed, with a regression test |
+| 2 | The permission text said photos stay on the device, but backups may include them | Reworded. Whether backups include them is not tested |
+| 3 | The app said "Exported" before the share sheet opened | Now says "Export started" |
+| 4 | Export data was discarded after 1 second | Now 60 seconds, with a test |
+| 5 | A photo with no file type was refused | Now decoded, with a test |
+| 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Photo step |
+| 7 | `src/detect/detector.ts:122` uses `gB[i11]` where `gB[i01]` looks intended, which skews the wall color estimate | **Open.** Sent to Gemini in [TASKS.md](../TASKS.md) |
+| 8 | `docs/ARCHITECTURE.md` still planned to use Capacitor | Corrected |
 
 ## Simulator checks
 
@@ -145,7 +145,7 @@ Do these with the Mac offline. **None have been done.**
 - [ ] Edit, then go home and force quit at once. Note what is lost.
 - [ ] Saved climbs survive a phone restart and an app update.
 - [ ] With storage nearly full, a failed save shows a warning and existing climbs still open.
-- [ ] Delete a climb that is not open, then relaunch: it stays deleted. Repeat with the open climb (defect 1).
+- [ ] Delete a climb that is not open, then relaunch: it stays deleted. Repeat with the open climb.
 
 **Offline and export**
 - [ ] First launch and the whole flow work in airplane mode, including the 3D view.

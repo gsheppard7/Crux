@@ -19,7 +19,8 @@ function decode(src: string): Promise<HTMLImageElement> {
  * Hold coordinates are normalized, so the downscale never affects them.
  */
 export async function readImageFile(file: File): Promise<RouteImage> {
-  if (!file.type.startsWith('image/')) {
+  // Some pickers give no type. Decoding below then decides whether it is an image.
+  if (file.type && !file.type.startsWith('image/')) {
     throw new Error(`"${file.name}" is not an image.`)
   }
   if (file.size > MAX_UPLOAD_BYTES) {
@@ -47,6 +48,9 @@ export async function readImageFile(file: File): Promise<RouteImage> {
   }
 }
 
+/** Long enough for iOS to read a large export; revoking sooner can cut it off. */
+export const EXPORT_URL_LIFETIME_MS = 60_000
+
 export function downloadText(filename: string, text: string, mime = 'application/json') {
   const blob = new Blob([text], { type: mime })
   const url = URL.createObjectURL(blob)
@@ -56,5 +60,5 @@ export function downloadText(filename: string, text: string, mime = 'application
   document.body.appendChild(a)
   a.click()
   a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  setTimeout(() => URL.revokeObjectURL(url), EXPORT_URL_LIFETIME_MS)
 }

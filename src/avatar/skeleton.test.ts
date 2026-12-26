@@ -29,10 +29,12 @@ function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
   const out: Motion = { jump: 0, jumpAt: '', overstretchedPct: 0, plantedError: 0, bodyShift: 0 }
   let last: Skeleton | null = null
   let stretched = 0
-  const total = (beta.steps.length - 1) * FRAMES
-  for (let k = 0; k < total; k++) {
-    const i = 1 + Math.floor(k / FRAMES)
-    const f = k % FRAMES
+  const lastStep = beta.steps.length - 1
+  const total = lastStep * FRAMES
+  // `k === total` is the settled final pose, frame 60 of the last step.
+  for (let k = 0; k <= total; k++) {
+    const i = Math.min(lastStep, 1 + Math.floor(k / FRAMES))
+    const f = k - (i - 1) * FRAMES
     const sk = animate(beta, ctx, i + f / FRAMES)
     if (sk.overstretched.length > 0) stretched++
     for (const joint of SKELETON_JOINTS) {
@@ -41,16 +43,17 @@ function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
     }
     const before = beta.steps[i - 1]
     const after = beta.steps[i]
+    const settled = f === 0 ? before : f === FRAMES ? after : null
     for (const limb of LIMBS) {
-      // At the step boundary every limb is planted; after it, only the ones this step leaves alone.
-      if (f > 0 && JSON.stringify(before.contacts[limb]) !== JSON.stringify(after.contacts[limb])) continue
-      const target = contactTarget(ctx, before.contacts, limb)
+      // At a step boundary every limb is planted; in between, only the ones this step leaves alone.
+      if (!settled && JSON.stringify(before.contacts[limb]) !== JSON.stringify(after.contacts[limb])) continue
+      const target = contactTarget(ctx, (settled ?? before).contacts, limb)
       if (target) out.plantedError = Math.max(out.plantedError, dist(sk[END[limb]], target))
     }
-    if (f === 0) out.bodyShift = Math.max(out.bodyShift, Math.hypot(sk.pelvis.x - before.pose.x, sk.pelvis.y - before.pose.y))
+    if (settled) out.bodyShift = Math.max(out.bodyShift, Math.hypot(sk.pelvis.x - settled.pose.x, sk.pelvis.y - settled.pose.y))
     last = sk
   }
-  out.overstretchedPct = (100 * stretched) / Math.max(1, total)
+  out.overstretchedPct = (100 * stretched) / (total + 1)
   return out
 }
 
@@ -179,6 +182,17 @@ describe.each(sampleRoutes)('motion on the $grade sample', (sample) => {
 
   it('keeps planted limbs on their contacts', () => {
     for (const b of betas) expect(measure(b, ctx, current).plantedError, b.label).toBeLessThan(0.005)
+  })
+
+  it('ends on the last contacts, not the ones before them', () => {
+    for (const b of betas) {
+      const end = current(b, ctx, b.steps.length)
+      const { contacts } = b.steps[b.steps.length - 1]
+      for (const limb of LIMBS) {
+        const target = contactTarget(ctx, contacts, limb)
+        if (target) expect(dist(end[END[limb]], target), `${b.label} ${limb}`).toBeLessThan(0.005)
+      }
+    }
   })
 
   it('is continuous where one step ends and the next begins', () => {

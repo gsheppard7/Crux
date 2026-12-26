@@ -138,6 +138,8 @@ function BetaResult({
   useEffect(() => {
     onPlayback({ beta, time: playback.time, ctx })
   }, [beta, playback.time, ctx, onPlayback])
+  // Without this, the climber stays drawn over the next route when that route has no beta.
+  useEffect(() => () => onPlayback({ beta: null, time: 0, ctx: null }), [onPlayback])
 
   const effort = (s: BetaStep) => Math.max(s.statics.uMax, s.uMid ?? 0)
 
@@ -174,7 +176,7 @@ function BetaResult({
         type="range"
         aria-label="Playback position"
         min={0}
-        max={Math.max(0, beta.steps.length - 1)}
+        max={beta.steps.length}
         step={0.01}
         value={playback.time}
         onChange={(e) => {

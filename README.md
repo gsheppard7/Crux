@@ -23,7 +23,7 @@ npm run dev          # http://localhost:5173
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc -b` |
 | `npm run build` | Production build into `dist/` |
-| `npm run check` | typecheck + lint + test + build |
+| `npm run check` | typecheck + lint + test + build + measurement tables |
 
 ## Using it
 

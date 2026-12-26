@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
 /**
- * Continuous playback clock over `stepCount` steps. Remount (via a React key)
- * when the sequence identity changes so the clock resets cleanly.
+ * Continuous playback clock over `stepCount` steps. Step `i` moves during
+ * [i, i + 1), so `time === stepCount` is the settled final pose. Remount (via a
+ * React key) when the sequence identity changes so the clock resets cleanly.
  */
 export function usePlayback(stepCount: number, speed = 1) {
   const [time, setTime] = useState(0)
@@ -12,13 +13,14 @@ export function usePlayback(stepCount: number, speed = 1) {
     if (!playing || stepCount <= 0) return
     let raf = 0
     let last = performance.now()
-    let t = time
+    // Play from the end starts over.
+    let t = time >= stepCount ? 0 : time
     const tick = (now: number) => {
       const dt = ((now - last) / 1000) * speed
       last = now
       t += dt
-      if (t >= stepCount - 1e-6) {
-        setTime(stepCount - 1e-6)
+      if (t >= stepCount) {
+        setTime(stepCount)
         setPlaying(false)
       } else {
         setTime(t)
@@ -32,10 +34,11 @@ export function usePlayback(stepCount: number, speed = 1) {
   }, [playing, stepCount, speed])
 
   const stepIndex = Math.min(Math.max(0, stepCount - 1), Math.max(0, Math.floor(time)))
+  /** Go to the start of step `i`. `stepCount` is the end of the last step. */
   const setStep = useCallback(
     (i: number) => {
       setPlaying(false)
-      setTime(Math.min(Math.max(0, stepCount - 1), Math.max(0, i)))
+      setTime(Math.min(Math.max(0, stepCount), Math.max(0, i)))
     },
     [stepCount],
   )
@@ -51,8 +54,8 @@ export function usePlayback(stepCount: number, speed = 1) {
     pause: () => setPlaying(false),
     toggle: () => setPlaying((p) => !p),
     next: () => setStep(stepIndex + 1),
-    prev: () => setStep(stepIndex - 1),
+    prev: () => setStep(time >= stepCount ? stepCount - 1 : stepIndex - 1),
     first: () => setStep(0),
-    last: () => setStep(stepCount - 1),
+    last: () => setStep(stepCount),
   }
 }

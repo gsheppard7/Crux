@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { couldBeSamePhoto, imageSignature, loadClimbPhoto } from '../lib/library'
+import { canRestorePhoto, couldBeSamePhoto, forgetOmittedPhoto, loadClimbPhoto, rememberOmittedPhoto } from '../lib/library'
 import type { Route, RouteImage } from '../model/schema'
 import { amend, canRedo, canUndo, commit, createHistory, redo, rollback, undo, type History } from '../model/history'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 import { loadDefaultSample } from '../samples/sampleRoutes'
 
 export const DRAFT_STORAGE_KEY = 'crux:draft:v1'
-/** Which photo a draft stored without its photo was made on. */
-const DRAFT_PHOTO_KEY = 'crux:draft-photo:v1'
 
 /**
  * Run `fn` when the app is hidden or the page goes away. iOS may stop the app
@@ -35,6 +33,7 @@ type Action =
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
   | { type: 'amend'; fn: (r: Route) => Route }
   | { type: 'restore-photo'; routeId: string; photo: RouteImage }
+  | { type: 'forget'; routeId: string; fallback: Route }
   | { type: 'cancel'; key: string }
   | { type: 'undo' }
   | { type: 'redo' }
@@ -52,6 +51,18 @@ function restorePhoto(state: History<Route>, routeId: string, photo: RouteImage)
     present: fill(state.present),
     future: state.future.map(fill),
     droppedFuture: state.droppedFuture?.map(fill),
+  }
+}
+
+/** Remove a deleted climb from the editor and from undo and redo, so neither can bring it back. */
+function forgetRoute(state: History<Route>, routeId: string, fallback: Route): History<Route> {
+  if (state.present.id === routeId) return createHistory(fallback)
+  const keep = (r: Route) => r.id !== routeId
+  return {
+    ...state,
+    past: state.past.filter(keep),
+    future: state.future.filter(keep),
+    droppedFuture: state.droppedFuture?.filter(keep),
   }
 }
 
@@ -74,6 +85,8 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return amend(state, action.fn(state.present))
     case 'restore-photo':
       return restorePhoto(state, action.routeId, action.photo)
+    case 'forget':
+      return forgetRoute(state, action.routeId, action.fallback)
     case 'cancel': {
       const next = rollback(state, action.key)
       return next === state ? state : keepSession(state, next)
@@ -98,32 +111,19 @@ export function loadDraft(storage: Storage | undefined = globalThis.localStorage
   }
 }
 
-const photoKeyValue = (routeId: string, image: RouteImage) => `${routeId}|${imageSignature(image)}`
-
-/** Remember which photo the draft left out, so an older one is never put under newer holds. */
-function rememberOmittedPhoto(route: Route) {
+function clearDraft() {
   try {
-    localStorage.removeItem(DRAFT_PHOTO_KEY)
-    localStorage.setItem(DRAFT_PHOTO_KEY, photoKeyValue(route.id, route.image))
+    localStorage.removeItem(DRAFT_STORAGE_KEY)
   } catch {
-    // Recovery then relies on the file name and pixel size alone.
+    // Without storage there is no draft.
   }
-}
-
-/** False when the draft is known to have been made on a different photo. */
-function photoFitsDraft(routeId: string, photo: RouteImage): boolean {
-  try {
-    const expected = localStorage.getItem(DRAFT_PHOTO_KEY)
-    return !expected?.startsWith(`${routeId}|`) || expected === photoKeyValue(routeId, photo)
-  } catch {
-    return true
-  }
+  forgetOmittedPhoto()
 }
 
 function saveDraft(route: Route): DraftStatus {
   try {
     localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(route))
-    if (route.image.dataUrl) localStorage.removeItem(DRAFT_PHOTO_KEY)
+    if (route.image.dataUrl) forgetOmittedPhoto()
     return 'saved'
   } catch {
     // Most likely a quota error from a large embedded photo.
@@ -132,7 +132,7 @@ function saveDraft(route: Route): DraftStatus {
     } catch {
       return 'failed'
     }
-    if (route.image.dataUrl) rememberOmittedPhoto(route)
+    if (route.image.dataUrl) rememberOmittedPhoto(route.id, route.image)
     return 'saved-without-image'
   }
 }
@@ -167,7 +167,8 @@ export function useRouteEditor(initial?: () => Route) {
     let cancelled = false
     loadClimbPhoto(routeId)
       .then((photo) => {
-        if (photo && !cancelled && photoFitsDraft(routeId, photo)) dispatch({ type: 'restore-photo', routeId, photo })
+        // The reducer checks the name and size of each state; this checks the remembered photo.
+        if (photo && !cancelled && canRestorePhoto(routeId, photo, photo)) dispatch({ type: 'restore-photo', routeId, photo })
       })
       .catch(() => {
         // The canvas already says the photo is missing and how to attach it.
@@ -182,9 +183,21 @@ export function useRouteEditor(initial?: () => Route) {
   }, [])
   const amendRoute = useCallback((fn: (r: Route) => Route) => dispatch({ type: 'amend', fn }), [])
   const replace = useCallback((next: Route) => dispatch({ type: 'commit', route: next }), [])
+  /** Drop a climb deleted from the library. If it is open, `fallback` replaces it and its draft at once. */
+  const forget = useCallback(
+    (deletedId: string, fallback: Route) => {
+      if (routeId === deletedId) {
+        unsaved.current = null
+        clearDraft()
+        setDraftStatus(saveDraft(fallback))
+      }
+      dispatch({ type: 'forget', routeId: deletedId, fallback })
+    },
+    [routeId],
+  )
   /** Drop the edit made by a cancelled gesture, named by its `coalesceKey`. */
   const cancelEdit = useCallback((key: string) => dispatch({ type: 'cancel', key }), [])
-  const doUndo =useCallback(() => dispatch({ type: 'undo' }), [])
+  const doUndo = useCallback(() => dispatch({ type: 'undo' }), [])
   const doRedo = useCallback(() => dispatch({ type: 'redo' }), [])
 
   return useMemo(
@@ -193,6 +206,7 @@ export function useRouteEditor(initial?: () => Route) {
       apply,
       amend: amendRoute,
       replace,
+      forget,
       cancelEdit,
       undo: doUndo,
       redo: doRedo,
@@ -200,7 +214,7 @@ export function useRouteEditor(initial?: () => Route) {
       canRedo: canRedo(history),
       draftStatus,
     }),
-    [route, apply, amendRoute, replace, cancelEdit, doUndo, doRedo, history, draftStatus],
+    [route, apply, amendRoute, replace, forget, cancelEdit, doUndo, doRedo, history, draftStatus],
   )
 }
 

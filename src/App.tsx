@@ -50,11 +50,16 @@ type Toast = { message: string; tone: 'ok' | 'warn' | 'error' }
 const isTypingTarget = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
 
-const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
+/** What is left open after deleting the open climb. An empty photo name marks it as never having had one. */
+const blankRoute = () => createEmptyRoute({ image: { name: '', width: 1200, height: 1600, dataUrl: null } })
+/** Nothing to keep yet, so it does not belong in the library. */
+const isBlank = (r: Route) => r.image.name === '' && !r.image.dataUrl && r.holds.length === 0
+
+const baseName =(name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
 
 export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const editor = useRouteEditor(initialRoute)
-  const { route, apply, amend, replace } = editor
+  const { route, apply, amend, replace, forget } = editor
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [layout, setLayout] = useState<Layout>('2d')
@@ -82,6 +87,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   /** The route the library has not confirmed yet, and the one a flush is already writing. */
   const unsavedClimb = useRef<Route | null>(null)
   const flushingClimb = useRef<Route | null>(null)
+  /** Climbs deleted in this session. A pending autosave must not write them again. */
+  const deletedClimbs = useRef(new Set<string>())
 
   const routeForSave = useMemo(
     () =>
@@ -100,6 +107,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   /** Save to the library and show any failure until a later save succeeds. */
   const persistClimb = useCallback(async (r: Route, opts?: SaveOptions): Promise<boolean> => {
+    if (deletedClimbs.current.has(r.id)) return false
     try {
       await saveClimb(r, opts)
       if (unsavedClimb.current === r) unsavedClimb.current = null
@@ -123,6 +131,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
+    if (isBlank(routeForSave)) {
+      unsavedClimb.current = null
+      return
+    }
     unsavedClimb.current = routeForSave
     const timer = window.setTimeout(() => void persistClimb(routeForSave), 1200)
     return () => window.clearTimeout(timer)
@@ -176,6 +188,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     (next: Route, message: string) => {
       // Replacing the route cancels its autosave timer, so save the outgoing climb first.
       flushClimb()
+      // Importing or loading a deleted climb again is a deliberate choice to keep it.
+      deletedClimbs.current.delete(next.id)
       replace(next)
       setSelectedId(null)
       if (next.session) {
@@ -188,6 +202,22 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       void persistClimb(next)
     },
     [replace, flushClimb, persistClimb],
+  )
+
+  const removeClimb = useCallback(
+    async (id: string) => {
+      deletedClimbs.current.add(id)
+      try {
+        await deleteClimb(id)
+      } catch (e) {
+        deletedClimbs.current.delete(id)
+        throw e
+      }
+      if (unsavedClimb.current?.id === id) unsavedClimb.current = null
+      forget(id, blankRoute())
+      setToast({ message: 'Climb removed from library', tone: 'warn' })
+    },
+    [forget],
   )
 
   const applyDetected = useCallback(
@@ -248,7 +278,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const exportRoute = (embedImage: boolean) => {
     downloadText(routeFileName(route), serializeRoute(routeForSave, { embedImage }))
     setExportOpen(false)
-    setToast({ message: `Exported ${routeFileName(route)}${embedImage ? '' : ' (without photo)'}`, tone: 'ok' })
+    // The browser or share sheet finishes the job, and may fail or be cancelled.
+    setToast({ message: `Export started: ${routeFileName(route)}${embedImage ? '' : ' (without photo)'}`, tone: 'ok' })
   }
 
   // Keyboard shortcuts.
@@ -806,10 +837,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
           loadRoute(r, message)
           setLibraryOpen(false)
         }}
-        onDelete={async (id) => {
-          await deleteClimb(id)
-          setToast({ message: 'Climb removed from library', tone: 'warn' })
-        }}
+        onDelete={removeClimb}
       />
     </div>
   )
