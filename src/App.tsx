@@ -24,7 +24,7 @@ import { sampleRoutes } from './samples/sampleRoutes'
 import { onAppHide, useRouteEditor } from './state/useRouteEditor'
 import { downloadText, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
-import { deleteClimb, saveClimb, type SaveOptions } from './lib/library'
+import { deleteClimb, loadClimb, saveClimb, type SaveOptions } from './lib/library'
 import type { Rgb } from './integration/holdColor'
 import { EditorCanvas, type Tool } from './components/EditorCanvas'
 import { HoldInspector, Kbd } from './components/HoldInspector'
@@ -83,10 +83,11 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const imageInput = useRef<HTMLInputElement>(null)
   const jsonInput = useRef<HTMLInputElement>(null)
   const onPlayback = useCallback((p: BetaPlayback) => setPlayback(p), [])
-  const [librarySaveError, setLibrarySaveError] = useState<string | null>(null)
-  /** The route the library has not confirmed yet, and the one a flush is already writing. */
-  const unsavedClimb = useRef<Route | null>(null)
-  const flushingClimb = useRef<Route | null>(null)
+  /** Climbs whose latest save failed, by ID. */
+  const [saveFailures, setSaveFailures] = useState<ReadonlyMap<string, { name: string; message: string }>>(new Map())
+  /** The newest version of each climb that the library has not confirmed, and those a flush is already writing. */
+  const unsavedClimbs = useRef(new Map<string, Route>())
+  const flushingClimbs = useRef(new Set<Route>())
   /** Climbs deleted in this session. A pending autosave must not write them again. */
   const deletedClimbs = useRef(new Set<string>())
 
@@ -107,12 +108,17 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   /** Saves can finish out of order, so each is numbered when it starts. */
   const saveAttempts = useRef(0)
-  const lastFailedAttempt = useRef(0)
+  const lastFailedAttempt = useRef(new Map<string, number>())
   const lastSavedAttempt = useRef(new Map<string, number>())
 
+  const clearFailure = useCallback((id: string) => {
+    setSaveFailures((failures) => (failures.has(id) ? new Map([...failures].filter(([key]) => key !== id)) : failures))
+  }, [])
+
   /**
-   * Save to the library and show any failure until the latest changes, or a save
-   * started after the failure, are written. True only if this save was written.
+   * Save to the library and show any failure until that climb's latest changes,
+   * or a save of it started after the failure, are written. Saving another climb
+   * does not clear it. True only if this save was written.
    */
   const persistClimb = useCallback(async (r: Route, opts?: SaveOptions): Promise<boolean> => {
     if (deletedClimbs.current.has(r.id)) return false
@@ -121,40 +127,43 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       // Null means a newer save took over. That one reports its own result.
       if (!(await saveClimb(r, opts))) return false
       lastSavedAttempt.current.set(r.id, Math.max(attempt, lastSavedAttempt.current.get(r.id) ?? 0))
-      const isLatest = unsavedClimb.current === r
-      if (isLatest) unsavedClimb.current = null
-      if (isLatest || attempt > lastFailedAttempt.current) setLibrarySaveError(null)
+      const isLatest = unsavedClimbs.current.get(r.id) === r
+      if (isLatest) unsavedClimbs.current.delete(r.id)
+      if (isLatest || attempt > (lastFailedAttempt.current.get(r.id) ?? 0)) clearFailure(r.id)
       return true
     } catch (e) {
       // Newer changes to this climb are already saved, so nothing is missing.
-      if ((lastSavedAttempt.current.get(r.id) ?? 0) > attempt) return false
-      lastFailedAttempt.current = Math.max(lastFailedAttempt.current, attempt)
-      setLibrarySaveError((e as Error | null)?.message || 'Storage is unavailable.')
+      if ((lastSavedAttempt.current.get(r.id) ?? 0) > attempt || deletedClimbs.current.has(r.id)) return false
+      lastFailedAttempt.current.set(r.id, Math.max(attempt, lastFailedAttempt.current.get(r.id) ?? 0))
+      const message = (e as Error | null)?.message || 'Storage is unavailable.'
+      setSaveFailures((failures) => new Map(failures).set(r.id, { name: r.name, message }))
       return false
     }
-  }, [])
+  }, [clearFailure])
 
-  /** Start writing unsaved work now. The write is asynchronous, so iOS can still cut it off. */
-  const flushClimb = useCallback(() => {
-    const r = unsavedClimb.current
-    if (!r || flushingClimb.current === r) return
-    flushingClimb.current = r
-    void persistClimb(r, { thumbnail: false }).then(() => {
-      if (flushingClimb.current === r) flushingClimb.current = null
-    })
+  /**
+   * Start writing all unsaved work now, including climbs left behind by a failed
+   * save. The writes are asynchronous, so iOS can still cut them off.
+   */
+  const flushClimbs = useCallback(() => {
+    for (const r of unsavedClimbs.current.values()) {
+      if (flushingClimbs.current.has(r)) continue
+      flushingClimbs.current.add(r)
+      void persistClimb(r, { thumbnail: false }).then(() => flushingClimbs.current.delete(r))
+    }
   }, [persistClimb])
 
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
     if (isBlank(routeForSave)) {
-      unsavedClimb.current = null
+      unsavedClimbs.current.delete(routeForSave.id)
       return
     }
-    unsavedClimb.current = routeForSave
+    unsavedClimbs.current.set(routeForSave.id, routeForSave)
     const timer = window.setTimeout(() => void persistClimb(routeForSave), 1200)
     return () => window.clearTimeout(timer)
   }, [routeForSave, persistClimb])
-  useEffect(() => onAppHide(flushClimb), [flushClimb])
+  useEffect(() => onAppHide(flushClimbs), [flushClimbs])
 
   const selected = getHold(route, selectedId)
   const issues = useMemo(() => validateRoute(route), [route])
@@ -202,7 +211,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const loadRoute = useCallback(
     (next: Route, message: string) => {
       // Replacing the route cancels its autosave timer, so save the outgoing climb first.
-      flushClimb()
+      flushClimbs()
       // Importing or loading a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
       replace(next)
@@ -216,7 +225,24 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       setToast({ message, tone: 'ok' })
       void persistClimb(next)
     },
-    [replace, flushClimb, persistClimb],
+    [replace, flushClimbs, persistClimb],
+  )
+
+  /** Open a climb from the library, unless this session has edits to it that the library does not. */
+  const openId = route.id
+  const openName = route.name
+  const openClimb = useCallback(
+    async (id: string) => {
+      if (id === openId) {
+        // The editor is at least as new as the saved copy. Loading that copy would also save it over the edits.
+        setToast({ message: `Loaded “${openName}” (it was already open, with your latest changes)`, tone: 'ok' })
+        return
+      }
+      // Looked up before reading, because a save that finishes meanwhile removes the entry.
+      const next = unsavedClimbs.current.get(id) ?? (await loadClimb(id))
+      loadRoute(next, `Loaded “${next.name}”`)
+    },
+    [openId, openName, loadRoute],
   )
 
   const removeClimb = useCallback(
@@ -228,18 +254,21 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         deletedClimbs.current.delete(id)
         throw e
       }
-      if (unsavedClimb.current?.id === id) unsavedClimb.current = null
+      unsavedClimbs.current.delete(id)
+      clearFailure(id)
       forget(id, blankRoute())
       setToast({ message: 'Climb removed from library', tone: 'warn' })
     },
-    [forget],
+    [forget, clearFailure],
   )
 
   const applyDetected = useCallback(
     (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, { startHoldIds, finishHoldIds, source }: DetectionMeta) => {
       const found = { holds, floorV, startHoldIds, finishHoldIds }
       // Checked here too, because a photo or climb change may be queued ahead of this edit.
-      apply((r) => (r.id === source.routeId && r.image.dataUrl === source.photo ? mergeDetected(r, found, replaceModelHolds) : r))
+      apply((r) => (r.id === source.routeId && r.image.dataUrl === source.photo ? mergeDetected(r, found, replaceModelHolds) : r), {
+        ifRevision: source.revision,
+      })
       setToast({ message: `Detected ${holds.length} hold${holds.length === 1 ? '' : 's'} — adjust as needed`, tone: 'ok' })
     },
     [apply],
@@ -608,11 +637,23 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         />
       </header>
 
-      {librarySaveError && (
-        <div role="alert" className="border-b border-rose-700 bg-rose-950 px-3 py-2 text-sm text-rose-100">
-          Your latest changes are not saved in Climbs ({librarySaveError}). Use Export JSON to keep a copy.
+      {[...saveFailures].map(([id, failure]) => (
+        <div
+          key={id}
+          role="alert"
+          className="flex flex-wrap items-center gap-2 border-b border-rose-700 bg-rose-950 px-3 py-2 text-sm text-rose-100"
+        >
+          <span className="min-w-0 flex-1">
+            {id === route.id
+              ? `Your latest changes are not saved in Climbs (${failure.message}). Use Export JSON to keep a copy.`
+              : `Changes to “${failure.name}” are not saved in Climbs (${failure.message}). Try again, or open it to export a copy.`}
+          </span>
+          <Button onClick={flushClimbs}>Try again</Button>
+          {id !== route.id && (
+            <Button onClick={() => void openClimb(id).catch((e: Error) => setToast({ message: e.message, tone: 'error' }))}>Open climb</Button>
+          )}
         </div>
-      )}
+      ))}
 
       <div className={`flex min-h-0 flex-1 overflow-hidden ${phone ? 'flex-col landscape:flex-row' : ''}`}>
         <main className={`flex min-h-0 min-w-0 flex-1 ${phone ? 'flex-col' : layout === 'split' ? 'flex-col xl:flex-row' : ''}`}>
@@ -710,6 +751,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
             )}
             <DetectPanel
               route={route}
+              revision={editor.revision}
               onApply={applyDetected}
               pickMode={pickMode}
               onRequestPick={() => setPickMode(true)}
@@ -848,10 +890,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       <LibraryModal
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
-        onLoad={(r, message) => {
-          loadRoute(r, message)
-          setLibraryOpen(false)
-        }}
+        onOpenClimb={openClimb}
+        onLoadSample={loadRoute}
         onDelete={removeClimb}
       />
     </div>

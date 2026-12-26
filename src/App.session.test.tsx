@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
-import { loadClimb, saveClimb } from './lib/library'
+import { listClimbs, loadClimb, saveClimb } from './lib/library'
 import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route } from './model/schema'
 import { serializeRoute } from './model/serialize'
@@ -46,12 +46,12 @@ function hideApp() {
   fireEvent(document, new Event('visibilitychange'))
 }
 
-/** localStorage that has room for a route but not for a photo. */
-function limitLocalStorage() {
+/** localStorage that has room for a route but not for a photo, and optionally for nothing except the draft. */
+function limitLocalStorage(draftOnly = false) {
   const proto = Object.getPrototypeOf(localStorage) as Storage
   const setItem = proto.setItem
   vi.spyOn(proto, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
-    if (value.includes('data:image')) throw new Error('QuotaExceededError')
+    if (value.includes('data:image') || (draftOnly && key !== DRAFT_STORAGE_KEY)) throw new Error('QuotaExceededError')
     setItem.call(this, key, value)
   })
 }
@@ -61,6 +61,16 @@ function failLibrary(message: string) {
     throw new Error(message)
   })
 }
+
+/** Open the library and find a saved climb by name. */
+async function savedClimb(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Climbs' }))
+  const saved = await screen.findByRole('list', { name: 'Saved climbs' })
+  const row = within(saved).getAllByRole('listitem').find((li) => li.textContent?.includes(name))
+  return within(row!)
+}
+
+const pause = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -181,6 +191,49 @@ describe('saving when the app is hidden', () => {
   })
 })
 
+describe('opening climbs while edits are unsaved', () => {
+  it('keeps the edits when the open climb is opened again before its autosave', async () => {
+    await saveClimb({ ...photoRoute('reopen-open'), name: 'Reopen me' })
+    render(<App initialRoute={() => ({ ...photoRoute('reopen-open'), name: 'Reopen me' })} />)
+    const row = await savedClimb('Reopen me')
+    setAngle(5)
+    fireEvent.click(row.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(/Loaded “Reopen me”/)).toBeInTheDocument()
+    expect(angleInput().value).toBe('5')
+
+    // The older copy must not be written after the edit either.
+    hideApp()
+    await waitFor(async () => expect((await loadClimb('reopen-open')).wall.angleDeg).toBe(5))
+    await pause(150)
+    expect((await loadClimb('reopen-open')).wall.angleDeg).toBe(5)
+  })
+
+  it('keeps the warning and the edits of a climb that failed to save while another one saves', async () => {
+    await saveClimb({ ...photoRoute('outgoing'), name: 'Outgoing' })
+    const before = await saveClimb({ ...photoRoute('incoming'), name: 'Incoming' })
+    render(<App initialRoute={() => ({ ...photoRoute('outgoing'), name: 'Outgoing' })} />)
+    const row = await savedClimb('Incoming')
+    setAngle(5)
+    failNextWrite('Storage is full')
+    fireEvent.click(row.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(/Loaded “Incoming”/)).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/“Outgoing”.*Storage is full/)
+
+    const savedAt = async () => (await listClimbs()).find((c) => c.id === 'incoming')?.updatedAt
+    await waitFor(async () => expect(await savedAt()).not.toBe(before?.updatedAt))
+    await pause(50)
+    expect(screen.getByRole('alert')).toHaveTextContent(/“Outgoing”/)
+    expect((await loadClimb('outgoing')).wall.angleDeg).toBe(0)
+
+    // The library copy is older, so opening the climb brings back the edits that were never written.
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Open climb' }))
+    expect(await screen.findByText(/Loaded “Outgoing”/)).toBeInTheDocument()
+    expect(angleInput().value).toBe('5')
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect((await loadClimb('outgoing')).wall.angleDeg).toBe(5)
+  })
+})
+
 describe('reopening a draft stored without its photo', () => {
   it('recovers the photo from the library after a reload', async () => {
     limitLocalStorage()
@@ -226,11 +279,14 @@ describe('reopening a draft stored without its photo', () => {
     expect(stored.image.dataUrl).toBe(PHOTO)
   })
 
-  it('does not attach an older photo that shares its name, size and encoded length', async () => {
-    await saveClimb(photoRoute('replaced-photo'))
-    limitLocalStorage()
+  it.each([
+    ['the photo does not fit', 'replaced-photo', false],
+    ['nothing but the draft fits', 'replaced-photo-full', true],
+  ])('does not attach an older photo that shares its name, size and encoded length when %s', async (_name, id, draftOnly) => {
+    await saveClimb(photoRoute(id))
+    limitLocalStorage(draftOnly)
     const open = failLibrary('Storage is full')
-    const first = render(<App initialRoute={() => photoRoute('replaced-photo', PHOTO.replace('AAAA', 'BBBB'))} />)
+    const first = render(<App initialRoute={() => photoRoute(id, PHOTO.replace('AAAA', 'BBBB'))} />)
     hideApp()
     await screen.findByRole('alert')
     first.unmount()
@@ -244,8 +300,8 @@ describe('reopening a draft stored without its photo', () => {
     // Saving the newer holds to the library must not pair them with the older photo either.
     setAngle(7)
     hideApp()
-    await waitFor(async () => expect((await loadClimb('replaced-photo')).wall.angleDeg).toBe(7))
-    expect((await loadClimb('replaced-photo')).image.dataUrl).toBeNull()
+    await waitFor(async () => expect((await loadClimb(id)).wall.angleDeg).toBe(7))
+    expect((await loadClimb(id)).image.dataUrl).toBeNull()
     expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
   })
 })

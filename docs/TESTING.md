@@ -10,7 +10,7 @@
 | Watch | `npm run test:watch` |
 | See `console.log` from passing tests | `npx vitest run --disable-console-intercept --silent=false <file>` |
 | Synthetic detection harness (G-001) | `npm run measure:harness` |
-| Motion before and after C-005 | `npm run measure:motion` |
+| Motion before and after C-005, with planning, animation preparation and drawing times | `npm run measure:motion` |
 | Old and new app detector, and route grouping before and after G-005, synthetic images | `npm run measure:detection` |
 
 ## iPhone app
@@ -23,7 +23,7 @@ Record these as separate results; one does not imply the next:
 2. **Run in simulator:** the [simulator checks](IOS.md#simulator-checks) pass with the Mac offline.
 3. **Tested on a physical iPhone:** the [device checks](IOS.md#physical-iphone-checks) pass, with model and iOS version noted.
 
-No result is recorded yet for any of them.
+No result is recorded yet for any of them. The web check does have one; see the [status table](IOS.md#status).
 
 ## What to test
 

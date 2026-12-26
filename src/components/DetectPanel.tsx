@@ -11,6 +11,8 @@ import { Button, Field, Section, Toggle } from './form'
 export interface DetectionSource {
   routeId: string
   photo: string | null
+  /** Tells apart two versions of a climb with the same ID and photo. */
+  revision: number
 }
 
 export interface DetectionMeta {
@@ -22,6 +24,8 @@ export interface DetectionMeta {
 
 export interface DetectPanelProps {
   route: Route
+  /** Changes when the route is replaced, not when it is edited. */
+  revision: number
   /** Called once a proposal is chosen. Parent merges holds / floorV into the route. */
   onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta: DetectionMeta) => void
   pickMode: boolean
@@ -48,8 +52,8 @@ function rgbCss(c: Rgb): string {
   return `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`
 }
 
-const sourceOf = (route: Route): DetectionSource => ({ routeId: route.id, photo: route.image.dataUrl })
-const sameSource = (a: DetectionSource, b: DetectionSource) => a.routeId === b.routeId && a.photo === b.photo
+const sourceOf = (route: Route, revision: number): DetectionSource => ({ routeId: route.id, photo: route.image.dataUrl, revision })
+const sameSource = (a: DetectionSource, b: DetectionSource) => a.routeId === b.routeId && a.photo === b.photo && a.revision === b.revision
 
 const countHolds = (n: number) => `${n} hold${n === 1 ? '' : 's'}`
 const percent = (confidence: number) => `about ${Math.round(confidence * 100)}% confidence`
@@ -74,6 +78,7 @@ function describePath(result: DetectionResult, proposal: RouteProposal): string 
 
 export function DetectPanel({
   route,
+  revision,
   onApply,
   pickMode,
   onRequestPick,
@@ -88,8 +93,8 @@ export function DetectPanel({
   const [error, setError] = useState<string | null>(null)
   const [lastRun, setLastRun] = useState<Run | null>(null)
 
-  const current = sourceOf(route)
-  // Drop the result as soon as the photo or climb changes, so coming back does not revive it.
+  const current = sourceOf(route, revision)
+  // Drop the result as soon as the photo or climb is replaced, so coming back does not revive it.
   const [seenSource, setSeenSource] = useState(current)
   if (!sameSource(seenSource, current)) {
     setSeenSource(current)
@@ -98,7 +103,7 @@ export function DetectPanel({
   /** Counts photo and climb changes, so a detection still running notices a change that was reversed. */
   const latest = useRef({ source: current, changes: 0 })
   useLayoutEffect(() => {
-    const source = sourceOf(route)
+    const source = sourceOf(route, revision)
     if (!sameSource(latest.current.source, source)) latest.current = { source, changes: latest.current.changes + 1 }
   })
 
@@ -113,7 +118,7 @@ export function DetectPanel({
   }
 
   async function detect() {
-    const source = sourceOf(route)
+    const source = sourceOf(route, revision)
     if (!source.photo) return
     const { changes } = latest.current
     setBusy(true)

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { canRestorePhoto, couldBeSamePhoto, forgetOmittedPhoto, loadClimbPhoto, rememberOmittedPhoto } from '../lib/library'
+import { canRestorePhoto, couldBeSamePhoto, imageSignature, loadClimbPhoto, omittedPhoto, rememberOmittedPhoto } from '../lib/library'
 import type { Route, RouteImage } from '../model/schema'
 import { amend, canRedo, canUndo, commit, createHistory, redo, rollback, undo, type History } from '../model/history'
-import { parseRouteJson, serializeRoute } from '../model/serialize'
+import { parseRouteObject, serializeRoute } from '../model/serialize'
 import { loadDefaultSample } from '../samples/sampleRoutes'
 
 export const DRAFT_STORAGE_KEY = 'crux:draft:v1'
@@ -26,6 +26,8 @@ export function onAppHide(fn: () => void): () => void {
 export interface CommitOptions {
   coalesceKey?: string
   sticky?: boolean
+  /** Skip the edit if the route has been replaced since this revision. */
+  ifRevision?: number
 }
 
 type Action =
@@ -92,10 +94,29 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return next === state ? state : keepSession(state, next)
     }
     case 'undo':
-      return keepSession(state, undo(state))
+      return canUndo(state) ? keepSession(state, undo(state)) : state
     case 'redo':
-      return keepSession(state, redo(state))
+      return canRedo(state) ? keepSession(state, redo(state)) : state
   }
+}
+
+interface EditorState {
+  history: History<Route>
+  /**
+   * Goes up when the whole route is swapped for another state: a load, import,
+   * delete, undo or redo. The climb ID and photo can be the same before and after.
+   */
+  revision: number
+}
+
+const SWAPS: ReadonlySet<Action['type']> = new Set<Action['type']>(['commit', 'forget', 'undo', 'redo'])
+
+function editorReducer(state: EditorState, action: Action): EditorState {
+  if (action.type === 'apply' && action.opts?.ifRevision !== undefined && action.opts.ifRevision !== state.revision) return state
+  const history = reducer(state.history, action)
+  if (history === state.history) return state
+  const swapped = SWAPS.has(action.type) && history.present !== state.history.present
+  return { history, revision: swapped ? state.revision + 1 : state.revision }
 }
 
 export type DraftStatus = 'saved' | 'saved-without-image' | 'failed' | 'idle'
@@ -104,43 +125,59 @@ export function loadDraft(storage: Storage | undefined = globalThis.localStorage
   try {
     const text = storage?.getItem(DRAFT_STORAGE_KEY)
     if (!text) return null
-    const parsed = parseRouteJson(text)
-    return parsed.ok ? parsed.route : null
+    const raw: unknown = JSON.parse(text)
+    const parsed = parseRouteObject(raw)
+    if (!parsed.ok) return null
+    const { omittedPhoto: signature } = raw as { omittedPhoto?: unknown }
+    rememberOmittedPhoto(parsed.route.id, typeof signature === 'string' ? signature : null)
+    return parsed.route
   } catch {
     return null
   }
 }
 
-function clearDraft() {
+function clearDraft(routeId: string) {
   try {
     localStorage.removeItem(DRAFT_STORAGE_KEY)
   } catch {
     // Without storage there is no draft.
   }
-  forgetOmittedPhoto()
+  rememberOmittedPhoto(routeId, null)
+}
+
+/**
+ * A draft without its photo also names the photo it was made on. That extra
+ * field is part of the same write, so neither can be stored without the other.
+ * It is not part of the route format, and `parseRouteObject` drops it.
+ */
+function photolessDraft(route: Route): string {
+  const draft = { ...route, omittedPhoto: omittedPhoto(route.id) }
+  return serializeRoute(draft, { embedImage: false })
 }
 
 function saveDraft(route: Route): DraftStatus {
+  const hasPhoto = Boolean(route.image.dataUrl)
   try {
-    localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(route))
-    if (route.image.dataUrl) forgetOmittedPhoto()
+    localStorage.setItem(DRAFT_STORAGE_KEY, hasPhoto ? serializeRoute(route) : photolessDraft(route))
+    if (hasPhoto) rememberOmittedPhoto(route.id, null)
     return 'saved'
   } catch {
     // Most likely a quota error from a large embedded photo.
+    if (hasPhoto) rememberOmittedPhoto(route.id, imageSignature(route.image))
     try {
-      localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(route, { embedImage: false }))
+      localStorage.setItem(DRAFT_STORAGE_KEY, photolessDraft(route))
     } catch {
       return 'failed'
     }
-    if (route.image.dataUrl) rememberOmittedPhoto(route.id, route.image)
     return 'saved-without-image'
   }
 }
 
 export function useRouteEditor(initial?: () => Route) {
-  const [history, dispatch] = useReducer(reducer, undefined, () =>
-    createHistory(initial ? initial() : (loadDraft() ?? loadDefaultSample())),
-  )
+  const [{ history, revision }, dispatch] = useReducer(editorReducer, undefined, () => ({
+    history: createHistory(initial ? initial() : (loadDraft() ?? loadDefaultSample())),
+    revision: 0,
+  }))
   const [draftStatus, setDraftStatus] = useState<DraftStatus>('idle')
   const route = history.present
 
@@ -188,7 +225,7 @@ export function useRouteEditor(initial?: () => Route) {
     (deletedId: string, fallback: Route) => {
       if (routeId === deletedId) {
         unsaved.current = null
-        clearDraft()
+        clearDraft(deletedId)
         setDraftStatus(saveDraft(fallback))
       }
       dispatch({ type: 'forget', routeId: deletedId, fallback })
@@ -203,6 +240,7 @@ export function useRouteEditor(initial?: () => Route) {
   return useMemo(
     () => ({
       route,
+      revision,
       apply,
       amend: amendRoute,
       replace,
@@ -214,7 +252,7 @@ export function useRouteEditor(initial?: () => Route) {
       canRedo: canRedo(history),
       draftStatus,
     }),
-    [route, apply, amendRoute, replace, forget, cancelEdit, doUndo, doRedo, history, draftStatus],
+    [route, revision, apply, amendRoute, replace, forget, cancelEdit, doUndo, doRedo, history, draftStatus],
   )
 }
 

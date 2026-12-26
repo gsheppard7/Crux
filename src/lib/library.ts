@@ -57,41 +57,29 @@ export function couldBeSamePhoto(a: RouteImage, b: RouteImage): boolean {
   return a.name === b.name && a.width === b.width && a.height === b.height
 }
 
-/** Which photo a draft stored without its photo was made on. */
-const DRAFT_PHOTO_KEY = 'crux:draft-photo:v1'
+/**
+ * Signature of the photo each climb's draft left out, by climb. Kept across
+ * reloads inside the draft itself, so the two are always written together.
+ */
+const omittedPhotos = new Map<string, string>()
 
-const photoKeyValue = (routeId: string, image: RouteImage) => `${routeId}|${imageSignature(image)}`
+export const omittedPhoto = (routeId: string): string | undefined => omittedPhotos.get(routeId)
 
-/** Remember which photo the draft left out, so an older one is never put under newer holds. */
-export function rememberOmittedPhoto(routeId: string, image: RouteImage) {
-  try {
-    localStorage.removeItem(DRAFT_PHOTO_KEY)
-    localStorage.setItem(DRAFT_PHOTO_KEY, photoKeyValue(routeId, image))
-  } catch {
-    // Recovery then relies on the file name and pixel size alone.
-  }
-}
-
-export function forgetOmittedPhoto() {
-  try {
-    localStorage.removeItem(DRAFT_PHOTO_KEY)
-  } catch {
-    // Without storage there is nothing to forget.
-  }
+/** Note which photo a draft left out, so an older one is never put under newer holds. Null means none is known. */
+export function rememberOmittedPhoto(routeId: string, signature: string | null) {
+  if (signature === null) omittedPhotos.delete(routeId)
+  else omittedPhotos.set(routeId, signature)
 }
 
 /**
  * Whether a stored photo may fill in for a missing one. False when the name or
  * size differs, or when the draft is known to have been made on another photo.
+ * Drafts from before signatures were stored only have the name and size.
  */
 export function canRestorePhoto(routeId: string, missing: RouteImage, stored: RouteImage): boolean {
   if (!couldBeSamePhoto(missing, stored)) return false
-  try {
-    const expected = localStorage.getItem(DRAFT_PHOTO_KEY)
-    return !expected?.startsWith(`${routeId}|`) || expected === photoKeyValue(routeId, stored)
-  } catch {
-    return true
-  }
+  const expected = omittedPhoto(routeId)
+  return expected === undefined || expected === imageSignature(stored)
 }
 
 function decodeImage(src: string): Promise<HTMLImageElement> {

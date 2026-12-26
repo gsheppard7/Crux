@@ -4,11 +4,11 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Written 2026-12-26 on top of commit `cd3bebe`. The author had file tools only, so everything below comes from reading the code. **No command in this table has a recorded run.** Fill in the outcome, date, commit and Xcode version when one is run.
+Updated 2026-12-26. The author had file tools only, so the descriptions below come from reading the code. The web outcomes come from the QA review of a check run on the third repair (commit `4ee89ed`). **The code has changed since, so they need a new run.** No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | **Not recorded** |
+| Web check | Types, lint, tests and web build pass | Passed on the third repair, as reported by QA. **Not re-run since** |
 | Compiled | Swift compiles and the web files are in the app | **Not recorded** |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
@@ -18,7 +18,7 @@ Each level needs its own evidence. A successful compile does not show that the a
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
 | 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Not recorded |
-| 2 | `npm run check` | Passes | Not recorded |
+| 2 | `npm run check` | Passes | Passed on the third repair, as reported by QA. Not re-run since |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
 | 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
@@ -70,12 +70,12 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Data | Where |
 |---|---|
 | Saved climbs: photo, holds, climber profile, last beta, thumbnail | IndexedDB database `crux` |
-| Current draft, with its photo if it fits | localStorage `crux:draft:v1` |
-| Which photo a draft left out | localStorage `crux:draft-photo:v1` |
+| Current draft, with its photo if it fits, or a fingerprint of the photo if not | localStorage `crux:draft:v1` |
 | Climber profile: name, height, wingspan, weight, age, strength | localStorage `crux:climber:v1` |
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
+- **Failed saves:** a warning names the climb and stays until that climb is saved. Its edits are kept in memory for retrying, so closing the app loses them unless they are also in the current draft.
 - **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
 - **Deleting everything:** delete the app. There is no "erase all data" control. Exported files and device backups are not affected.
 - **Backups:** the app does not exclude its storage from iPhone backups, so climbs and photos may be included in them. Not tested.
@@ -98,7 +98,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written; no check run or iPhone test of these changes is recorded here.
+Found by reading the code, not by running it. "Changed" means the code is written. Items 1 to 8 were in the QA check run above; items 9 to 11 are newer and have not been run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -110,6 +110,10 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Photo step |
 | 7 | `src/detect/detector.ts:122` uses `gB[i11]` where `gB[i01]` looks intended, which skews the wall color estimate | **Open.** Sent to Gemini in [TASKS.md](../TASKS.md) |
 | 8 | `docs/ARCHITECTURE.md` still planned to use Capacitor | Corrected |
+| 9 | Opening the climb that was already open replaced unsaved edits with the older saved copy | Changed, with a regression test |
+| 10 | Saving one climb hid the warning that another had not been saved | Changed, with a regression test |
+| 11 | With storage nearly full, a draft could lose track of which photo it was made on | Changed, with a regression test |
+| 12 | Loading a sample again replaces the saved copy of that sample, including any edits. Undo works only until the app closes | **Open** |
 
 ## Simulator checks
 

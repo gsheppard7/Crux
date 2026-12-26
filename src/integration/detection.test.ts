@@ -174,6 +174,40 @@ describe('app detector compared with the one it replaced', () => {
     return { ...photo, holds: photo.holds.map((h) => (isTarget(h) ? h : { ...h, routeId: null, isStart: false, isFinish: false })) }
   }
 
+  it('does not count correctly excluded colors as misses when one color was requested', () => {
+    const { photo } = buildSyntheticFixtures().find((f) => f.photo.id === 'syn-ambig-similar-hues')!
+    const red = photo.holds.filter((h) => h.routeId === 'r-red')
+    const ids = (holds: HoldLabel[]) => holds.map((h) => h.id)
+    // Exactly what was asked for: every red hold, and nothing orange or pink.
+    const perfect: DetectionResult = {
+      ...valid(),
+      holds: red.map((h) => ({ ...valid().holds[0], id: h.id, center: h.center, radius: h.radius, color: h.color })),
+      routes: [
+        {
+          id: 'red',
+          color: red[0].color,
+          holdIds: ids(red),
+          startIds: ids(red.filter((h) => h.isStart)),
+          finishIds: ids(red.filter((h) => h.isFinish)),
+          confidence: 1,
+        },
+      ],
+    }
+    expect(evaluatePhoto(labelsFor(photo, 'color filter'), perfect)).toMatchObject({
+      tp: 5,
+      fp: 0,
+      fn: 0,
+      routeF1: 1,
+      routeEvaluated: 1,
+      startCorrect: 1,
+      startEvaluated: 1,
+      finishCorrect: 1,
+      finishEvaluated: 1,
+    })
+    // Scored against every color, the same answer looks wrong.
+    expect(evaluatePhoto(photo, perfect)).toMatchObject({ tp: 5, fn: 9, routeEvaluated: 3, startEvaluated: 3, finishEvaluated: 3 })
+  })
+
   it('reports every mode, with no regression when a color is chosen', async () => {
     const lines: string[] = []
     const regressions: { mode: Mode; drop: number; text: string }[] = []

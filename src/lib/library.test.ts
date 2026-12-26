@@ -159,7 +159,7 @@ describe('climb library', () => {
   ])('does not restore a same-named photo when the holds were placed on one %s', async (_name, dataUrl) => {
     const route = minimalRoute('r_replaced')
     await saveClimb(route)
-    rememberOmittedPhoto(route.id, { ...route.image, dataUrl })
+    rememberOmittedPhoto(route.id, imageSignature({ ...route.image, dataUrl }))
     await saveClimb({ ...route, name: 'Newer holds', image: { ...route.image, dataUrl: null } })
     const loaded = await loadClimb(route.id)
     expect(loaded.name).toBe('Newer holds')

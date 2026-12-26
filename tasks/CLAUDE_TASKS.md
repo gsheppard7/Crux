@@ -90,7 +90,16 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
   | Planted contact error | not quoted | 0 mm | - |
 
   V4 "Feet up", which had failed at 16.5 cm, measured 7.0 cm. V4 planning took 2415 ms; no planning time from before the change on the same machine is recorded, and the V1 time was not quoted.
-- **To finish:** copy the full table and both planning times here from `npm run measure:motion`, and watch both samples play. If a limit fails, report the value and do not loosen it.
+- **Measured again (2026-12-26), as reported by the QA review of the third repair (`4ee89ed`):** all 20 skeleton tests and the full check passed. Overstretch was 0% and planted error 0 mm after the change on every beta.
+
+  | Sample | Largest joint move per frame, before | After | Planning time, current code |
+  |---|---|---|---|
+  | V1, two betas | 102.0 and 113.3 cm | 4.4 and 6.3 cm | 1788 ms |
+  | V4, two betas | 134.1 and 152.9 cm | 4.9 and 7.0 cm | 2496 ms |
+
+- **Changed since, not yet re-run:** a flag chosen by the load estimate is now drawn during playback, not only in the settled pose. When a hand and both feet change, the feet now move one after the other. The second change alters motion, so the figures above need a new run.
+- **Timing comparison added, no figures yet:** `npm run measure:motion` now prints median planning time with the old and new drawing check, the one-time cost of preparing the animations, and the time to draw a frame. It also checks that both give the same moves and costs. The search code is the current one in both runs, so this measures the effect of C-005, not of earlier planner changes.
+- **To finish:** copy the new motion and timing tables here, and watch both samples play. If a limit fails, report the value and do not loosen it.
 
 ## C-006: Planner in a Web Worker
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
@@ -108,9 +117,10 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** split `App.tsx` into state and shell. Add a bottom sheet with Photo, Holds, and Beta steps, an overflow menu for import/export, two-finger pinch-zoom and pan, and playback over the photo. Keep the desktop layout.
 - **Acceptance:** full flow at 390x844 with no overlap or horizontal scroll. Touch targets at least 44 px. Avatar and controls visible together.
 - **Tests:** two-pointer gesture tests; screenshots at 390 px and 1440 px.
-- **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). No check, simulator build, screenshot or phone test is recorded.
-- **To finish:** pass the check, take the screenshots, confirm no overlap or horizontal scroll at 390x844, and record the simulator build.
-- **Found in review, changed since (not yet re-run):** deleting the open climb now removes its draft, pending saves and undo history. A library save no longer puts an older photo under holds placed on a newer one. Photos are now compared by a hash of their content, because different photos can share a name, size and encoded length. A save overtaken by a newer one no longer counts as a success or hides the newer one's failure. Smaller defects and their state are in [IOS.md](../docs/IOS.md#defects-found-while-writing-this).
+- **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). QA reported that `npm run check` passed on the third repair (`4ee89ed`). No simulator build, screenshot or phone test is recorded.
+- **To finish:** pass the check again, take the screenshots, confirm no overlap or horizontal scroll at 390x844, and record the simulator build.
+- **Fourth repair (not yet run):** opening the climb that is already open keeps its unsaved edits. A failed save keeps its warning and its edits until that climb is saved, with Try again and Open climb buttons. A draft without its photo stores the photo's fingerprint in the same write. Each has a regression test.
+- **Found in review, changed in earlier repairs:** deleting the open climb now removes its draft, pending saves and undo history. A library save no longer puts an older photo under holds placed on a newer one. Photos are now compared by a hash of their content, because different photos can share a name, size and encoded length. A save overtaken by a newer one no longer counts as a success or hides the newer one's failure. Smaller defects and their state are in [IOS.md](../docs/IOS.md#defects-found-while-writing-this).
 
 ## C-008: Detection review UI
 - **Priority / complexity:** P1 / M. **Depends on:** C-007, G-003.
@@ -119,10 +129,19 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** show route proposals as choices. Step through uncertain holds with type, delete, and merge actions.
 - **Acceptance:** the next uncertain hold is one tap away. Correcting a typical photo takes under 60 s.
 - **Tests:** component tests with a fixture `DetectionResult`.
-- **Progress (2026-12-26):** only the route choice is written. The panel uses classical-v1, color is optional, and several proposals are shown with color, hold count and confidence. Component tests and an old-versus-new comparison on synthetic images are written; no results are recorded.
-- **Route grouping comparison (2026-12-26):** `src/integration/detection.test.ts` now also scores the same detections with and without the G-005 overlap split. It fails unless route F1 rises on the overlapping same-color fixture and no score falls on any fixture. The "without" version is rebuilt from the current code, not taken from an old commit. Figures not recorded yet.
-- **Found in review, changed since (not yet re-run):** switching to another climb or photo and back no longer revives old route choices or accepts a detection started before the switch. The panel no longer imports from `src/detect/` directly.
-- **To finish:** stepping through uncertain holds with type, delete and merge actions, and timing the correction of a typical photo. Record the comparison too. C-007 and G-003 are still open.
+- **Progress (2026-12-26):** only the route choice is written. The panel uses classical-v1, color is optional, and several proposals are shown with color, hold count and confidence. Component tests and an old-versus-new comparison on synthetic images are written.
+- **Route grouping comparison (2026-12-26):** `src/integration/detection.test.ts` now also scores the same detections with and without the G-005 overlap split. It fails unless route F1 rises on the overlapping same-color fixture and no score falls on any fixture. The "without" version is rebuilt from the current code, not taken from an old commit, so it is not a verified copy of the earlier grouping.
+- **Measured (2026-12-26), as reported by the QA review of the third repair (`4ee89ed`):** 13 tests passed, with no regression reported. Synthetic images only; these figures say nothing about real photos.
+
+  | Overlapping same-color fixture | Without the split | With it |
+  |---|---|---|
+  | Route F1 | 0.667 | 1.000 |
+  | Finishes correct | 1 of 2 | 2 of 2 |
+
+  Start detection is still poor: 0 of 2 on four of the five fixtures. The review did not quote the other rows.
+- **Fourth repair (not yet run):** a detection or route choice made before the climb was replaced by an edited copy, or before an undo or redo, is now dropped even when the ID and photo match. A new test checks that scoring one requested color does not count other colors as misses.
+- **Found in review, changed in earlier repairs:** switching to another climb or photo and back no longer revives old route choices or accepts a detection started before the switch. The panel no longer imports from `src/detect/` directly.
+- **To finish:** stepping through uncertain holds with type, delete and merge actions, and timing the correction of a typical photo. Copy the full comparison tables here too. C-007 and G-003 are still open.
 
 ## C-009: PWA and static deploy
 - **Priority / complexity:** P1 / S. **Depends on:** C-007. **Needs from user:** hosting account and domain choice.

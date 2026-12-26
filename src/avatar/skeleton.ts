@@ -232,8 +232,13 @@ function schedule(a: Contacts, b: Contacts): { body: Window; limbs: Partial<Reco
     for (const l of [...hands, ...feet]) limbs[l] = [0.1, 1]
     return { body: [0, 0.7], limbs }
   }
-  feet.forEach((l, i) => (limbs[l] = [0.1 * i, 0.5 + 0.1 * i]))
   for (const l of hands) limbs[l] = [0.25, 1]
+  if (feet.length === 2) {
+    limbs[feet[0]] = [0, 0.4]
+    limbs[feet[1]] = [0.4, 0.8]
+    return { body: [0, 0.8], limbs }
+  }
+  limbs[feet[0]] = [0, 0.5]
   return { body: [0, 0.6], limbs }
 }
 
@@ -284,7 +289,7 @@ function liftTarget(target: Vec3, root: Vec3, p: number, max: number): Vec3 {
   return len(to) <= max ? lifted : add(root, scale(to, max / len(to)))
 }
 
-type Settled = Pick<BetaStep, 'contacts' | 'pose'>
+type Settled = Pick<BetaStep, 'contacts' | 'pose' | 'statics'>
 
 /** The body `u` of the way (0–1) along the path between two settled positions. */
 function skeletonBetween(a: Settled, b: Settled, ctx: PlannerContext, u: number): Skeleton {
@@ -314,8 +319,8 @@ function skeletonBetween(a: Settled, b: Settled, ctx: PlannerContext, u: number)
   return assemble(ctx, trunk, (limb) => {
     const p = progress(limb)
     const target = mix(
-      limbTarget(ctx, a.contacts, a.pose.stance, trunk, limb),
-      limbTarget(ctx, b.contacts, b.pose.stance, trunk, limb),
+      limbTarget(ctx, a.contacts, a.pose.stance, trunk, limb, a.statics.flag),
+      limbTarget(ctx, b.contacts, b.pose.stance, trunk, limb, b.statics.flag),
       p,
     )
     return {

@@ -52,10 +52,12 @@ const applied = vi.fn()
 
 function Harness({ initial, sampledColor = null }: { initial: Route; sampledColor?: Rgb | null }) {
   const [route, setRoute] = useState(initial)
+  const [revision, setRevision] = useState(0)
   return (
     <>
       <DetectPanel
         route={route}
+        revision={revision}
         onApply={(holds, floorV, replace, { startHoldIds, finishHoldIds }) => {
           applied()
           setRoute((r) => mergeDetected(r, { holds, floorV, startHoldIds, finishHoldIds }, replace))
@@ -66,6 +68,9 @@ function Harness({ initial, sampledColor = null }: { initial: Route; sampledColo
         onClearSample={() => {}}
       />
       <Probe route={route} onUpdate={setRoute} />
+      <button type="button" onClick={() => setRevision((n) => n + 1)}>
+        Mark replaced
+      </button>
     </>
   )
 }
@@ -92,6 +97,12 @@ function readRoute(): Route {
 function changeRoute(fn: (r: Route) => Route) {
   readRoute()
   act(() => update(fn))
+}
+
+/** Open an edited copy of the climb: same ID and photo, one hold of the user's own. */
+function replaceWithEditedCopy() {
+  changeRoute((r) => ({ ...r, holds: [createHold({ id: 'copy', label: '1', u: 0.5, v: 0.5 })] }))
+  fireEvent.click(screen.getByRole('button', { name: 'Mark replaced' }))
 }
 
 /** Run detection and let its promises settle. */
@@ -242,6 +253,32 @@ describe('protecting existing work', () => {
     expect(applied).not.toHaveBeenCalled()
     expect(readRoute().holds).toEqual([])
     expect(screen.getByText(/changed during detection/)).toBeInTheDocument()
+  })
+})
+
+describe('replacing the climb with an edited copy that shares its ID and photo', () => {
+  it('discards a detection that was still running', async () => {
+    let finish: (r: DetectionResult) => void = () => {}
+    vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    render(<Harness initial={emptyRoute()} />)
+    await detect()
+    replaceWithEditedCopy()
+    await act(async () => finish(detection([PINK_ROUTE])))
+
+    expect(applied).not.toHaveBeenCalled()
+    expect(readRoute().holds.map((h) => h.id)).toEqual(['copy'])
+    expect(screen.getByText(/changed during detection/)).toBeInTheDocument()
+  })
+
+  it('withdraws choices already shown, which an ordinary edit does not', async () => {
+    vi.mocked(runDetector).mockResolvedValue(detection([PINK_ROUTE, BLUE_ROUTE]))
+    render(<Harness initial={emptyRoute()} />)
+    await detect()
+    changeRoute((r) => ({ ...r, name: 'Renamed' }))
+    expect(proposals()).toHaveLength(2)
+    replaceWithEditedCopy()
+    expect(screen.queryByRole('list', { name: 'Route proposals' })).not.toBeInTheDocument()
+    expect(applied).not.toHaveBeenCalled()
   })
 })
 

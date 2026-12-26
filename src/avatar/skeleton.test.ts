@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { flagLimb, flagPoint, hipGap, hipPos, isHand, shoulderCenter, shoulderGap, shoulderPos, side, solvePose, evaluateStatics } from '../planner/body'
 import { buildContext } from '../planner/context'
@@ -6,6 +6,16 @@ import { planBeta } from '../planner/search'
 import { LIMBS, type Beta, type BetaStep, type Contacts, type FootContact, type Limb, type PlannerContext, type Pose, type StanceId } from '../planner/types'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import { contactTarget, SKELETON_JOINTS, skeletonAt, skeletonFromPose, twoBoneIk, type JointName, type Skeleton, type Vec3 } from './skeleton'
+
+type DrawSettled = typeof skeletonFromPose
+
+/** Lets a test plan with the drawing check from before C-005. Null uses the real one. */
+const planner = vi.hoisted(() => ({ draw: null as DrawSettled | null }))
+vi.mock('./skeleton', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./skeleton')>()
+  const skeletonFromPose: DrawSettled = (...args) => (planner.draw ?? actual.skeletonFromPose)(...args)
+  return { ...actual, skeletonFromPose }
+})
 
 const FRAMES = 60
 const END: Record<Limb, JointName> = { LH: 'L_hand', RH: 'R_hand', LF: 'L_foot', RF: 'R_foot' }
@@ -137,6 +147,21 @@ const beforeC005: Animate = (beta, ctx, s) => {
   }
 }
 
+/** The settled pose as drawn before C-005: a one-step beta at rest. */
+const settledBeforeC005: DrawSettled = (contacts, pose, ctx, opts) => {
+  const step = { contacts, pose, limb: null, statics: { flag: opts?.flag ?? null } }
+  return beforeC005({ steps: [step] } as unknown as Beta, ctx, 0)
+}
+
+const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
+
+/** Time to draw every frame of every beta. The first pass on a new context also prepares the move timing. */
+function drawTime(betas: Beta[], ctx: PlannerContext, animate: Animate): number {
+  const t0 = performance.now()
+  for (const b of betas) for (let k = FRAMES; k <= b.steps.length * FRAMES; k++) animate(b, ctx, k / FRAMES)
+  return performance.now() - t0
+}
+
 const row = (when: string, m: Motion) =>
   `| ${when} | ${(m.jump * 100).toFixed(1)} cm (${m.jumpAt}) | ${m.overstretchedPct.toFixed(1)}% | ${(m.plantedError * 1000).toFixed(1)} mm | ${(m.bodyShift * 100).toFixed(1)} cm |`
 
@@ -153,13 +178,56 @@ describe.each(sampleRoutes)('motion on the $grade sample', (sample) => {
     ])
     console.log(
       [
-        `${sample.grade}: planned ${betas.length} betas in ${res.stats.ms} ms`,
+        `${sample.grade}: ${betas.length} betas`,
         '| Beta | Max joint movement per frame | Overstretched frames | Planted error | Settled body shift |',
         '|---|---|---|---|---|',
         ...lines,
       ].join('\n'),
     )
   }, 90000)
+
+  /**
+   * C-005 reaches the planner only through its check of the drawn pose, so the
+   * "before" run swaps that check for the frozen one. The search code is the
+   * current one in both runs. Times are printed, not asserted.
+   */
+  it('plans the same moves with either renderer, and reports planning and animation time apart', () => {
+    type When = 'before' | 'after'
+    const planned: Record<When, number[]> = { before: [], after: [] }
+    const plan = (when: When) => {
+      planner.draw = when === 'before' ? settledBeforeC005 : null
+      try {
+        const res = planBeta(sample.load(), DEFAULT_CLIMBER, { timeBudgetMs: 60000 })
+        planned[when].push(res.stats.ms)
+        return res.ok ? res.betas.map((b) => ({ cost: b.cost, steps: b.steps.map(({ contacts, pose }) => ({ contacts, pose })) })) : null
+      } finally {
+        planner.draw = null
+      }
+    }
+    for (let round = 0; round < 3; round++) {
+      // Swap the order each round, so neither side always runs on a warmer engine.
+      const order: When[] = round % 2 === 0 ? ['before', 'after'] : ['after', 'before']
+      const [first, second] = order.map((when) => plan(when))
+      expect(first).not.toBeNull()
+      expect(second).toEqual(first)
+    }
+
+    const frames = betas.reduce((n, b) => n + (b.steps.length - 1) * FRAMES + 1, 0)
+    const fresh = buildContext(sample.load(), DEFAULT_CLIMBER)
+    const firstPass = drawTime(betas, fresh, current)
+    const nextPass = drawTime(betas, fresh, current)
+    const oldPass = drawTime(betas, fresh, beforeC005)
+    console.log(
+      [
+        `${sample.grade}: time on this machine`,
+        '| Cost | Before C-005 | After C-005 |',
+        '|---|---|---|',
+        `| Planning, median of 3 | ${median(planned.before)} ms | ${median(planned.after)} ms |`,
+        `| Preparing all ${betas.length} animations, once | none | ${Math.max(0, firstPass - nextPass).toFixed(0)} ms |`,
+        `| Drawing one frame, mean of ${frames} | ${(oldPass / frames).toFixed(3)} ms | ${(nextPass / frames).toFixed(3)} ms |`,
+      ].join('\n'),
+    )
+  }, 120000)
 
   it('has a beta to animate', () => {
     expect(betas.length).toBeGreaterThan(0)
@@ -212,8 +280,8 @@ describe('foot and stance changes', () => {
   const id = (key: string) => `${sample.id}:${key}`
   const on = (key: string): FootContact => ({ kind: 'hold', id: id(key) })
 
-  const step = (index: number, limb: Limb | null, LF: FootContact, RF: FootContact, stance: StanceId = 'square'): BetaStep => {
-    const contacts: Contacts = { LH: id('s1'), RH: id('s2'), LF, RF }
+  const step = (index: number, limb: Limb | null, LF: FootContact, RF: FootContact, stance: StanceId = 'square', LH = 's1'): BetaStep => {
+    const contacts: Contacts = { LH: id(LH), RH: id('s2'), LF, RF }
     const { pose, stretch, violations } = solvePose(contacts, ctx, stance)
     expect(violations).toEqual([])
     const statics = evaluateStatics(contacts, pose, ctx)
@@ -221,8 +289,11 @@ describe('foot and stance changes', () => {
   }
   const betaOf = (steps: BetaStep[]): Beta => ({ id: 't', label: 't', steps, cost: 0, cruxStep: 0, maxEffort: 0, summary: '', verdict: '', caveats: [] })
 
-  it('moves one foot at a time in a swap, and vacates the shared hold first', () => {
-    const beta = betaOf([step(0, null, on('f1'), on('f3')), step(1, 'LF', on('f3'), on('f2'))])
+  it.each<[string, Limb, string]>([
+    ['on its own', 'LF', 's1'],
+    ['during a hand move', 'LH', 's2'],
+  ])('moves one foot at a time in a swap %s, and vacates the shared hold first', (_name, limb, LH) => {
+    const beta = betaOf([step(0, null, on('f1'), on('f3')), step(1, limb, on('f3'), on('f2'), 'square', LH)])
     const oldLeft = contactTarget(ctx, beta.steps[0].contacts, 'LF')!
     const newRight = contactTarget(ctx, beta.steps[1].contacts, 'RF')!
     for (let f = 0; f < FRAMES; f++) {
@@ -245,6 +316,19 @@ describe('foot and stance changes', () => {
     const m = measure(beta, ctx, current)
     expect(m.jump, m.jumpAt).toBeLessThanOrEqual(0.1)
     expect(m.plantedError).toBeLessThan(0.005)
+  })
+
+  it('draws a flag chosen by the load estimate when the stance is not a flag', () => {
+    const free = step(1, 'LF', null, on('f2'))
+    const flagging: BetaStep = { ...free, statics: { ...free.statics, flag: 'LF' } }
+    const beta = betaOf([step(0, null, on('f1'), on('f2')), flagging, step(2, 'LF', on('f1'), on('f2'))])
+    const flagged = skeletonFromPose(free.contacts, free.pose, ctx, { flag: 'LF' }).L_foot
+    const dangling = skeletonFromPose(free.contacts, free.pose, ctx).L_foot
+    expect(dist(flagged, dangling)).toBeGreaterThan(0.05)
+    // Settled at the end of the step, and again at the start of the next one.
+    for (const s of [2 - 1e-6, 2]) expect(dist(current(beta, ctx, s).L_foot, flagged)).toBeLessThan(0.02)
+    const m = measure(beta, ctx, current)
+    expect(m.jump, m.jumpAt).toBeLessThanOrEqual(0.1)
   })
 
   it('spreads out the elbow swing when a shoulder passes a planted hold along the bend direction', () => {

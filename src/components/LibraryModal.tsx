@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Route } from '../model/schema'
-import { listClimbs, loadClimb, type ClimbMeta } from '../lib/library'
+import { listClimbs, type ClimbMeta } from '../lib/library'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import { Modal } from './Modal'
 import { Button } from './form'
@@ -25,12 +25,15 @@ function formatAngle(deg: number): string {
 export function LibraryModal({
   open,
   onClose,
-  onLoad,
+  onOpenClimb,
+  onLoadSample,
   onDelete,
 }: {
   open: boolean
   onClose: () => void
-  onLoad: (route: Route, message: string) => void
+  /** Open a saved climb. The parent decides, because it may hold edits newer than the saved copy. */
+  onOpenClimb: (id: string) => Promise<void>
+  onLoadSample: (route: Route, message: string) => void
   onDelete: (id: string) => void | Promise<void>
 }) {
   const [climbs, setClimbs] = useState<ClimbMeta[]>([])
@@ -99,8 +102,7 @@ export function LibraryModal({
                     onClick={async () => {
                       setBusyId(c.id)
                       try {
-                        const route = await loadClimb(c.id)
-                        onLoad(route, `Loaded “${route.name}”`)
+                        await onOpenClimb(c.id)
                         onClose()
                       } catch (e) {
                         setError((e as Error).message || 'Could not load climb.')
@@ -150,7 +152,7 @@ export function LibraryModal({
               <Button
                 onClick={() => {
                   const route = s.load()
-                  onLoad(route, `Loaded sample “${route.name}”`)
+                  onLoadSample(route, `Loaded sample “${route.name}”`)
                   onClose()
                 }}
               >
