@@ -1,4 +1,4 @@
-import type { Route } from '../model/schema'
+import type { Route, RouteImage } from '../model/schema'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 
 const DB_NAME = 'crux'
@@ -20,8 +20,21 @@ export interface ClimbMeta {
   imageSignature: string
 }
 
-function imageSignature(image: Route['image']): string {
+export interface SaveOptions {
+  /**
+   * False skips making a missing thumbnail, so the write starts sooner. Use it
+   * when the app is being hidden. A later save fills the thumbnail in.
+   */
+  thumbnail?: boolean
+}
+
+export function imageSignature(image: RouteImage): string {
   return `${image.name}|${image.width}|${image.height}|${image.dataUrl?.length ?? 0}`
+}
+
+/** Same file name and pixel size. Names repeat on phones, so this is necessary, not proof. */
+export function couldBeSamePhoto(a: RouteImage, b: RouteImage): boolean {
+  return a.name === b.name && a.width === b.width && a.height === b.height
 }
 
 function decodeImage(src: string): Promise<HTMLImageElement> {
@@ -107,20 +120,51 @@ export async function listClimbs(): Promise<ClimbMeta[]> {
   }
 }
 
-export async function saveClimb(route: Route): Promise<ClimbMeta> {
+/** The photo stored with a climb, or null if there is none or it cannot be read. */
+async function getPhoto(db: IDBDatabase, id: string): Promise<RouteImage | null> {
+  const json = await idbReq<string | undefined>(
+    db.transaction(CLIMB_DATA_STORE, 'readonly').objectStore(CLIMB_DATA_STORE).get(id),
+  )
+  if (typeof json !== 'string') return null
+  const parsed = parseRouteJson(json)
+  return parsed.ok && parsed.route.image.dataUrl ? parsed.route.image : null
+}
+
+export async function loadClimbPhoto(id: string): Promise<RouteImage | null> {
   const db = await openDb()
   try {
-    const sig = imageSignature(route.image)
+    return await getPhoto(db, id)
+  } finally {
+    db.close()
+  }
+}
+
+let saveCount = 0
+/** Newest save per climb that has reached its write, so a slower, older one cannot replace it. */
+const lastWrite = new Map<string, number>()
+
+/**
+ * Save a climb with its photo. A route whose photo is missing (a draft stored
+ * without it) keeps the photo already in the library.
+ */
+export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<ClimbMeta> {
+  const order = ++saveCount
+  const db = await openDb()
+  try {
     const prior = await getMeta(db, route.id)
-    let thumbDataUrl: string | null = null
-    if (prior && prior.imageSignature === sig) {
-      thumbDataUrl = prior.thumbDataUrl
-    } else if (route.image.dataUrl) {
-      thumbDataUrl = await makeThumb(route.image.dataUrl)
+    let image = route.image
+    if (prior && !image.dataUrl) {
+      const stored = await getPhoto(db, route.id)
+      if (stored && couldBeSamePhoto(stored, image)) image = stored
+    }
+    const sig = imageSignature(image)
+    let thumbDataUrl = prior?.imageSignature === sig ? prior.thumbDataUrl : null
+    if (!thumbDataUrl && image.dataUrl && opts.thumbnail !== false) {
+      thumbDataUrl = await makeThumb(image.dataUrl)
     }
 
     const updatedAt = new Date().toISOString()
-    const json = serializeRoute(route, { now: updatedAt })
+    const json = serializeRoute({ ...route, image }, { now: updatedAt })
     const meta: ClimbMeta = {
       id: route.id,
       name: route.name,
@@ -132,6 +176,8 @@ export async function saveClimb(route: Route): Promise<ClimbMeta> {
       imageSignature: sig,
     }
 
+    if ((lastWrite.get(route.id) ?? 0) > order) return meta
+    lastWrite.set(route.id, order)
     const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readwrite')
     tx.objectStore(CLIMBS_STORE).put(meta)
     tx.objectStore(CLIMB_DATA_STORE).put(json, route.id)
