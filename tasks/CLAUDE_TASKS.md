@@ -78,6 +78,8 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** interpolate the moving limb's target point between contacts, with a lift arc. Handle two-foot swaps in sequence. Blend stance yaw. Share one set of body offsets.
 - **Acceptance:** no joint moves more than 10 cm per 1/60 of a move. Overstretched frames < 2% on both samples. Planted limbs stay on their holds.
 - **Tests:** sample every beta at 60 frames per move and assert the limits.
+- **Progress (2026-12-26):** code and tests are written in `src/avatar/skeleton.ts` and `skeleton.test.ts`, covering every step above. No `npm run check` result or before and after figures are recorded, so the acceptance limits are unconfirmed. The command that prints the figures is in [TESTING.md](../docs/TESTING.md).
+- **To finish:** pass the check, record the table here, and watch both samples play. If a limit fails, report the value and do not loosen it.
 
 ## C-006: Planner in a Web Worker
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
@@ -95,6 +97,9 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** split `App.tsx` into state and shell. Add a bottom sheet with Photo, Holds, and Beta steps, an overflow menu for import/export, two-finger pinch-zoom and pan, and playback over the photo. Keep the desktop layout.
 - **Acceptance:** full flow at 390x844 with no overlap or horizontal scroll. Touch targets at least 44 px. Avatar and controls visible together.
 - **Tests:** two-pointer gesture tests; screenshots at 390 px and 1440 px.
+- **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). No check, simulator build, screenshot or phone test is recorded.
+- **To finish:** pass the check, take the screenshots, confirm no overlap or horizontal scroll at 390x844, and record the simulator build.
+- **Found in review, not fixed:** deleting the open climb does not last, because its draft saves it again. Seven smaller defects are listed with it in [IOS.md](../docs/IOS.md#defects-found-while-writing-this).
 
 ## C-008: Detection review UI
 - **Priority / complexity:** P1 / M. **Depends on:** C-007, G-003.
@@ -103,6 +108,8 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** show route proposals as choices. Step through uncertain holds with type, delete, and merge actions.
 - **Acceptance:** the next uncertain hold is one tap away. Correcting a typical photo takes under 60 s.
 - **Tests:** component tests with a fixture `DetectionResult`.
+- **Progress (2026-12-26):** only the route choice is written. The panel uses classical-v1, color is optional, and several proposals are shown with color, hold count and confidence. Component tests and an old-versus-new comparison on synthetic images are written; no results are recorded.
+- **To finish:** stepping through uncertain holds with type, delete and merge actions, and timing the correction of a typical photo. Record the comparison too. C-007 and G-003 are still open.
 
 ## C-009: PWA and static deploy
 - **Priority / complexity:** P1 / S. **Depends on:** C-007. **Needs from user:** hosting account and domain choice.

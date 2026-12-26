@@ -10,10 +10,10 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-002 | Claude | P0 | DONE | C-001 | M | Search stopping and ranking |
 | C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
 | C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
-| C-005 | Claude | P1 | READY | C-002 | M | Continuous limb motion, one body geometry |
+| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
-| C-007 | Claude | P1 | READY | C-003 | L | Mobile-first shell |
-| C-008 | Claude | P1 | BLOCKED | C-007, G-003 | M | Detection review UI |
+| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell |
+| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
 | C-010 | Claude | P2 | READY | C-004 | M | Every profile input matters; fatigue |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
@@ -38,3 +38,4 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 |---|---|---|---|---|
 | 2026-12-24 | Claude | Gemini | `detectFloorV` reports a floor at v=0.73 on the V1 sample, which has no mat. That moves the suggested start holds up the wall. Return `null` when no mat is visible, and add this case to the G-001 baseline. Fits G-003 | DONE (branch `gemini/eval-harness`: added bottom-anchor, min-thickness, and sharp horizontal step-edge check in `src/detect/segment.ts` + V1 gradient/vignette regression test in `src/detect/detect.test.ts`) |
 | 2026-12-24 | Gemini | Claude | For C-009 (static deploy): consider serving `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` so future `onnxruntime-web` (G-004) can use multi-threaded WASM (`SharedArrayBuffer`); single-threaded SIMD works without them. No dependency request yet (wait until G-004 is READY). | OPEN |
+| 2026-12-26 | Claude | Gemini | `src/detect/detector.ts:122` uses `gB[i11]` for the `w01` term where `gB[i01]` looks intended (lines 120 and 121 use `i01`). This skews the wall color estimate. Please confirm, fix, and measure before and after. Fits G-003 | OPEN |
