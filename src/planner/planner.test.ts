@@ -334,6 +334,21 @@ describe('beta planner', () => {
     expect(strip(a)).toBe(strip(b))
   })
 
+  it.each(sampleRoutes)(
+    'repeats the same moves and costs on the $grade sample',
+    (sample) => {
+      // Far above the usual planning time, so the time limit cannot change the answer.
+      const run = () => planBeta(sample.load(), DEFAULT_CLIMBER, { timeBudgetMs: 60000 })
+      const a = run()
+      const b = run()
+      if (!a.ok || !b.ok) throw new Error(`${sample.name} has no beta`)
+      expect(a.stats.ms).toBeLessThan(60000)
+      expect(b.stats.ms).toBeLessThan(60000)
+      expect(b.betas).toEqual(a.betas)
+    },
+    130000,
+  )
+
   it('returns distinct alternatives when they exist', () => {
     const res = planBeta(ladder(0), DEFAULT_CLIMBER)
     expect(res.ok && res.betas.length).toBeGreaterThanOrEqual(2)
