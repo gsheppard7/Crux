@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { couldBeSamePhoto, imageSignature, loadClimbPhoto } from '../lib/library'
 import type { Route, RouteImage } from '../model/schema'
-import { amend, canRedo, canUndo, commit, createHistory, redo, undo, type History } from '../model/history'
+import { amend, canRedo, canUndo, commit, createHistory, redo, rollback, undo, type History } from '../model/history'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 import { loadDefaultSample } from '../samples/sampleRoutes'
 
@@ -35,6 +35,7 @@ type Action =
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
   | { type: 'amend'; fn: (r: Route) => Route }
   | { type: 'restore-photo'; routeId: string; photo: RouteImage }
+  | { type: 'cancel'; key: string }
   | { type: 'undo' }
   | { type: 'redo' }
 
@@ -45,7 +46,13 @@ type Action =
 function restorePhoto(state: History<Route>, routeId: string, photo: RouteImage): History<Route> {
   const fill = (r: Route): Route =>
     r.id === routeId && !r.image.dataUrl && couldBeSamePhoto(r.image, photo) ? { ...r, image: photo } : r
-  return { ...state, past: state.past.map(fill), present: fill(state.present), future: state.future.map(fill) }
+  return {
+    ...state,
+    past: state.past.map(fill),
+    present: fill(state.present),
+    future: state.future.map(fill),
+    droppedFuture: state.droppedFuture?.map(fill),
+  }
 }
 
 /**
@@ -67,6 +74,10 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return amend(state, action.fn(state.present))
     case 'restore-photo':
       return restorePhoto(state, action.routeId, action.photo)
+    case 'cancel': {
+      const next = rollback(state, action.key)
+      return next === state ? state : keepSession(state, next)
+    }
     case 'undo':
       return keepSession(state, undo(state))
     case 'redo':
@@ -171,7 +182,9 @@ export function useRouteEditor(initial?: () => Route) {
   }, [])
   const amendRoute = useCallback((fn: (r: Route) => Route) => dispatch({ type: 'amend', fn }), [])
   const replace = useCallback((next: Route) => dispatch({ type: 'commit', route: next }), [])
-  const doUndo = useCallback(() => dispatch({ type: 'undo' }), [])
+  /** Drop the edit made by a cancelled gesture, named by its `coalesceKey`. */
+  const cancelEdit = useCallback((key: string) => dispatch({ type: 'cancel', key }), [])
+  const doUndo =useCallback(() => dispatch({ type: 'undo' }), [])
   const doRedo = useCallback(() => dispatch({ type: 'redo' }), [])
 
   return useMemo(
@@ -180,13 +193,14 @@ export function useRouteEditor(initial?: () => Route) {
       apply,
       amend: amendRoute,
       replace,
+      cancelEdit,
       undo: doUndo,
       redo: doRedo,
       canUndo: canUndo(history),
       canRedo: canRedo(history),
       draftStatus,
     }),
-    [route, apply, amendRoute, replace, doUndo, doRedo, history, draftStatus],
+    [route, apply, amendRoute, replace, cancelEdit, doUndo, doRedo, history, draftStatus],
   )
 }
 
