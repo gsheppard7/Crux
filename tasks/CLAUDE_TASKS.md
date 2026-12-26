@@ -79,6 +79,7 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Acceptance:** no joint moves more than 10 cm per 1/60 of a move. Overstretched frames < 2% on both samples. Planted limbs stay on their holds.
 - **Tests:** sample every beta at 60 frames per move and assert the limits.
 - **Progress (2026-12-26):** code and tests are written in `src/avatar/skeleton.ts` and `skeleton.test.ts`, covering every step above. No `npm run check` result or before and after figures are recorded, so the acceptance limits are unconfirmed. The command that prints the figures is in [TESTING.md](../docs/TESTING.md).
+- **First check run (2026-12-26):** `npm run check` failed with 2 of 246 tests failing, both in `skeleton.test.ts`. The visible one: V4 "Feet up", step 4, left elbow moved 16.5 cm in one frame against the 10 cm limit. The other failure was cut off in the log. Move timing now samples fast stretches more finely, with a regression test; the limit is unchanged. Not yet re-run.
 - **To finish:** pass the check, record the table here, and watch both samples play. If a limit fails, report the value and do not loosen it.
 
 ## C-006: Planner in a Web Worker

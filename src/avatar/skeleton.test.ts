@@ -233,6 +233,22 @@ describe('foot and stance changes', () => {
     expect(m.plantedError).toBeLessThan(0.005)
   })
 
+  it('spreads out the elbow swing when a shoulder passes a planted hold along the bend direction', () => {
+    const contacts: Contacts = { LH: id('s1'), RH: null, LF: null, RF: null }
+    const hand = contactTarget(ctx, contacts, 'LH')!
+    // The left elbow points along (-0.6, -1, 0.6). Cross that line through the hand, missing it by half a millimeter.
+    const k = (shoulderGap('square') - hand.z) / 0.6
+    const shoulder = { x: hand.x - 0.6 * k, y: hand.y - k + 0.0005 }
+    const at = (index: number, dx: number): BetaStep => {
+      const pose: Pose = { x: shoulder.x + dx + ctx.dims.shoulderWidth / 2, y: shoulder.y - ctx.dims.torso, lean: 0, stance: 'square' }
+      const statics = evaluateStatics(contacts, pose, ctx)
+      return { index, kind: 'foot', limb: null, contacts, pose, statics, uMid: null, stretch: {}, dynamic: false, title: '', detail: [], caveats: [] }
+    }
+    const m = measure(betaOf([at(0, -0.25), at(1, 0.25)]), ctx, current)
+    expect(m.jump, m.jumpAt).toBeLessThanOrEqual(0.1)
+    expect(m.plantedError).toBeLessThan(0.005)
+  })
+
   it.each<StanceId>(['square', 'hip-in-L', 'drop-knee-R'])('draws the planner’s wall gaps when %s', (stance) => {
     const contacts: Contacts = { LH: id('s1'), RH: id('s2'), LF: on('f1'), RF: on('f2') }
     const sk = skeletonFromPose(contacts, { x: 1.8, y: 1.1, lean: 0, stance }, ctx)

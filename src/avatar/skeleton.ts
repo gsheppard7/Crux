@@ -326,36 +326,65 @@ function skeletonBetween(a: Settled, b: Settled, ctx: PlannerContext, u: number)
 }
 
 const TIMING_SAMPLES = 240
+/** A sample in which some joint travels farther than this is halved, up to MAX_SPLITS times. */
+const SAMPLE_TRAVEL_M = 0.005
+const MAX_SPLITS = 20
 /** Joint speed, in meters per move, above which the path is given extra time. */
-const EASY_SPEED = 3
-const timings = new WeakMap<PlannerContext, WeakMap<BetaStep, Float64Array>>()
+const EASY_SPEED = 2
 
-/** Cumulative share of the move's time spent reaching each path sample. Fast stretches get more of it. */
-function moveTiming(a: BetaStep, b: BetaStep, ctx: PlannerContext): Float64Array {
+/** Path positions, and the share of the move's time at which each is reached. */
+interface Timing {
+  path: number[]
+  time: number[]
+}
+const timings = new WeakMap<PlannerContext, WeakMap<BetaStep, Timing>>()
+
+/**
+ * Spread the move's time over its path, with more of it for fast stretches.
+ * Even samples are not enough: when a shoulder passes a hold along the elbow's
+ * bend direction, the elbow swings around within a tiny part of the path.
+ */
+function moveTiming(a: BetaStep, b: BetaStep, ctx: PlannerContext): Timing {
   let perStep = timings.get(ctx)
   if (!perStep) timings.set(ctx, (perStep = new WeakMap()))
   const cached = perStep.get(b)
   if (cached) return cached
-  const out = new Float64Array(TIMING_SAMPLES + 1)
+  const path = [0]
+  const time = [0]
+  const visit = (u0: number, from: Skeleton, u1: number, to: Skeleton, splits: number) => {
+    const travel = Math.max(...SKELETON_JOINTS.map((j) => len(sub(to[j], from[j]))))
+    if (travel > SAMPLE_TRAVEL_M && splits < MAX_SPLITS) {
+      const mid = (u0 + u1) / 2
+      const between = skeletonBetween(a, b, ctx, mid)
+      visit(u0, from, mid, between, splits + 1)
+      visit(mid, between, u1, to, splits + 1)
+      return
+    }
+    path.push(u1)
+    time.push(time[time.length - 1] + Math.max(u1 - u0, travel / EASY_SPEED))
+  }
   let last = skeletonBetween(a, b, ctx, 0)
   for (let i = 1; i <= TIMING_SAMPLES; i++) {
     const next = skeletonBetween(a, b, ctx, i / TIMING_SAMPLES)
-    const travel = Math.max(...SKELETON_JOINTS.map((j) => len(sub(next[j], last[j]))))
-    out[i] = out[i - 1] + Math.max(1 / TIMING_SAMPLES, travel / EASY_SPEED)
+    visit((i - 1) / TIMING_SAMPLES, last, i / TIMING_SAMPLES, next, 0)
     last = next
   }
-  const total = out[TIMING_SAMPLES]
-  for (let i = 0; i <= TIMING_SAMPLES; i++) out[i] /= total
-  perStep.set(b, out)
-  return out
+  const total = time[time.length - 1]
+  const timing = { path, time: time.map((v) => v / total) }
+  perStep.set(b, timing)
+  return timing
 }
 
 /** Path position at playback fraction `t`. */
-function pathAt(timing: Float64Array, t: number): number {
-  let i = 1
-  while (i < TIMING_SAMPLES && timing[i] < t) i++
-  const span = timing[i] - timing[i - 1]
-  return clamp01((i - 1 + (t - timing[i - 1]) / span) / TIMING_SAMPLES)
+function pathAt({ path, time }: Timing, t: number): number {
+  let lo = 0
+  let hi = time.length - 1
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (time[mid] < t) lo = mid
+    else hi = mid
+  }
+  return path[lo] + (path[hi] - path[lo]) * clamp01((t - time[lo]) / (time[hi] - time[lo]))
 }
 
 /**
