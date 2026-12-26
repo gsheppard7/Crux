@@ -193,6 +193,185 @@ describe('evaluatePhoto', () => {
     expect(res.fp).toBe(1)
     expect(res.fn).toBe(1)
   })
+
+  it('uses separate denominators for start and finish accuracy on mixed labeled and unlabeled routes', () => {
+    const photo = makePhoto([
+      // Route r1: both start and finish labeled (both predicted correctly)
+      makeLabel({ id: 'r1-s', routeId: 'r1', center: { u: 0.15, v: 0.8 }, isStart: true }),
+      makeLabel({ id: 'r1-f', routeId: 'r1', center: { u: 0.15, v: 0.2 }, isFinish: true }),
+      // Route r2: start labeled only (predicted wrong start)
+      makeLabel({ id: 'r2-s', routeId: 'r2', center: { u: 0.38, v: 0.8 }, isStart: true }),
+      makeLabel({ id: 'r2-m', routeId: 'r2', center: { u: 0.38, v: 0.2 } }),
+      // Route r3: finish labeled only (predicted correctly)
+      makeLabel({ id: 'r3-m', routeId: 'r3', center: { u: 0.62, v: 0.8 } }),
+      makeLabel({ id: 'r3-f', routeId: 'r3', center: { u: 0.62, v: 0.2 }, isFinish: true }),
+      // Route r4: neither start nor finish labeled
+      makeLabel({ id: 'r4-a', routeId: 'r4', center: { u: 0.85, v: 0.8 } }),
+      makeLabel({ id: 'r4-b', routeId: 'r4', center: { u: 0.85, v: 0.2 } }),
+    ])
+    const result = makeResult(
+      [
+        makePred({ id: 'p1s', center: { u: 0.15, v: 0.8 } }),
+        makePred({ id: 'p1f', center: { u: 0.15, v: 0.2 } }),
+        makePred({ id: 'p2s', center: { u: 0.38, v: 0.8 } }),
+        makePred({ id: 'p2m', center: { u: 0.38, v: 0.2 } }),
+        makePred({ id: 'p3m', center: { u: 0.62, v: 0.8 } }),
+        makePred({ id: 'p3f', center: { u: 0.62, v: 0.2 } }),
+        makePred({ id: 'p4a', center: { u: 0.85, v: 0.8 } }),
+        makePred({ id: 'p4b', center: { u: 0.85, v: 0.2 } }),
+      ],
+      [
+        { id: 'pr1', color: '#ec4899', holdIds: ['p1s', 'p1f'], startIds: ['p1s'], finishIds: ['p1f'], confidence: 0.9 },
+        { id: 'pr2', color: '#ec4899', holdIds: ['p2s', 'p2m'], startIds: ['p2m'], finishIds: ['p2m'], confidence: 0.9 },
+        { id: 'pr3', color: '#ec4899', holdIds: ['p3m', 'p3f'], startIds: ['p3m'], finishIds: ['p3f'], confidence: 0.9 },
+        { id: 'pr4', color: '#ec4899', holdIds: ['p4a', 'p4b'], startIds: ['p4a'], finishIds: ['p4b'], confidence: 0.9 },
+      ],
+    )
+
+    const res = evaluatePhoto(photo, result)
+    expect(res.routeEvaluated).toBe(4)
+    expect(res.startEvaluated).toBe(2)
+    expect(res.startCorrect).toBe(1)
+    expect(res.startAccuracy).toBeCloseTo(0.5, 4)
+    expect(res.finishEvaluated).toBe(2)
+    expect(res.finishCorrect).toBe(2)
+    expect(res.finishAccuracy).toBeCloseTo(1.0, 4)
+
+    const report = evaluateDataset('mock', [{ photo, result }])
+    expect(report.overall.routeEvaluated).toBe(4)
+    expect(report.overall.startEvaluated).toBe(2)
+    expect(report.overall.startCorrect).toBe(1)
+    expect(report.overall.startAccuracy).toBeCloseTo(0.5, 4)
+    expect(report.overall.finishEvaluated).toBe(2)
+    expect(report.overall.finishCorrect).toBe(2)
+    expect(report.overall.finishAccuracy).toBeCloseTo(1.0, 4)
+
+    const table = formatEvaluationTable(report)
+    expect(table).toContain('Start (c/n)')
+    expect(table).toContain('Finish (c/n)')
+    expect(table).toContain('50.0% (1/2)')
+    expect(table).toContain('100.0% (2/2)')
+  })
+
+  it('returns null start and finish accuracy when routes have no endpoint labels at all', () => {
+    const photo = makePhoto([
+      makeLabel({ id: 'l1', routeId: 'r1', center: { u: 0.3, v: 0.7 }, isStart: false, isFinish: false }),
+      makeLabel({ id: 'l2', routeId: 'r1', center: { u: 0.7, v: 0.3 }, isStart: false, isFinish: false }),
+    ])
+    const result = makeResult(
+      [
+        makePred({ id: 'p1', center: { u: 0.3, v: 0.7 } }),
+        makePred({ id: 'p2', center: { u: 0.7, v: 0.3 } }),
+      ],
+      [
+        {
+          id: 'prop-1',
+          color: '#ec4899',
+          holdIds: ['p1', 'p2'],
+          startIds: ['p1'],
+          finishIds: ['p2'],
+          confidence: 0.8,
+        },
+      ],
+    )
+
+    const res = evaluatePhoto(photo, result)
+    expect(res.routeEvaluated).toBe(1)
+    expect(res.startEvaluated).toBe(0)
+    expect(res.startCorrect).toBe(0)
+    expect(res.startAccuracy).toBeNull()
+    expect(res.finishEvaluated).toBe(0)
+    expect(res.finishCorrect).toBe(0)
+    expect(res.finishAccuracy).toBeNull()
+
+    const report = evaluateDataset('mock', [{ photo, result }])
+    expect(report.overall.startEvaluated).toBe(0)
+    expect(report.overall.startAccuracy).toBeNull()
+    expect(report.overall.finishEvaluated).toBe(0)
+    expect(report.overall.finishAccuracy).toBeNull()
+
+    const table = formatEvaluationTable(report)
+    expect(table).toContain('- (0/0)')
+    expect(table).not.toContain('0.0% (0/0)')
+  })
+
+  it('aggregates separate start and finish denominators across photos with mixed endpoint coverage', () => {
+    const pStartOnly = makePhoto(
+      [
+        makeLabel({ id: 'a1', routeId: 'ra', center: { u: 0.3, v: 0.7 }, isStart: true }),
+        makeLabel({ id: 'a2', routeId: 'ra', center: { u: 0.7, v: 0.3 } }),
+      ],
+      { id: 'start-only', gym: 'Gym S', split: 'tune' },
+    )
+    const pFinishOnly = makePhoto(
+      [
+        makeLabel({ id: 'b1', routeId: 'rb', center: { u: 0.3, v: 0.7 } }),
+        makeLabel({ id: 'b2', routeId: 'rb', center: { u: 0.7, v: 0.3 }, isFinish: true }),
+      ],
+      { id: 'finish-only', gym: 'Gym F', split: 'holdout' },
+    )
+    const pUnlabeled = makePhoto(
+      [
+        makeLabel({ id: 'c1', routeId: 'rc', center: { u: 0.3, v: 0.7 } }),
+        makeLabel({ id: 'c2', routeId: 'rc', center: { u: 0.7, v: 0.3 } }),
+      ],
+      { id: 'no-endpoints', gym: 'Gym U', split: 'holdout' },
+    )
+
+    const report = evaluateDataset('mock', [
+      {
+        photo: pStartOnly,
+        result: makeResult(
+          [makePred({ id: 'pa1', center: { u: 0.3, v: 0.7 } }), makePred({ id: 'pa2', center: { u: 0.7, v: 0.3 } })],
+          [{ id: 'r1', color: '#ec4899', holdIds: ['pa1', 'pa2'], startIds: ['pa1'], finishIds: [], confidence: 0.9 }],
+        ),
+      },
+      {
+        photo: pFinishOnly,
+        result: makeResult(
+          [makePred({ id: 'pb1', center: { u: 0.3, v: 0.7 } }), makePred({ id: 'pb2', center: { u: 0.7, v: 0.3 } })],
+          [{ id: 'r2', color: '#ec4899', holdIds: ['pb1', 'pb2'], startIds: [], finishIds: ['pb1'], confidence: 0.9 }],
+        ),
+      },
+      {
+        photo: pUnlabeled,
+        result: makeResult(
+          [makePred({ id: 'pc1', center: { u: 0.3, v: 0.7 } }), makePred({ id: 'pc2', center: { u: 0.7, v: 0.3 } })],
+          [{ id: 'r3', color: '#ec4899', holdIds: ['pc1', 'pc2'], startIds: ['pc1'], finishIds: ['pc2'], confidence: 0.9 }],
+        ),
+      },
+    ])
+
+    expect(report.bySplit.tune!.startEvaluated).toBe(1)
+    expect(report.bySplit.tune!.startAccuracy).toBeCloseTo(1, 4)
+    expect(report.bySplit.tune!.finishEvaluated).toBe(0)
+    expect(report.bySplit.tune!.finishAccuracy).toBeNull()
+
+    expect(report.bySplit.holdout!.routeEvaluated).toBe(2)
+    expect(report.bySplit.holdout!.startEvaluated).toBe(0)
+    expect(report.bySplit.holdout!.startAccuracy).toBeNull()
+    expect(report.bySplit.holdout!.finishEvaluated).toBe(1)
+    expect(report.bySplit.holdout!.finishAccuracy).toBeCloseTo(0, 4)
+
+    expect(report.overall.routeEvaluated).toBe(3)
+    expect(report.overall.startEvaluated).toBe(1)
+    expect(report.overall.startAccuracy).toBeCloseTo(1, 4)
+    expect(report.overall.finishEvaluated).toBe(1)
+    expect(report.overall.finishAccuracy).toBeCloseTo(0, 4)
+  })
+
+  it('returns null route and endpoint metrics when there are no labeled routes at all', () => {
+    const photo = makePhoto([
+      makeLabel({ id: 'u1', routeId: null, center: { u: 0.5, v: 0.5 } }),
+    ])
+    const res = evaluatePhoto(photo, makeResult([]))
+    expect(res.routeEvaluated).toBe(0)
+    expect(res.routeF1).toBeNull()
+    expect(res.startEvaluated).toBe(0)
+    expect(res.startAccuracy).toBeNull()
+    expect(res.finishEvaluated).toBe(0)
+    expect(res.finishAccuracy).toBeNull()
+  })
 })
 
 describe('dataset splits, manifest, and formatting', () => {

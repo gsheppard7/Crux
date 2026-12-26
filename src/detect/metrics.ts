@@ -200,7 +200,11 @@ export interface PhotoEvaluation {
   routeF1: number | null
   routeEvaluated: number
   startCorrect: number
+  startEvaluated: number
+  startAccuracy: number | null
   finishCorrect: number
+  finishEvaluated: number
+  finishAccuracy: number | null
   ms: number
   warnings: string[]
   matches: HoldMatch[]
@@ -220,7 +224,11 @@ export interface AggregateMetrics {
   typeAccuracy: number
   routeF1: number | null
   routeEvaluated: number
+  startCorrect: number
+  startEvaluated: number
   startAccuracy: number | null
+  finishCorrect: number
+  finishEvaluated: number
   finishAccuracy: number | null
   meanMs: number
   totalMs: number
@@ -339,7 +347,9 @@ export function evaluatePhoto(
   let routeF1Sum = 0
   let routeEvaluated = 0
   let startCorrect = 0
+  let startEvaluated = 0
   let finishCorrect = 0
+  let finishEvaluated = 0
   for (const [, gt] of gtRoutes) {
     routeEvaluated++
     let bestF1 = 0
@@ -359,8 +369,14 @@ export function evaluatePhoto(
       }
     }
     routeF1Sum += bestF1
-    if (gt.starts.size > 0 && setsEqual(bestStarts, gt.starts)) startCorrect++
-    if (gt.finishes.size > 0 && setsEqual(bestFinishes, gt.finishes)) finishCorrect++
+    if (gt.starts.size > 0) {
+      startEvaluated++
+      if (setsEqual(bestStarts, gt.starts)) startCorrect++
+    }
+    if (gt.finishes.size > 0) {
+      finishEvaluated++
+      if (setsEqual(bestFinishes, gt.finishes)) finishCorrect++
+    }
   }
 
   return {
@@ -381,7 +397,11 @@ export function evaluatePhoto(
     routeF1: routeEvaluated === 0 ? null : routeF1Sum / routeEvaluated,
     routeEvaluated,
     startCorrect,
+    startEvaluated,
+    startAccuracy: startEvaluated === 0 ? null : startCorrect / startEvaluated,
     finishCorrect,
+    finishEvaluated,
+    finishAccuracy: finishEvaluated === 0 ? null : finishCorrect / finishEvaluated,
     ms: result.ms,
     warnings: result.warnings,
     matches,
@@ -402,7 +422,9 @@ function aggregatePhotos(evals: readonly PhotoEvaluation[]): AggregateMetrics {
       ? null
       : evals.reduce((s, e) => s + (e.routeF1 ?? 0) * e.routeEvaluated, 0) / routeEvaluated
   const startCorrect = evals.reduce((s, e) => s + e.startCorrect, 0)
+  const startEvaluated = evals.reduce((s, e) => s + e.startEvaluated, 0)
   const finishCorrect = evals.reduce((s, e) => s + e.finishCorrect, 0)
+  const finishEvaluated = evals.reduce((s, e) => s + e.finishEvaluated, 0)
   const totalMs = evals.reduce((s, e) => s + e.ms, 0)
 
   return {
@@ -419,8 +441,12 @@ function aggregatePhotos(evals: readonly PhotoEvaluation[]): AggregateMetrics {
     typeAccuracy: typeEvaluated === 0 ? 0 : typeCorrect / typeEvaluated,
     routeF1,
     routeEvaluated,
-    startAccuracy: routeEvaluated === 0 ? null : startCorrect / routeEvaluated,
-    finishAccuracy: routeEvaluated === 0 ? null : finishCorrect / routeEvaluated,
+    startCorrect,
+    startEvaluated,
+    startAccuracy: startEvaluated === 0 ? null : startCorrect / startEvaluated,
+    finishCorrect,
+    finishEvaluated,
+    finishAccuracy: finishEvaluated === 0 ? null : finishCorrect / finishEvaluated,
     meanMs: evals.length === 0 ? 0 : totalMs / evals.length,
     totalMs,
   }
@@ -470,26 +496,34 @@ export async function runDetectorBenchmark(
 
 const pct = (n: number | null) => (n == null ? '   -  ' : `${(n * 100).toFixed(1).padStart(5)}%`)
 const num3 = (n: number | null) => (n == null ? '  -  ' : n.toFixed(3).padStart(5))
+const endpointFmt = (correct: number, evaluated: number, acc: number | null) => {
+  const val = evaluated === 0 || acc == null ? '-' : `${(acc * 100).toFixed(1)}%`
+  return `${val.padStart(6)} (${correct}/${evaluated})`.padEnd(14)
+}
 
 export function formatEvaluationTable(report: DatasetEvaluationReport): string {
   const lines: string[] = []
+  const rule =
+    '-----------------------+---------------+---------+------------+--------+--------+--------+-------+---------+---------+----------------+----------------+------'
   lines.push(`Detector: ${report.detectorId} | IoU >= ${report.iouThreshold.toFixed(2)}`)
   if (report.splitLeaks.length > 0) {
     lines.push(`WARNING: gym split leakage detected: ${report.splitLeaks.join(', ')}`)
   }
-  lines.push('Photo                | Gym          | Split   | TP/FP/FN   |    P   |    R   |   F1   |  IoU  | TypeAcc | RouteF1 |    ms')
-  lines.push('---------------------+--------------+---------+------------+--------+--------+--------+-------+---------+---------+------')
+  lines.push(
+    'Photo                  | Gym           | Split   | TP/FP/FN   |    P   |    R   |   F1   |  IoU  | TypeAcc | RouteF1 | Start (c/n)    | Finish (c/n)   |    ms',
+  )
+  lines.push(rule)
   for (const p of report.perPhoto) {
     const counts = `${p.tp}/${p.fp}/${p.fn}`.padEnd(10)
     lines.push(
-      `${p.photoId.slice(0, 20).padEnd(20)} | ${p.gym.slice(0, 12).padEnd(12)} | ${p.split.padEnd(7)} | ${counts} | ${pct(p.precision)} | ${pct(p.recall)} | ${pct(p.f1)} | ${num3(p.meanMaskIoU)} | ${pct(p.typeEvaluated > 0 ? p.typeAccuracy : null).padStart(7)} | ${pct(p.routeF1).padStart(7)} | ${p.ms.toFixed(1).padStart(5)}`,
+      `${p.photoId.slice(0, 22).padEnd(22)} | ${p.gym.slice(0, 13).padEnd(13)} | ${p.split.padEnd(7)} | ${counts} | ${pct(p.precision)} | ${pct(p.recall)} | ${pct(p.f1)} | ${num3(p.meanMaskIoU)} | ${pct(p.typeEvaluated > 0 ? p.typeAccuracy : null).padStart(7)} | ${pct(p.routeF1).padStart(7)} | ${endpointFmt(p.startCorrect, p.startEvaluated, p.startAccuracy)} | ${endpointFmt(p.finishCorrect, p.finishEvaluated, p.finishAccuracy)} | ${p.ms.toFixed(1).padStart(5)}`,
     )
   }
-  lines.push('---------------------+--------------+---------+------------+--------+--------+--------+-------+---------+---------+------')
+  lines.push(rule)
   const addSummary = (label: string, m: AggregateMetrics) => {
     const counts = `${m.tp}/${m.fp}/${m.fn}`.padEnd(10)
     lines.push(
-      `${label.padEnd(20)} | ${String(m.photos + ' photos').padEnd(12)} | ${'-'.padEnd(7)} | ${counts} | ${pct(m.precision)} | ${pct(m.recall)} | ${pct(m.f1)} | ${num3(m.meanMaskIoU)} | ${pct(m.typeEvaluated > 0 ? m.typeAccuracy : null).padStart(7)} | ${pct(m.routeF1).padStart(7)} | ${m.meanMs.toFixed(1).padStart(5)}`,
+      `${label.padEnd(22)} | ${String(m.photos + ' photos').padEnd(13)} | ${'-'.padEnd(7)} | ${counts} | ${pct(m.precision)} | ${pct(m.recall)} | ${pct(m.f1)} | ${num3(m.meanMaskIoU)} | ${pct(m.typeEvaluated > 0 ? m.typeAccuracy : null).padStart(7)} | ${pct(m.routeF1).padStart(7)} | ${endpointFmt(m.startCorrect, m.startEvaluated, m.startAccuracy)} | ${endpointFmt(m.finishCorrect, m.finishEvaluated, m.finishAccuracy)} | ${m.meanMs.toFixed(1).padStart(5)}`,
     )
   }
   if (report.bySplit.tune) addSummary('SPLIT: tune', report.bySplit.tune)
