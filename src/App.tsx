@@ -21,10 +21,10 @@ import { sessionFromParts } from './model/session'
 import type { PlanResult } from './planner/types'
 import { parseRouteJson, routeFileName, serializeRoute } from './model/serialize'
 import { sampleRoutes } from './samples/sampleRoutes'
-import { useRouteEditor } from './state/useRouteEditor'
+import { onAppHide, useRouteEditor } from './state/useRouteEditor'
 import { downloadText, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
-import { deleteClimb, saveClimb } from './lib/library'
+import { deleteClimb, saveClimb, type SaveOptions } from './lib/library'
 import type { Rgb } from './detect/color'
 import { EditorCanvas, type Tool } from './components/EditorCanvas'
 import { HoldInspector, Kbd } from './components/HoldInspector'
@@ -72,7 +72,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const imageInput = useRef<HTMLInputElement>(null)
   const jsonInput = useRef<HTMLInputElement>(null)
   const onPlayback = useCallback((p: BetaPlayback) => setPlayback(p), [])
-  const saveTimer = useRef<number | null>(null)
+  const [librarySaveError, setLibrarySaveError] = useState<string | null>(null)
+  /** The route the library has not confirmed yet, and the one a flush is already writing. */
+  const unsavedClimb = useRef<Route | null>(null)
+  const flushingClimb = useRef<Route | null>(null)
 
   const routeForSave = useMemo(
     () =>
@@ -89,18 +92,36 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [route, climber, avatarColor],
   )
 
+  /** Save to the library and show any failure until a later save succeeds. */
+  const persistClimb = useCallback(async (r: Route, opts?: SaveOptions): Promise<boolean> => {
+    try {
+      await saveClimb(r, opts)
+      if (unsavedClimb.current === r) unsavedClimb.current = null
+      setLibrarySaveError(null)
+      return true
+    } catch (e) {
+      setLibrarySaveError((e as Error | null)?.message || 'Storage is unavailable.')
+      return false
+    }
+  }, [])
+
+  /** Start writing unsaved work now. The write is asynchronous, so iOS can still cut it off. */
+  const flushClimb = useCallback(() => {
+    const r = unsavedClimb.current
+    if (!r || flushingClimb.current === r) return
+    flushingClimb.current = r
+    void persistClimb(r, { thumbnail: false }).then(() => {
+      if (flushingClimb.current === r) flushingClimb.current = null
+    })
+  }, [persistClimb])
+
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
-    if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    saveTimer.current = window.setTimeout(() => {
-      void saveClimb(routeForSave).catch(() => {
-        /* non-critical */
-      })
-    }, 1200)
-    return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current)
-    }
-  }, [routeForSave])
+    unsavedClimb.current = routeForSave
+    const timer = window.setTimeout(() => void persistClimb(routeForSave), 1200)
+    return () => window.clearTimeout(timer)
+  }, [routeForSave, persistClimb])
+  useEffect(() => onAppHide(flushClimb), [flushClimb])
 
   const selected = getHold(route, selectedId)
   const issues = useMemo(() => validateRoute(route), [route])
@@ -135,20 +156,20 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     if (routeForSave.session !== route.session) {
       amend((r) => setSession(r, routeForSave.session))
     }
-    try {
-      await saveClimb(routeForSave)
+    // A failure is shown by the save alert.
+    if (await persistClimb(routeForSave)) {
       setToast({
         message:
           'Climb saved with photo, holds, wall & scale, climber profile, avatar color, and beta plan (when you have run Find beta).',
         tone: 'ok',
       })
-    } catch (e) {
-      setToast({ message: (e as Error).message || 'Save failed', tone: 'error' })
     }
-  }, [route, routeForSave, amend])
+  }, [route, routeForSave, amend, persistClimb])
 
   const loadRoute = useCallback(
     (next: Route, message: string) => {
+      // Replacing the route cancels its autosave timer, so save the outgoing climb first.
+      flushClimb()
       replace(next)
       setSelectedId(null)
       if (next.session) {
@@ -158,11 +179,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         saveAvatarColor(next.session.avatarColor)
       }
       setToast({ message, tone: 'ok' })
-      void saveClimb(next).catch(() => {
-        /* non-critical */
-      })
+      void persistClimb(next)
     },
-    [replace],
+    [replace, flushClimb, persistClimb],
   )
 
   const applyDetected = useCallback(
@@ -440,7 +459,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         </Button>
 
         <div className="ml-auto flex items-center gap-2">
-          <span className="hidden text-xs text-stone-500 md:inline" title="Drafts are stored in this browser's localStorage">
+          <span className={`text-xs text-stone-500 ${editor.draftStatus === 'failed' ? '' : 'hidden md:inline'}`} title="Drafts are stored in this browser's localStorage">
             {editor.draftStatus === 'saved'
               ? 'Draft autosaved'
               : editor.draftStatus === 'saved-without-image'
@@ -493,6 +512,12 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
           }}
         />
       </header>
+
+      {librarySaveError && (
+        <div role="alert" className="border-b border-rose-700 bg-rose-950 px-3 py-2 text-sm text-rose-100">
+          Your latest changes are not saved in Climbs ({librarySaveError}). Use Export JSON to keep a copy.
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
         <main className={`flex min-h-[60vh] min-w-0 flex-1 md:min-h-0 ${layout === 'split' ? 'flex-col xl:flex-row' : ''}`}>
