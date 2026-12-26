@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { DetectionResult, RouteProposal } from '../contracts/detection'
 import type { Hold, Route } from '../model/schema'
-import { hexToRgb, matchesNamedColor, NAMED_COLORS, type NamedColorName, type Rgb } from '../detect/color'
 import { classicalDetector } from '../integration/classicalDetector'
 import { detectionToHolds } from '../integration/detectionToHolds'
+import { hexToRgb, matchesNamedColor, NAMED_COLORS, type NamedColorName, type Rgb } from '../integration/holdColor'
 import { loadImageData, runDetector } from '../integration/runDetector'
 import { Button, Field, Section, Toggle } from './form'
 
@@ -88,14 +88,23 @@ export function DetectPanel({
   const [error, setError] = useState<string | null>(null)
   const [lastRun, setLastRun] = useState<Run | null>(null)
 
-  const latestSource = useRef(sourceOf(route))
+  const current = sourceOf(route)
+  // Drop the result as soon as the photo or climb changes, so coming back does not revive it.
+  const [seenSource, setSeenSource] = useState(current)
+  if (!sameSource(seenSource, current)) {
+    setSeenSource(current)
+    setLastRun(null)
+  }
+  /** Counts photo and climb changes, so a detection still running notices a change that was reversed. */
+  const latest = useRef({ source: current, changes: 0 })
   useLayoutEffect(() => {
-    latestSource.current = sourceOf(route)
+    const source = sourceOf(route)
+    if (!sameSource(latest.current.source, source)) latest.current = { source, changes: latest.current.changes + 1 }
   })
 
   const canRun = Boolean(route.image.dataUrl) && !busy
   // Results for another photo or climb are never shown or applied.
-  const run = lastRun && sameSource(lastRun.source, sourceOf(route)) ? lastRun : null
+  const run = lastRun && sameSource(lastRun.source, current) ? lastRun : null
 
   function choose(from: Run, index: number) {
     const { holds, startHoldIds, finishHoldIds } = detectionToHolds(from.result, index, from.includeOther)
@@ -106,6 +115,7 @@ export function DetectPanel({
   async function detect() {
     const source = sourceOf(route)
     if (!source.photo) return
+    const { changes } = latest.current
     setBusy(true)
     setError(null)
     setLastRun(null)
@@ -118,7 +128,7 @@ export function DetectPanel({
         metersPerPixel: route.wall.metersPerPixel,
         wallAngleDeg: route.wall.angleDeg,
       })
-      if (!sameSource(source, latestSource.current)) {
+      if (latest.current.changes !== changes) {
         setError('The photo or climb changed during detection, so the result was discarded. Run detection again.')
         return
       }

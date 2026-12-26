@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DetectedHold, DetectionResult, RouteProposal } from '../contracts/detection'
-import type { Rgb } from '../detect/color'
+import type { Rgb } from '../integration/holdColor'
 import { loadImageData, runDetector } from '../integration/runDetector'
 import { createEmptyRoute, createHold, mergeDetected, moveHold } from '../model/route'
 import type { Hold, Route } from '../model/schema'
@@ -224,6 +224,24 @@ describe('protecting existing work', () => {
     expect(proposals()).toHaveLength(2)
     changeRoute(change)
     expect(screen.queryByRole('list', { name: 'Route proposals' })).not.toBeInTheDocument()
+
+    // Going back to the first photo and climb must not bring the old choices back.
+    changeRoute(emptyRoute)
+    expect(screen.queryByRole('list', { name: 'Route proposals' })).not.toBeInTheDocument()
+  })
+
+  it('discards a result when the climb changed and changed back during detection', async () => {
+    let finish: (r: DetectionResult) => void = () => {}
+    vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    render(<Harness initial={emptyRoute()} />)
+    await detect()
+    changeRoute((r) => ({ ...r, id: 'climb-2' }))
+    changeRoute(emptyRoute)
+    await act(async () => finish(detection([PINK_ROUTE])))
+
+    expect(applied).not.toHaveBeenCalled()
+    expect(readRoute().holds).toEqual([])
+    expect(screen.getByText(/changed during detection/)).toBeInTheDocument()
   })
 })
 

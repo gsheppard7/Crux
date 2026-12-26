@@ -8,6 +8,7 @@ import type { Route } from './model/schema'
 import { serializeRoute } from './model/serialize'
 import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
 import { stubMediaQueries } from './test/media'
+import { failNextWrite } from './test/storage'
 
 /** One reach from a start jug to a finish jug, so planning is quick. */
 function shortRoute(): Route {
@@ -159,6 +160,25 @@ describe('saving when the app is hidden', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect((await loadClimb('save-failure')).wall.angleDeg).toBe(6)
   })
+
+  it('keeps the failure of a newer save when an older one finishes after it', async () => {
+    render(<App initialRoute={() => photoRoute('overtaken')} />)
+    setAngle(5)
+    failNextWrite('Storage is full')
+    // This save waits for a thumbnail, so the save on hide reaches storage first and fails.
+    fireEvent.click(screen.getByRole('button', { name: 'Save climb' }))
+    setAngle(6)
+    hideApp()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Storage is full')
+
+    await waitFor(async () => expect((await loadClimb('overtaken')).wall.angleDeg).toBe(5), { timeout: 600 })
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)))
+    expect(screen.getByRole('alert')).toHaveTextContent('Storage is full')
+
+    // The autosave then writes the latest edit and clears the warning.
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument(), { timeout: 3000 })
+    expect((await loadClimb('overtaken')).wall.angleDeg).toBe(6)
+  })
 })
 
 describe('reopening a draft stored without its photo', () => {
@@ -206,11 +226,11 @@ describe('reopening a draft stored without its photo', () => {
     expect(stored.image.dataUrl).toBe(PHOTO)
   })
 
-  it('does not attach an older photo that only shares its name and size', async () => {
+  it('does not attach an older photo that shares its name, size and encoded length', async () => {
     await saveClimb(photoRoute('replaced-photo'))
     limitLocalStorage()
     const open = failLibrary('Storage is full')
-    const first = render(<App initialRoute={() => photoRoute('replaced-photo', `${PHOTO}BBBB`)} />)
+    const first = render(<App initialRoute={() => photoRoute('replaced-photo', PHOTO.replace('AAAA', 'BBBB'))} />)
     hideApp()
     await screen.findByRole('alert')
     first.unmount()

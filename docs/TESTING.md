@@ -2,15 +2,16 @@
 
 `npm run check` runs typecheck, lint, tests, and build, then `npm run measure`. It must pass before every commit.
 
-`npm run measure` reruns three test files with their output shown, so the before and after tables end the log: motion on both samples, the app detector and route grouping, and the G-001 harness. All detection figures there come from synthetic images.
+`npm run measure` reruns three test files one after another with their output shown, so the before and after tables end the log in a fixed order: the G-001 harness, motion on both samples, then the app detector and route grouping. All detection figures there come from synthetic images.
 
 | Need | Command |
 |---|---|
 | One area | `npx vitest run src/planner` |
 | Watch | `npm run test:watch` |
 | See `console.log` from passing tests | `npx vitest run --disable-console-intercept --silent=false <file>` |
-| Motion before and after C-005 | `npx vitest run --disable-console-intercept --silent=false src/avatar/skeleton.test.ts` |
-| Old and new app detector, and route grouping before and after G-005, synthetic images | `npx vitest run --disable-console-intercept --silent=false src/integration/detection.test.ts` |
+| Synthetic detection harness (G-001) | `npm run measure:harness` |
+| Motion before and after C-005 | `npm run measure:motion` |
+| Old and new app detector, and route grouping before and after G-005, synthetic images | `npm run measure:detection` |
 
 ## iPhone app
 

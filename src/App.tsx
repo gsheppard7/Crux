@@ -25,7 +25,7 @@ import { onAppHide, useRouteEditor } from './state/useRouteEditor'
 import { downloadText, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
 import { deleteClimb, saveClimb, type SaveOptions } from './lib/library'
-import type { Rgb } from './detect/color'
+import type { Rgb } from './integration/holdColor'
 import { EditorCanvas, type Tool } from './components/EditorCanvas'
 import { HoldInspector, Kbd } from './components/HoldInspector'
 import { RoutePanel } from './components/RoutePanel'
@@ -105,15 +105,30 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [route, climber, avatarColor],
   )
 
-  /** Save to the library and show any failure until a later save succeeds. */
+  /** Saves can finish out of order, so each is numbered when it starts. */
+  const saveAttempts = useRef(0)
+  const lastFailedAttempt = useRef(0)
+  const lastSavedAttempt = useRef(new Map<string, number>())
+
+  /**
+   * Save to the library and show any failure until the latest changes, or a save
+   * started after the failure, are written. True only if this save was written.
+   */
   const persistClimb = useCallback(async (r: Route, opts?: SaveOptions): Promise<boolean> => {
     if (deletedClimbs.current.has(r.id)) return false
+    const attempt = ++saveAttempts.current
     try {
-      await saveClimb(r, opts)
-      if (unsavedClimb.current === r) unsavedClimb.current = null
-      setLibrarySaveError(null)
+      // Null means a newer save took over. That one reports its own result.
+      if (!(await saveClimb(r, opts))) return false
+      lastSavedAttempt.current.set(r.id, Math.max(attempt, lastSavedAttempt.current.get(r.id) ?? 0))
+      const isLatest = unsavedClimb.current === r
+      if (isLatest) unsavedClimb.current = null
+      if (isLatest || attempt > lastFailedAttempt.current) setLibrarySaveError(null)
       return true
     } catch (e) {
+      // Newer changes to this climb are already saved, so nothing is missing.
+      if ((lastSavedAttempt.current.get(r.id) ?? 0) > attempt) return false
+      lastFailedAttempt.current = Math.max(lastFailedAttempt.current, attempt)
       setLibrarySaveError((e as Error | null)?.message || 'Storage is unavailable.')
       return false
     }

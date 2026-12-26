@@ -1,16 +1,26 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createEmptyRoute, createHold, addHold, setSession } from '../model/route'
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { sessionFromParts } from '../model/session'
 import { DEFAULT_AVATAR_COLOR } from '../ui/avatarTheme'
-import type { Hold } from '../model/schema'
+import type { Hold, Route } from '../model/schema'
 import version1Climb from '../../fixtures/minimal-route.crux.json?raw'
-import { deleteClimb, listClimbs, loadClimb, loadClimbPhoto, rememberOmittedPhoto, saveClimb } from './library'
+import { failNextWrite } from '../test/storage'
+import { deleteClimb, imageSignature, listClimbs, loadClimb, loadClimbPhoto, rememberOmittedPhoto, saveClimb } from './library'
 
 /** Minimal valid 1×1 PNG as a data URL. */
 const TINY_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+/** Another photo with the same encoded length. */
+const OTHER_PNG = TINY_PNG.replace('mP8z8BQ', 'mNk+M9Q')
+
+/** A save that must be written, not overtaken. */
+async function mustSave(route: Route) {
+  const meta = await saveClimb(route)
+  if (!meta) throw new Error('The save was overtaken.')
+  return meta
+}
 
 function minimalRoute(id = 'r_lib_1') {
   let route = createEmptyRoute({
@@ -33,18 +43,20 @@ beforeEach(async () => {
   })
 })
 
+afterEach(() => vi.restoreAllMocks())
+
 describe('climb library', () => {
   it('save / list / load / delete round-trips a route', async () => {
     expect(await listClimbs()).toEqual([])
 
     const route = minimalRoute()
-    const meta = await saveClimb(route)
+    const meta = await mustSave(route)
     expect(meta.id).toBe(route.id)
     expect(meta.name).toBe('Library Test')
     expect(meta.grade).toBe('V2')
     expect(meta.holdCount).toBe(1)
     expect(meta.angleDeg).toBe(15)
-    expect(meta.imageSignature).toBe(`tiny.png|1|1|${TINY_PNG.length}`)
+    expect(meta.imageSignature).toBe(imageSignature(route.image))
     expect(meta.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
 
     const listed = await listClimbs()
@@ -88,14 +100,14 @@ describe('climb library', () => {
     const newer = minimalRoute('r_new')
     newer.name = 'Newer climb'
 
-    const first = await saveClimb(older)
+    const first = await mustSave(older)
     await new Promise((r) => setTimeout(r, 5))
     await saveClimb(newer)
 
     const listed = await listClimbs()
     expect(listed.map((c) => c.id)).toEqual(['r_new', 'r_old'])
 
-    const again = await saveClimb({ ...older, name: 'Renamed', grade: 'V3' })
+    const again = await mustSave({ ...older, name: 'Renamed', grade: 'V3' })
     expect(again.imageSignature).toBe(first.imageSignature)
     expect(again.thumbDataUrl).toBe(first.thumbDataUrl)
     expect(again.name).toBe('Renamed')
@@ -134,10 +146,20 @@ describe('climb library', () => {
     expect(await loadClimbPhoto(route.id)).toBeNull()
   })
 
-  it('does not restore a same-named photo when the holds were placed on another one', async () => {
+  it('tells photos apart when name, size and encoded length all match', () => {
+    const { image } = minimalRoute()
+    expect(OTHER_PNG).toHaveLength(TINY_PNG.length)
+    expect(imageSignature({ ...image, dataUrl: OTHER_PNG })).not.toBe(imageSignature(image))
+    expect(imageSignature({ ...image })).toBe(imageSignature(image))
+  })
+
+  it.each([
+    ['of another encoded length', `${TINY_PNG}AAAA`],
+    ['of the same encoded length', OTHER_PNG],
+  ])('does not restore a same-named photo when the holds were placed on one %s', async (_name, dataUrl) => {
     const route = minimalRoute('r_replaced')
     await saveClimb(route)
-    rememberOmittedPhoto(route.id, { ...route.image, dataUrl: `${TINY_PNG}AAAA` })
+    rememberOmittedPhoto(route.id, { ...route.image, dataUrl })
     await saveClimb({ ...route, name: 'Newer holds', image: { ...route.image, dataUrl: null } })
     const loaded = await loadClimb(route.id)
     expect(loaded.name).toBe('Newer holds')
@@ -184,7 +206,18 @@ describe('climb library', () => {
     // The first save waits for a thumbnail; the second, as on hide, does not.
     const slow = saveClimb({ ...route, name: 'Older' })
     const quick = saveClimb({ ...route, name: 'Newer' }, { thumbnail: false })
-    await Promise.all([slow, quick])
+    expect(await quick).toMatchObject({ name: 'Newer' })
+    expect(await slow).toBeNull() // Nothing was written, so it must not claim success.
     expect((await loadClimb(route.id)).name).toBe('Newer')
+  })
+
+  it('still writes an older save when the newer one failed', async () => {
+    const route = minimalRoute('r_newer_failed')
+    failNextWrite('Storage is full')
+    const slow = saveClimb({ ...route, name: 'Older' })
+    const quick = saveClimb({ ...route, name: 'Newer' }, { thumbnail: false })
+    await expect(quick).rejects.toThrow('Storage is full')
+    expect(await slow).toMatchObject({ name: 'Older' })
+    expect((await loadClimb(route.id)).name).toBe('Older')
   })
 })

@@ -28,8 +28,28 @@ export interface SaveOptions {
   thumbnail?: boolean
 }
 
+/** 53-bit content hash (cyrb53). Synchronous, because a draft is saved while the app is being hidden. */
+function contentHash(text: string): string {
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    a = Math.imul(a ^ c, 2654435761)
+    b = Math.imul(b ^ c, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
+}
+
+/** The last photo hashed. Autosave asks about the same one after every edit. */
+let lastHashed = { dataUrl: '', hash: contentHash('') }
+
+/** Identifies a photo by its content. Name, size and encoded length can all match on different photos. */
 export function imageSignature(image: RouteImage): string {
-  return `${image.name}|${image.width}|${image.height}|${image.dataUrl?.length ?? 0}`
+  const dataUrl = image.dataUrl ?? ''
+  if (lastHashed.dataUrl !== dataUrl) lastHashed = { dataUrl, hash: contentHash(dataUrl) }
+  return `${image.name}|${image.width}|${image.height}|${dataUrl.length}|${lastHashed.hash}`
 }
 
 /** Same file name and pixel size. Names repeat on phones, so this is necessary, not proof. */
@@ -180,12 +200,26 @@ let saveCount = 0
 /** Newest save per climb that has reached its write, so a slower, older one cannot replace it. */
 const lastWrite = new Map<string, number>()
 
+/** Claim the newest write for a climb. Call the result if the write fails, so it no longer blocks older saves. */
+function claimWrite(id: string, order: number): () => void {
+  const previous = lastWrite.get(id)
+  lastWrite.set(id, order)
+  return () => {
+    if (lastWrite.get(id) !== order) return
+    if (previous === undefined) lastWrite.delete(id)
+    else lastWrite.set(id, previous)
+  }
+}
+
 /**
  * Save a climb with its photo. A route whose photo is missing (a draft stored
  * without it) keeps the photo already in the library, unless its holds are
  * known to have been placed on a different one.
+ *
+ * Resolves to null when a newer save or a delete got there first, so nothing
+ * was written. That is not a success: the newer write may still fail.
  */
-export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<ClimbMeta> {
+export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<ClimbMeta | null> {
   const order = ++saveCount
   const db = await openDb()
   try {
@@ -214,12 +248,17 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
       imageSignature: sig,
     }
 
-    if ((lastWrite.get(route.id) ?? 0) > order) return meta
-    lastWrite.set(route.id, order)
-    const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readwrite')
-    tx.objectStore(CLIMBS_STORE).put(meta)
-    tx.objectStore(CLIMB_DATA_STORE).put(json, route.id)
-    await txDone(tx)
+    if ((lastWrite.get(route.id) ?? 0) > order) return null
+    const release = claimWrite(route.id, order)
+    try {
+      const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readwrite')
+      tx.objectStore(CLIMBS_STORE).put(meta)
+      tx.objectStore(CLIMB_DATA_STORE).put(json, route.id)
+      await txDone(tx)
+    } catch (e) {
+      release()
+      throw e
+    }
     return meta
   } finally {
     db.close()
@@ -245,11 +284,16 @@ export async function deleteClimb(id: string): Promise<void> {
   const db = await openDb()
   try {
     // A save still making its thumbnail must not bring the climb back.
-    lastWrite.set(id, ++saveCount)
-    const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readwrite')
-    tx.objectStore(CLIMBS_STORE).delete(id)
-    tx.objectStore(CLIMB_DATA_STORE).delete(id)
-    await txDone(tx)
+    const release = claimWrite(id, ++saveCount)
+    try {
+      const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readwrite')
+      tx.objectStore(CLIMBS_STORE).delete(id)
+      tx.objectStore(CLIMB_DATA_STORE).delete(id)
+      await txDone(tx)
+    } catch (e) {
+      release()
+      throw e
+    }
   } finally {
     db.close()
   }
