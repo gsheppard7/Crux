@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
 import { loadClimb, saveClimb } from './lib/library'
 import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route } from './model/schema'
 import { serializeRoute } from './model/serialize'
 import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
+import { stubMediaQueries } from './test/media'
 
 /** One reach from a start jug to a finish jug, so planning is quick. */
 function shortRoute(): Route {
@@ -87,6 +88,41 @@ describe('saved beta and undo', () => {
     expect(angle().value).toBe('5')
     expect(screen.queryByText(/re-run/)).not.toBeInTheDocument()
     expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
+  })
+})
+
+describe('phone flow', () => {
+  afterEach(() => stubMediaQueries(null))
+
+  it('plays the beta beside the photo, saves and reopens', async () => {
+    stubMediaQueries(['max-width', 'coarse'])
+    render(<App initialRoute={() => ({ ...photoRoute('phone-flow'), name: 'Phone climb' })} />)
+    const steps = within(screen.getByRole('navigation', { name: 'Steps' }))
+    fireEvent.click(steps.getByRole('button', { name: /Beta/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Find beta/ }))
+    expect(await screen.findByText(/Verdict/, undefined, { timeout: 5000 })).toBeInTheDocument()
+
+    // The controls are next to the photo, so hiding the panel leaves them and the climber visible.
+    fireEvent.click(steps.getByRole('button', { name: 'Hide panel' }))
+    const controls = within(screen.getByTestId('playback-slot'))
+    expect(controls.getByRole('button', { name: 'Play' })).toBeVisible()
+    expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
+    fireEvent.click(controls.getByRole('button', { name: 'Next' }))
+    expect(Number(controls.getByRole<HTMLInputElement>('slider', { name: 'Playback position' }).value)).toBe(1)
+
+    // The climber does not cover the holds while editing them.
+    fireEvent.click(steps.getByRole('button', { name: /Holds/ }))
+    expect(screen.queryByTestId('avatar-overlay')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    // jsdom never decodes images, so the save waits for the thumbnail to time out.
+    expect(await screen.findByText(/Climb saved/, undefined, { timeout: 8000 })).toBeInTheDocument()
+    fireEvent.click(steps.getByRole('button', { name: /Photo/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open climbs' }))
+    const saved = await screen.findByRole('list', { name: 'Saved climbs' })
+    const row = within(saved).getAllByRole('listitem').find((li) => li.textContent?.includes('Phone climb'))
+    fireEvent.click(within(row!).getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(/Loaded “Phone climb”/)).toBeInTheDocument()
   })
 })
 

@@ -5,6 +5,8 @@ export interface History<T> {
   /** Key + time of the last committed change, used to coalesce rapid edits. */
   lastKey: string | null
   lastAt: number
+  /** Redo states dropped by the last new step, so `rollback` can restore them. */
+  droppedFuture?: T[]
 }
 
 export const HISTORY_LIMIT = 200
@@ -33,7 +35,16 @@ export function commit<T>(
   }
   const past = [...h.past, h.present]
   if (past.length > HISTORY_LIMIT) past.splice(0, past.length - HISTORY_LIMIT)
-  return { past, present: next, future: [], lastKey: key, lastAt: now }
+  return { past, present: next, future: [], lastKey: key, lastAt: now, droppedFuture: h.future }
+}
+
+/**
+ * Remove the step a cancelled gesture made, as if it never happened: nothing
+ * is left to undo or redo. Does nothing if that gesture made no change.
+ */
+export function rollback<T>(h: History<T>, key: string): History<T> {
+  if (h.lastKey !== key || h.past.length === 0) return h
+  return { past: h.past.slice(0, -1), present: h.past[h.past.length - 1], future: h.droppedFuture ?? [], lastKey: null, lastAt: 0 }
 }
 
 /** Update the present without an undo step, for data the user did not edit. */

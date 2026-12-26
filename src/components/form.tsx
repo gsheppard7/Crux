@@ -14,7 +14,7 @@ export function Section({
   const [open, setOpen] = useState(defaultOpen)
   return (
     <section className="border-b border-stone-800">
-      <div className="flex items-center justify-between px-4 py-2.5">
+      <div className="flex items-center justify-between px-4 py-2.5 max-md:py-1">
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -200,6 +200,20 @@ export function Segmented<T extends string | number>({
   )
 }
 
+export function MenuItem({ onClick, title, detail, disabled }: { onClick: () => void; title: string; detail?: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="block w-full rounded-md px-3 py-2 text-left hover:bg-stone-800 disabled:opacity-40"
+    >
+      <div className="text-sm font-medium">{title}</div>
+      {detail && <div className="text-xs text-stone-400">{detail}</div>}
+    </button>
+  )
+}
+
 export function Button({
   children,
   onClick,
@@ -208,6 +222,7 @@ export function Button({
   title,
   className = '',
   type = 'button',
+  'aria-label': ariaLabel,
 }: {
   children: ReactNode
   onClick?: () => void
@@ -216,6 +231,7 @@ export function Button({
   title?: string
   className?: string
   type?: 'button' | 'submit'
+  'aria-label'?: string
 }) {
   const styles = {
     default: 'border border-stone-700 bg-stone-800 text-stone-100 hover:bg-stone-700',
@@ -229,6 +245,7 @@ export function Button({
       onClick={onClick}
       disabled={disabled}
       title={title}
+      aria-label={ariaLabel}
       className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40 ${styles} ${className}`}
     >
       {children}
