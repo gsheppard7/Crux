@@ -1,54 +1,39 @@
-import type { DetectionResult, HoldDetector } from '../contracts/detection'
-import { detectHoldsFromImageData } from '../detect/detect'
+import type { DetectionResult, DetectRequest, HoldDetector } from '../contracts/detection'
+import { hexToRgb, matchesNamedColor, matchesSample } from '../detect/color'
+import { classicalDetector as classicalV1 } from '../detect/detector'
+import { groupHoldsIntoRoutes } from '../detect/routes'
+import { MAX_HOLD_RADIUS } from '../model/route'
 
-const ID = 'classical-color-v1'
+/** Same rule and default tolerance as classical-v1's own filter. */
+function matchesColor(hex: string, color: NonNullable<DetectRequest['color']>): boolean {
+  const rgb = hexToRgb(hex)
+  return typeof color === 'string' ? matchesNamedColor(rgb, color) : matchesSample(color.rgb, rgb, color.tolerance ?? 22)
+}
 
-/** The color-segmentation detector behind the shared contract. It needs a color. */
+/**
+ * The app's detector: classical-v1, with color as an optional filter.
+ *
+ * It finds holds of every color, then groups only the requested ones. Asked for
+ * a color plus other holds, classical-v1 itself proposes routes of every color,
+ * so its best proposal may not be the color the user picked.
+ */
 export const classicalDetector: HoldDetector = {
-  id: ID,
+  id: classicalV1.id,
   async detect(image, request): Promise<DetectionResult> {
     const t0 = performance.now()
-    if (request.color === null) {
-      return {
-        detectorId: ID,
-        holds: [],
-        routes: [],
-        wall: { floorV: null, angleDeg: null, metersPerPixel: null, homography: null },
-        warnings: ['Pick a route color first. This detector cannot search every color.'],
-        ms: performance.now() - t0,
-      }
-    }
-    const found = detectHoldsFromImageData(image, { ...request, color: request.color })
-    const members = found.holds.filter((h) => h.inRoute)
+    const { color } = request
+    const found = await classicalV1.detect(image, { ...request, color: null })
+    // Larger than the editor allows, so not a hold. The shaded strip above a mat can look like one.
+    const holds = found.holds.filter((h) => h.radius <= MAX_HOLD_RADIUS)
+    const wanted = color === null ? holds : holds.filter((h) => h.color !== null && matchesColor(h.color, color))
     return {
-      detectorId: ID,
-      holds: found.holds.map((h) => ({
-        id: h.id,
-        center: { u: h.u, v: h.v },
-        radius: h.radius,
-        outline: h.outline,
-        color: h.color,
-        // This detector has one confidence, for its type guess. It has no separate hold score.
-        score: h.confidence,
-        types: [{ type: h.type, p: h.confidence }],
-        facing: h.facingDeg === null ? null : { deg: h.facingDeg, confidence: h.confidence },
-        usage: { hand: h.allowHand, foot: h.allowFoot },
-      })),
-      routes:
-        members.length === 0
-          ? []
-          : [
-              {
-                id: 'requested-color',
-                color: members[0].color,
-                holdIds: members.map((h) => h.id),
-                startIds: found.startHoldIds,
-                finishIds: found.finishHoldIds,
-                confidence: members.reduce((sum, h) => sum + h.confidence, 0) / members.length,
-              },
-            ],
-      wall: { floorV: found.floorV, angleDeg: null, metersPerPixel: null, homography: null },
-      warnings: found.warnings,
+      ...found,
+      holds: request.includeOtherColors ? holds : wanted,
+      routes: groupHoldsIntoRoutes(wanted, {
+        floorV: found.wall.floorV,
+        imageHeight: image.height,
+        metersPerPixel: request.metersPerPixel ?? null,
+      }),
       ms: performance.now() - t0,
     }
   },

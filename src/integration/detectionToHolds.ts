@@ -24,14 +24,18 @@ export interface DetectedRoute {
   finishHoldIds: string[]
 }
 
-/** Turn a detection into editable holds. `routeIndex` picks which proposal is the climb. */
-export function detectionToHolds(result: DetectionResult, routeIndex = 0): DetectedRoute {
+/**
+ * Turn a detection into editable holds. `routeIndex` picks which proposal is
+ * the climb. Holds outside it are kept as off-route unless `includeOthers` is false.
+ */
+export function detectionToHolds(result: DetectionResult, routeIndex = 0, includeOthers = true): DetectedRoute {
   const route = result.routes[routeIndex]
   const members = new Set(route?.holdIds)
-  const newId = new Map(result.holds.map((h) => [h.id, createId('h')]))
+  const kept = includeOthers ? result.holds : result.holds.filter((h) => members.has(h.id))
+  const newId = new Map(kept.map((h) => [h.id, createId('h')]))
   const mapIds = (ids: string[] = []) => ids.map((id) => newId.get(id)!)
   return {
-    holds: result.holds.map((h, i) => {
+    holds: kept.map((h, i) => {
       const best = h.types[0]
       return createHold({
         id: newId.get(h.id),
