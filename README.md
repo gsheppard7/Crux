@@ -29,13 +29,17 @@ npm run dev          # http://localhost:5173
 
 1. Open a **sample** (toolbar) or **Climbs** for saved routes / samples.
 2. **Upload photo** (or drop an image). Photos are downscaled to 2400 px and re-encoded (EXIF rotation applied, GPS stripped).
-3. **Auto-detect** (sidebar): pick the route color (or eyedrop from the photo), run detection, then adjust holds. Set a **floor line** (cyan dashed line) so heights are measured from the mat, not the photo bottom.
+3. **Auto-detect** (sidebar): run detection, choose a route if several are found, then adjust holds. Picking a color, or sampling one from the photo, is optional. Set a **floor line** (cyan dashed line) so heights are measured from the mat, not the photo bottom.
 4. Annotate / edit holds (A to add, drag to move, white handle to resize). Roles: **S** / **F** / **R**.
 5. **Climber**: default is 5′11″, ape index 0, V4–V5 athletic profile. Edit height, wingspan, weight, and strength sliders.
 6. **Find beta ▶**: beam-search planner with grip physics (no one-hand crimp hangs on overhangs without feet). Play / step / scrub the sequence; the avatar overlays the photo.
 7. Routes **autosave** to IndexedDB (Climbs) and a draft to `localStorage`. Export/import `.crux.json` as before.
 
-Press **?** for shortcuts.
+Press **?** for shortcuts. On a phone, use the Photo, Holds and Beta steps at the bottom; other actions are in the ⋯ menu.
+
+## iPhone app
+
+`ios/Crux.xcodeproj` wraps the web build in an unsigned, offline iPhone app. It has not been tested on an iPhone. Build steps, privacy, checks and remaining App Store work are in [docs/IOS.md](docs/IOS.md).
 
 ## Project layout
 
@@ -49,7 +53,8 @@ src/
   lib/         image ingest, climb library (IndexedDB)
   components/  editor, beta player, detect panel, climber modal, 3D preview
   samples/     offline sample routes
-docs/          route-schema.md, architecture-next.md
+ios/           Swift host for the iPhone app
+docs/          IOS.md, TESTING.md, route-schema.md, architecture-next.md, ...
 ```
 
 ## Known limitations

@@ -7,6 +7,20 @@
 | One area | `npx vitest run src/planner` |
 | Watch | `npm run test:watch` |
 | See `console.log` from passing tests | `npx vitest run --disable-console-intercept --silent=false <file>` |
+| Motion before and after C-005 | `npx vitest run --disable-console-intercept --silent=false src/avatar/skeleton.test.ts` |
+| Old and new app detector, synthetic images | `npx vitest run --disable-console-intercept --silent=false src/integration/detection.test.ts` |
+
+## iPhone app
+
+`npm run check` does not compile the Swift code, and CI does not either. Build it separately with the unsigned simulator command in [IOS.md](IOS.md#build).
+
+Record these as separate results; one does not imply the next:
+
+1. **Compiled:** the simulator build succeeds, and the app contains the current `dist`.
+2. **Run in simulator:** the [simulator checks](IOS.md#simulator-checks) pass with the Mac offline.
+3. **Tested on a physical iPhone:** the [device checks](IOS.md#physical-iphone-checks) pass, with model and iOS version noted.
+
+No result is recorded yet for any of them.
 
 ## What to test
 
@@ -21,7 +35,8 @@
 
 ## Known gaps
 
-- No browser test of the whole flow.
-- No real photos.
+- No browser test of the whole flow. Component tests run in jsdom, which has no layout, so they cannot find overlap or safe-area problems.
+- No automated tests of the Swift host.
+- No real photos in the repository. The G-001 set is kept local, and the current route grouping has not been measured on it.
 - No comparison with real climbs. Passing tests show the model is consistent, not that a beta works on the wall.
 - Timings depend on the machine. Report before and after on the same one, with nothing else running.
