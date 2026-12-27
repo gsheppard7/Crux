@@ -78,7 +78,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [adoptSession],
   )
   const editor = useRouteEditor(initialRoute, onNewerCopy)
-  const { route, editedAt, reconciling, apply, amend, replace, forget } = editor
+  const { route, revision, editedAt, draftCheck, apply, amend, replace, forget } = editor
+  const reconciling = draftCheck !== 'done'
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [layout, setLayout] = useState<Layout>('2d')
@@ -87,7 +88,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const [panelOpen, setPanelOpen] = useState(true)
   const [playbackSlot, setPlaybackSlot] = useState<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLElement>(null)
-  const [pendingImage, setPendingImage] = useState<RouteImage | null>(null)
+  /** A photo waiting for the user to choose how to use it, and the climb it was chosen for. */
+  const [photoChoice, setPhotoChoice] = useState<{ image: RouteImage; routeId: string } | null>(null)
+  const pendingImage = photoChoice?.routeId === route.id ? photoChoice.image : null
   const [importErrors, setImportErrors] = useState<string[] | null>(null)
   const [helpOpen, setHelpOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -215,11 +218,21 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [persistSession, climber, avatarColor],
   )
 
+  /** True, with a message, while the draft may be older than the saved climb. */
+  const blockedByDraftCheck = useCallback(() => {
+    if (draftCheck === 'done') return false
+    setToast({
+      message:
+        draftCheck === 'failed'
+          ? 'First choose “Try again” or “Keep this version” at the top.'
+          : 'Still checking Climbs for a newer copy. Try again in a moment.',
+      tone: 'warn',
+    })
+    return true
+  }, [draftCheck])
+
   const saveClimbNow = useCallback(async () => {
-    if (reconciling) {
-      setToast({ message: 'Still checking Climbs for a newer copy. Try again in a moment.', tone: 'warn' })
-      return
-    }
+    if (blockedByDraftCheck()) return
     if (routeForSave.session !== route.session) {
       amend((r) => setSession(r, routeForSave.session))
     }
@@ -231,21 +244,24 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         tone: 'ok',
       })
     }
-  }, [route, routeForSave, versionForSave, reconciling, amend, persistClimb])
+  }, [route, routeForSave, versionForSave, blockedByDraftCheck, amend, persistClimb])
 
   const loadRoute = useCallback(
     (next: Route, message: string) => {
+      // The open draft cannot be saved yet, and the next climb would replace it.
+      if (blockedByDraftCheck()) return
       // Replacing the route cancels its autosave timer, so save the outgoing climb first.
       flushClimbs()
       // Importing or loading a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
       replace(next)
       setSelectedId(null)
+      setPhotoChoice(null)
       adoptSession(next)
       setToast({ message, tone: 'ok' })
       void persistClimb({ route: next, editedAt: nextEditStamp() })
     },
-    [replace, flushClimbs, persistClimb, adoptSession],
+    [blockedByDraftCheck, replace, flushClimbs, persistClimb, adoptSession],
   )
 
   /** Open a climb from the library, unless this session has edits to it that the library does not. */
@@ -253,6 +269,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const openName = route.name
   const openClimb = useCallback(
     async (id: string) => {
+      if (blockedByDraftCheck()) return
       if (id === openId) {
         // The editor is at least as new as the saved copy. Loading that copy would also save it over the edits.
         setToast({ message: `Loaded “${openName}” (it was already open, with your latest changes)`, tone: 'ok' })
@@ -262,7 +279,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       const next = unsavedClimbs.current.get(id)?.route ?? (await loadClimb(id))
       loadRoute(next, `Loaded “${next.name}”`)
     },
-    [openId, openName, loadRoute],
+    [blockedByDraftCheck, openId, openName, loadRoute],
   )
 
   const removeClimb = useCallback(
@@ -294,21 +311,40 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [apply],
   )
 
+  /** What is open now, for photo reads that finish after the climb has changed. */
+  const openNow = useRef({ route, revision })
+  useEffect(() => {
+    openNow.current = { route, revision }
+  }, [route, revision])
+  const photoReads = useRef(0)
   const handleImageFile = useCallback(
     async (file: File) => {
+      const read = ++photoReads.current
+      const chosenFor = openNow.current
       try {
         const image = await readImageFile(file)
-        if (route.holds.length === 0) {
-          apply((r) => ({ ...replaceImage(r, image, false), name: r.name === 'Untitled route' ? baseName(file.name) : r.name }))
+        // A photo chosen later replaces this one.
+        if (read !== photoReads.current) return
+        const now = openNow.current
+        const routeId = chosenFor.route.id
+        if (now.route.id !== routeId || now.revision !== chosenFor.revision) {
+          setToast({ message: `The climb changed while “${file.name}” was loading, so the photo was not used. Choose it again.`, tone: 'warn' })
+        } else if (now.route.holds.length === 0) {
+          // Checked again here, because another edit may be queued ahead of this one.
+          apply((r) =>
+            r.id === routeId && r.holds.length === 0
+              ? { ...replaceImage(r, image, false), name: r.name === 'Untitled route' ? baseName(file.name) : r.name }
+              : r,
+          )
           setToast({ message: `Loaded photo ${image.width}×${image.height}`, tone: 'ok' })
         } else {
-          setPendingImage(image)
+          setPhotoChoice({ image, routeId })
         }
       } catch (e) {
-        setToast({ message: (e as Error).message, tone: 'error' })
+        if (read === photoReads.current) setToast({ message: (e as Error).message, tone: 'error' })
       }
     },
-    [apply, route.holds.length],
+    [apply],
   )
 
   const handleJsonFile = useCallback(
@@ -657,6 +693,16 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         />
       </header>
 
+      {draftCheck === 'failed' && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">
+          <span className="min-w-0 flex-1">
+            Could not check Climbs for a newer copy of this climb, so changes are not saved there. Try again, or keep this version, which replaces any
+            saved copy.
+          </span>
+          <Button onClick={editor.retryDraftCheck}>Try again</Button>
+          <Button onClick={editor.keepDraft}>Keep this version</Button>
+        </div>
+      )}
       {[...saveFailures].map(([id, failure]) => (
         <div
           key={id}
@@ -814,17 +860,17 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       {pendingImage && (
         <Modal
           title="Use this photo how?"
-          onClose={() => setPendingImage(null)}
+          onClose={() => setPhotoChoice(null)}
           footer={
             <>
-              <Button variant="ghost" onClick={() => setPendingImage(null)}>
+              <Button variant="ghost" onClick={() => setPhotoChoice(null)}>
                 Cancel
               </Button>
               <Button
                 onClick={() => {
                   const img = pendingImage
                   apply((r) => replaceImage(r, img, true))
-                  setPendingImage(null)
+                  setPhotoChoice(null)
                   setToast({ message: 'Photo replaced; holds kept', tone: mismatch > 0.02 ? 'warn' : 'ok' })
                 }}
               >
@@ -833,9 +879,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
               <Button
                 variant="primary"
                 onClick={() => {
-                  const img = pendingImage
-                  loadRoute(createEmptyRoute({ image: img, name: baseName(img.name) }), 'New route started from photo')
-                  setPendingImage(null)
+                  // Closes this dialog too, unless the current climb cannot be left yet.
+                  loadRoute(createEmptyRoute({ image: pendingImage, name: baseName(pendingImage.name) }), 'New route started from photo')
                 }}
               >
                 New route from photo

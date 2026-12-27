@@ -1,19 +1,21 @@
 # iPhone work: review checklist
 
-Written 2026-12-26 for the user and Codex, by the author of the Claude-owned changes. **It is not an independent review. The Codex review is still outstanding.**
+Updated 2026-12-27 for the user and Codex, by the author of the Claude-owned changes. **It is not an independent review. The Codex review is still outstanding.**
 
-The author had file tools only and ran nothing. "QA" means results reported by the QA review of the fourth repair (`23c8e4a`). After the fifth repair, `npm run check` failed with 1 of 316 tests failing: `src/model/serialize.test.ts`, because reopening and saving a climb changed the order of its fields. No data was lost. The sixth repair writes the fields in a fixed order and adds a regression test. It has not been run.
+The author had file tools only and ran nothing. "QA" means results reported by the QA reviews. The latest is that `npm run check` **passed on the sixth repair** (`b5701cb`), though QA could not confirm that the tested worktree matched the one it reviewed. The seventh repair is newer and **has not been run**. It stops an older draft from replacing a newer climb after a failed read, and stops a late photo from changing another climb.
+
+Earlier results: the check passed on the fourth repair (`23c8e4a`) and failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed.
 
 ## Requirements
 
 | Requirement | State | Evidence |
 |---|---|---|
-| Web version still works | **Failed** on the fifth repair; sixth not run | `npm run check`: 315 of 316 tests passed, and it stopped before the build |
+| Web version still works | Passed on the sixth repair (QA); seventh not run | `npm run check` |
 | Xcode project, shared scheme, bundled `dist` | Not tested | Files are in `ios/`; no `xcodebuild` result |
-| Photo import, touch editing, safe areas | Component tests passed (QA) | No screenshots, simulator or phone run |
-| Local save and reopen | Component tests passed on the fifth repair; file format fix not run | `src/App.session.test.tsx`, `src/model/serialize.test.ts` |
+| Photo import, touch editing, safe areas | Component tests passed on the sixth repair (QA); late photo fix not run | `src/App.photo.test.tsx` is new. No screenshots, simulator or phone run |
+| Local save and reopen | Component tests passed on the sixth repair (QA); failed comparison fix not run | `src/App.session.test.tsx`, `src/model/serialize.test.ts` |
 | Beta playback, reach limits, determinism | Passed | QA: 24 motion tests; equal betas on repeat runs |
-| Manual corrections survive detection | Tests passed on the fifth repair | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
+| Manual corrections survive detection | Tests passed on the sixth repair (QA) | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
 | One measured mapping improvement | Passed on synthetic images | QA: 14 detection tests |
 | Before and after detection baseline | **Failed** | Findings 1 and 2 |
 | Real-photo accuracy | Not tested | No permitted labeled photos in the repository |
@@ -45,13 +47,13 @@ The defects changed so far are listed in [IOS.md](IOS.md#defects-found-while-wri
 | Route F1, overlapping same-color fixture | 0.667 | 1.000 |
 | Finishes, same fixture | 1 of 2 | 2 of 2 |
 
-All from QA on the fourth repair. QA reported no declines on the synthetic fixtures. The last two rows predate the wall color change in finding 6 and need rerunning.
+All from QA on the fourth repair. On the sixth, QA reported the same joint movement after the change, overstretch, planted error, route F1 and finishes, again with no declines on the synthetic fixtures. That run includes the wall color change in finding 6. Its planning times were 1584 ms before and after on V1, and 2252 and 2247 ms on V4.
 
 ## Inspection
 
 | Check | Result from reading the code |
 |---|---|
-| File ownership | The sixth repair by Claude touches no Gemini-owned file. Earlier commits need checking with `git log --stat` |
+| File ownership | The seventh repair by Claude touches no Gemini-owned file. Earlier commits need checking with `git log --stat` |
 | Saved format | Still version 2, with coordinates unchanged. Two optional fields, `startEdited` and `finishEdited`, were added. Library entries and drafts also hold an edit time, outside the route format |
 | Remote requests | A search of `src/`, `index.html` and `ios/` found no network calls or remote assets. The built files still need checking |
 | Photos and build output | No photo files found in the worktree. `dist` and `ios/build` are ignored by Git |

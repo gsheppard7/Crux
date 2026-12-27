@@ -279,6 +279,56 @@ describe('relaunching when the draft and the saved climb differ', () => {
     expect(angleInput().value).toBe('9')
   })
 
+  /** Relaunch with an outdated draft while the library cannot be read, then let it recover. */
+  async function relaunchWithFailedCheck(id: string) {
+    await leaveOutdatedDraft(id)
+    const open = failLibrary('Storage is busy')
+    const view = render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check Climbs/)
+    open.mockRestore()
+    return view
+  }
+
+  it('does not save over the newer climb after a failed comparison, even once storage recovers', async () => {
+    const view = await relaunchWithFailedCheck('failed-check')
+    setAngle(9)
+    // Longer than both autosaves.
+    await pause(1500)
+    hideApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Save climb' }))
+    await pause(150)
+    expect(await savedAngle('failed-check')).toBe(6)
+    expect(loadDraft()?.wall.angleDeg).toBe(9)
+
+    // The edited draft must not count as newer on the next launch either.
+    view.unmount()
+    render(<App />)
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(await savedAngle('failed-check')).toBe(6)
+  })
+
+  it('opens the newer climb when the comparison is retried, and keeps the edit in undo', async () => {
+    await relaunchWithFailedCheck('retried-check')
+    setAngle(9)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+    expect(angleInput().value).toBe('9')
+  })
+
+  it('saves the draft over the climb only when the user keeps it, and stays on it until then', async () => {
+    await relaunchWithFailedCheck('kept-draft')
+    fireEvent.change(screen.getByLabelText('Load sample route'), { target: { value: sampleRoutes[0].id } })
+    expect(screen.getByText(/First choose/)).toBeInTheDocument()
+    expect(angleInput().value).toBe('5')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep this version' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    hideApp()
+    await waitFor(async () => expect(await savedAngle('kept-draft')).toBe(5))
+  })
+
   it('keeps the draft when it is newer than the saved climb', async () => {
     const id = 'newer-than-saved'
     const first = render(<App initialRoute={() => photoRoute(id)} />)

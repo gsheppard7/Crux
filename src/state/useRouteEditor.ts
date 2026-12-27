@@ -151,7 +151,9 @@ function outdatesDetection(before: Route, after: Route): boolean {
   return before.holds.some((h) => !left.has(h.id))
 }
 
-function editorReducer(state: EditorState, action: Action): EditorState {
+/** `keep` marks the present route as the newest version, because the user chose it. */
+function editorReducer(state: EditorState, action: Action | { type: 'keep' }): EditorState {
+  if (action.type === 'keep') return { ...state, editedAt: nextEditStamp() }
   const madeOn = action.type === 'apply' ? action.opts?.ifRevision : undefined
   if (madeOn !== undefined && madeOn !== state.revision) return state
   const history = reducer(state.history, action)
@@ -165,6 +167,12 @@ function editorReducer(state: EditorState, action: Action): EditorState {
 }
 
 export type DraftStatus = 'saved' | 'saved-without-image' | 'failed' | 'idle'
+
+/** Comparing the opened draft with the saved climb. `failed` lasts until a retry works or the user keeps the draft. */
+export type DraftCheck = 'pending' | 'failed' | 'done'
+
+/** IndexedDB can hang without an error. After this long, let the user decide. */
+const DRAFT_CHECK_MS = 10_000
 
 /** A route and when it was last edited. */
 export interface RouteVersion {
@@ -246,31 +254,47 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
   const [draftStatus, setDraftStatus] = useState<DraftStatus>('idle')
   const route = history.present
 
-  /** True until the draft has been compared with the saved climb. Nothing may be saved before that. */
-  const [reconciling, setReconciling] = useState(opening.isDraft)
+  const [draftCheck, setDraftCheck] = useState<DraftCheck>(opening.isDraft ? 'pending' : 'done')
+  const [checkAttempt, setCheckAttempt] = useState(0)
+  /** True until the draft has been compared with the saved climb. The library must not be written before that. */
+  const reconciling = draftCheck !== 'done'
   const openId = useRef(route.id)
   useEffect(() => {
     openId.current = route.id
   }, [route.id])
   useEffect(() => {
-    if (!opening.isDraft) return
+    if (!reconciling) return
     let cancelled = false
+    // A failed read does not show that the draft is the only copy, so writes stay blocked.
+    const fail = () => {
+      if (!cancelled) setDraftCheck('failed')
+    }
+    const timer = window.setTimeout(fail, DRAFT_CHECK_MS)
     loadNewerClimb(opening.route.id, opening.editedAt)
       .then((saved) => {
-        if (!saved || cancelled || openId.current !== saved.id) return
-        dispatch({ type: 'reconcile', route: saved })
-        onNewerCopy?.(saved)
+        if (cancelled) return
+        if (saved && openId.current === saved.id) {
+          dispatch({ type: 'reconcile', route: saved })
+          onNewerCopy?.(saved)
+        }
+        setDraftCheck('done')
       })
-      .catch(() => {
-        // Without a readable library, the draft is the only copy.
-      })
-      .finally(() => {
-        if (!cancelled) setReconciling(false)
-      })
+      .catch(fail)
+      .finally(() => window.clearTimeout(timer))
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
-  }, [opening, onNewerCopy])
+  }, [opening, onNewerCopy, reconciling, checkAttempt])
+  const retryDraftCheck = useCallback(() => {
+    setDraftCheck('pending')
+    setCheckAttempt((n) => n + 1)
+  }, [])
+  /** Settle a failed check in favor of the open route, which may then replace the saved climb. */
+  const keepDraft = useCallback(() => {
+    dispatch({ type: 'keep' })
+    setDraftCheck('done')
+  }, [])
 
   /** The version not yet written to the draft, or null when the draft is current. */
   const unsaved = useRef<RouteVersion | null>(null)
@@ -281,11 +305,13 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
     setDraftStatus(status)
   }, [])
   useEffect(() => {
-    if (reconciling) return
-    unsaved.current = { route, editedAt }
+    if (draftCheck === 'pending') return
+    // After a failed check, edits are kept in the draft under its old stamp. A
+    // new stamp would make the next launch take it for newer than the saved climb.
+    unsaved.current = { route, editedAt: draftCheck === 'failed' ? opening.editedAt : editedAt }
     const timer = window.setTimeout(flushDraft, 400)
     return () => window.clearTimeout(timer)
-  }, [route, editedAt, reconciling, flushDraft])
+  }, [route, editedAt, draftCheck, opening, flushDraft])
   useEffect(() => onAppHide(flushDraft), [flushDraft])
 
   // A draft too large for localStorage is stored without its photo. The library may still have it.
@@ -319,6 +345,8 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
         unsaved.current = null
         clearDraft(deletedId)
         setDraftStatus(saveDraft({ route: fallback, editedAt: nextEditStamp() }))
+        // The climb the draft was being compared with is gone.
+        setDraftCheck('done')
       }
       dispatch({ type: 'forget', routeId: deletedId, fallback })
     },
@@ -334,7 +362,9 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
       route,
       revision,
       editedAt,
-      reconciling,
+      draftCheck,
+      retryDraftCheck,
+      keepDraft,
       apply,
       amend: amendRoute,
       replace,
@@ -346,7 +376,23 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
       canRedo: canRedo(history),
       draftStatus,
     }),
-    [route, revision, editedAt, reconciling, apply, amendRoute, replace, forget, cancelEdit, doUndo, doRedo, history, draftStatus],
+    [
+      route,
+      revision,
+      editedAt,
+      draftCheck,
+      retryDraftCheck,
+      keepDraft,
+      apply,
+      amendRoute,
+      replace,
+      forget,
+      cancelEdit,
+      doUndo,
+      doRedo,
+      history,
+      draftStatus,
+    ],
   )
 }
 

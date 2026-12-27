@@ -4,11 +4,11 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-26. The author had file tools only, so the descriptions below come from reading the code. The web outcomes come from the QA review of a check run on the fourth repair (commit `23c8e4a`). **The fifth repair changed the code after that, so they need a new run.** No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest web result is a **pass on the sixth repair** (commit `b5701cb`), as reported by QA. QA could not confirm that the tested worktree matched the one it reviewed. **The seventh repair changed the code after that and has not been run.** No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | Passed on the fourth repair, as reported by QA. **Not run on the fifth** |
+| Web check | Types, lint, tests and web build pass | Passed on the sixth repair, as reported by QA. **Not run on the seventh** |
 | Compiled | Swift compiles and the web files are in the app | **Not recorded** |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
@@ -18,7 +18,7 @@ Each level needs its own evidence. A successful compile does not show that the a
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
 | 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on the fifth repair: 330 packages |
-| 2 | `npm run check` | Passes | Passed on the fourth repair, as reported by QA, with 24 motion and 14 detection tests. Failed on the fifth: 1 of 316 tests, in `src/model/serialize.test.ts`. That is changed in the sixth repair, which has not been run. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 2 | `npm run check` | Passes | **Latest:** passed on the sixth repair, as reported by QA, with 24 motion and 14 detection tests. Not run on the seventh. **Earlier:** passed on the fourth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
 | 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
@@ -77,6 +77,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
 - **Which copy opens:** the draft and the saved climb both store when they were last edited. If the saved climb is newer, because the draft could not be written, it opens instead of the draft. Nothing is saved until the two are compared.
+- **If they cannot be compared:** a warning offers Try again and Keep this version. Until one of them settles it, the library is not written and no other climb can be opened. Edits go to the draft only, and the draft still counts as the older copy, so if the next launch finds a newer saved climb, that climb opens and those edits are lost.
 - **Samples:** each time a sample is loaded it becomes a new climb in the library, so an edited copy is never replaced. Unwanted copies must be deleted by hand.
 - **Failed saves:** a warning names the climb and stays until that climb is saved. Its edits are kept in memory for retrying, so closing the app loses them unless they are also in the current draft.
 - **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
@@ -101,7 +102,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. Items 1 to 11 were in the QA check run above; the changes for items 12 to 15 are newer and have not been run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. The changes for items 1 to 15 were in the sixth repair, whose check passed as reported by QA. Those for items 18 and 19 are newer and have not been run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -111,7 +112,7 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 4 | Export data was discarded after 1 second | Now 60 seconds, with a test |
 | 5 | A photo with no file type was refused | Now decoded, with a test |
 | 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Photo step |
-| 7 | `src/detect/detector.ts:122` uses `gB[i11]` where `gB[i01]` looks intended, which skews the wall color estimate | **Open.** Sent to Gemini in [TASKS.md](../TASKS.md) |
+| 7 | `src/detect/detector.ts:122` used `gB[i11]` instead of `gB[i01]`, which skewed the wall color estimate | Changed by Gemini, with a regression test. The effect on accuracy is not recorded |
 | 8 | `docs/ARCHITECTURE.md` still planned to use Capacitor | Corrected |
 | 9 | Opening the climb that was already open replaced unsaved edits with the older saved copy | Changed, with a regression test |
 | 10 | Saving one climb hid the warning that another had not been saved | Changed, with a regression test |
@@ -122,6 +123,8 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 15 | A pending detection could bring back cleared holds, or use old wall settings | Changed, with regression tests |
 | 16 | Importing a JSON file replaces the saved climb with the same ID, without asking. Undo works only until the app closes | **Open** |
 | 17 | Exports work only if WebKit writes the page's blob URLs as `blob:crux://app/...` | **Not verified.** A simulator test now checks it |
+| 18 | If the saved climb could not be read at launch, an older draft could later be saved over it | Changed, with regression tests |
+| 19 | A photo still loading when another climb was opened could erase that climb's holds | Changed, with regression tests |
 
 ## Simulator checks
 
