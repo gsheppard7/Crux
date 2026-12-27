@@ -17,8 +17,8 @@ Each level needs its own evidence. A successful compile does not show that the a
 
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
-| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Not recorded |
-| 2 | `npm run check` | Passes | Passed on the fourth repair, as reported by QA, with 24 motion and 14 detection tests. Not run on the fifth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on the fifth repair: 330 packages |
+| 2 | `npm run check` | Passes | Passed on the fourth repair, as reported by QA, with 24 motion and 14 detection tests. Failed on the fifth: 1 of 316 tests, in `src/model/serialize.test.ts`. That is changed in the sixth repair, which has not been run. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
 | 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |

@@ -2,18 +2,18 @@
 
 Written 2026-12-26 for the user and Codex, by the author of the Claude-owned changes. **It is not an independent review. The Codex review is still outstanding.**
 
-The author had file tools only and ran nothing. "QA" means results reported by the QA review of the fourth repair (`23c8e4a`). The fifth repair came after that and has not been run.
+The author had file tools only and ran nothing. "QA" means results reported by the QA review of the fourth repair (`23c8e4a`). After the fifth repair, `npm run check` failed with 1 of 316 tests failing: `src/model/serialize.test.ts`, because reopening and saving a climb changed the order of its fields. No data was lost. The sixth repair writes the fields in a fixed order and adds a regression test. It has not been run.
 
 ## Requirements
 
 | Requirement | State | Evidence |
 |---|---|---|
-| Web version still works | Passed before the fifth repair | QA: `npm run check` |
+| Web version still works | **Failed** on the fifth repair; sixth not run | `npm run check`: 315 of 316 tests passed, and it stopped before the build |
 | Xcode project, shared scheme, bundled `dist` | Not tested | Files are in `ios/`; no `xcodebuild` result |
 | Photo import, touch editing, safe areas | Component tests passed (QA) | No screenshots, simulator or phone run |
-| Local save and reopen | Fifth repair not tested | `src/App.session.test.tsx` |
+| Local save and reopen | Component tests passed on the fifth repair; file format fix not run | `src/App.session.test.tsx`, `src/model/serialize.test.ts` |
 | Beta playback, reach limits, determinism | Passed | QA: 24 motion tests; equal betas on repeat runs |
-| Manual corrections survive detection | Fifth repair not tested | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
+| Manual corrections survive detection | Tests passed on the fifth repair | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
 | One measured mapping improvement | Passed on synthetic images | QA: 14 detection tests |
 | Before and after detection baseline | **Failed** | Findings 1 and 2 |
 | Real-photo accuracy | Not tested | No permitted labeled photos in the repository |
@@ -22,12 +22,12 @@ The author had file tools only and ran nothing. "QA" means results reported by t
 
 | # | Severity | Finding | Owner |
 |---|---|---|---|
-| 1 | Medium | `tools/cv/evalRunner.test.ts:89-100` scores a one-color request against every color, so correct answers count as misses | Gemini |
-| 2 | Medium | `tools/cv/evalRunner.test.ts:103` runs the changed detector as the baseline. The version from before G-005 is not kept, and the tables in `tools/cv/README.md` and `tasks/GEMINI_TASKS.md` are not filled in | Gemini |
+| 1 | Medium | One-color requests were scored against every color. Gemini changed this in the fifth repair (`filterPhotoToTargetColor` in `tools/cv/evalRunner.test.ts`), and its tests passed. The new figures are not recorded | Gemini |
+| 2 | Medium | The baseline now runs the grouping without the G-005 split on the same holds (`enableOverlapSplit: false`), but the tables in `tools/cv/README.md` still say "pending rerun" | Gemini |
 | 3 | Medium | Exports need WebKit to write blob URLs as `blob:crux://app/...`. Unverified; `ios/CruxTests` checks it | Claude |
 | 4 | Medium | Importing a JSON file replaces the saved climb with the same ID, without asking | Claude |
 | 5 | Medium | Start detection is weak: 0 of 2 on four synthetic fixtures | Gemini |
-| 6 | Low | `src/detect/detector.ts:122` may read the wrong pixel for the wall color | Gemini |
+| 6 | Low | `src/detect/detector.ts` read the wrong pixel for the wall color. Changed by Gemini, and its test passed. The effect on accuracy is not recorded | Gemini |
 | 7 | Low | Planning freezes the screen, for up to about 8 s (C-006) | Claude |
 | 8 | Low | Each sample load adds a climb to the library | Claude |
 
@@ -45,13 +45,13 @@ The defects changed so far are listed in [IOS.md](IOS.md#defects-found-while-wri
 | Route F1, overlapping same-color fixture | 0.667 | 1.000 |
 | Finishes, same fixture | 1 of 2 | 2 of 2 |
 
-All from QA. QA reported no declines on the synthetic fixtures. The "before" grouping is rebuilt from current code, so finding 2 also limits the last two rows.
+All from QA on the fourth repair. QA reported no declines on the synthetic fixtures. The last two rows predate the wall color change in finding 6 and need rerunning.
 
 ## Inspection
 
 | Check | Result from reading the code |
 |---|---|
-| File ownership | The fifth repair by Claude touches no Gemini-owned file. Earlier commits need checking with `git log --stat` |
+| File ownership | The sixth repair by Claude touches no Gemini-owned file. Earlier commits need checking with `git log --stat` |
 | Saved format | Still version 2, with coordinates unchanged. Two optional fields, `startEdited` and `finishEdited`, were added. Library entries and drafts also hold an edit time, outside the route format |
 | Remote requests | A search of `src/`, `index.html` and `ios/` found no network calls or remote assets. The built files still need checking |
 | Photos and build output | No photo files found in the worktree. `dist` and `ios/build` are ignored by Git |

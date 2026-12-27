@@ -9,10 +9,16 @@ export interface SerializeOptions {
 }
 
 export function serializeRoute(route: Route, opts: SerializeOptions = {}): string {
+  // Edits add the optional flags in any order. Write them in schema order, as
+  // parsing returns them, so saving a reopened route gives the same text.
+  const { startEdited, finishEdited, session, ...rest } = route
   const out: Route = {
-    ...route,
+    ...rest,
     updatedAt: opts.now ?? new Date().toISOString(),
     image: { ...route.image, dataUrl: opts.embedImage === false ? null : route.image.dataUrl },
+    startEdited,
+    finishEdited,
+    session,
   }
   return JSON.stringify(out, null, 2)
 }
