@@ -16,6 +16,11 @@ export interface RouteGroupingOptions {
    * splits into two separate RouteProposals (handles two same-color problems).
    */
   horizontalSplitGap?: number
+  /**
+   * Enable G-005 2-line decomposition for overlapping same-color routes.
+   * Defaults to true; set to false to run the pre-G-005 grouping baseline.
+   */
+  enableOverlapSplit?: boolean
 }
 
 interface ColorItem {
@@ -309,6 +314,7 @@ export function groupHoldsIntoRoutes(
   const colorThreshold = options.colorThreshold ?? 18
   const minRouteHolds = options.minRouteHolds ?? 2
   const horizontalSplitGap = options.horizontalSplitGap ?? 0.28
+  const enableOverlapSplit = options.enableOverlapSplit ?? true
 
   const items: ColorItem[] = []
   for (const hold of holds) {
@@ -353,7 +359,7 @@ export function groupHoldsIntoRoutes(
       }
       continue
     }
-    const oGroups = splitOverlappingSameColor(c.items)
+    const oGroups = enableOverlapSplit ? splitOverlappingSameColor(c.items) : [c.items.slice()]
     const ambiguousSplit = oGroups.length > 1
     for (const g of oGroups) {
       if (g.length >= minRouteHolds) finalGroups.push({ items: g, ambiguousSplit })

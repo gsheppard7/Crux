@@ -50,17 +50,24 @@ All 5 fixtures are generated purely mathematically with zero randomness and zero
 | `syn-overlap-diff-color` | `Syn Overlap` | `holdout` | 10 | 2 | Crossing teal (`#0d9488`) and purple (`#9333ea`) routes sharing the center band |
 | `syn-overlap-same-color` | `Syn Overlap` | `holdout` | 10 | 2 | Two crossing pink (`#ec4899`) routes with overlapping `u`-ranges (max adjacent `u`-gap <= 0.12, below `horizontalSplitGap = 0.28`) |
 
-## Baseline status (before any detection change)
+## Baseline status (before and after G-005)
 
-> **Not yet executed in this session:** shell command execution (`vitest`, `npm run check`) is denied by environment policy in this agent run. The orchestrator must run `npx vitest run tools/cv/evalRunner.test.ts` and record the fresh printed values below. No historical G-003 or G-005 figures are presented here as fresh measurements.
+> **Not rerun after Repair 5:** shell command execution (`vitest`, `npm run measure`, `npm run check`) is denied by environment policy in this agent run. After fixing `src/detect/detector.ts:122` (`gB[i11]` -> `gB[i01]`) and `tools/cv/evalRunner.test.ts` (target-color label filtering + `enableOverlapSplit: false` pre-G-005 baseline on identical detected holds), the orchestrator must run `npm run measure` (or `npx vitest run --disable-console-intercept --silent=false tools/cv/evalRunner.test.ts`) and fill in the fresh printed figures below.
 
-### Synthetic baseline (`npx vitest run tools/cv/evalRunner.test.ts`)
+### Synthetic baseline (`npm run measure:harness`)
+
+`classical-v0 (route color, filtered)` filters ground-truth holds to `photo.targetColor` (`filterPhotoToTargetColor`) across 5 fixtures (30 labeled target-color holds, 6 routes, 6 start-labeled routes, 6 finish-labeled routes). `classical-v1 (pre-G-005)` runs `groupHoldsIntoRoutes(..., { enableOverlapSplit: false })` on the exact same detected holds as `classical-v1 (G-005)`.
 
 | Dataset | Detector | Hold P | Hold R | Hold F1 | RouteF1 | Start (c/n) | Finish (c/n) |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v0 (all holds)` | pending | pending | pending | pending | pending | pending |
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v0 (route color)` | pending | pending | pending | pending | pending | pending |
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (color: null)` | pending | pending | pending | pending | pending | pending |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v0 (all holds)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
+| Synthetic (5 fixtures, 30 target holds, 6 routes) | `classical-v0 (route color, filtered)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
+
+### Prior QA-reported synthetic grouping note (pre-Repair 5, not rerun here)
+
+Prior QA output reported `syn-overlap-same-color` improving from Route F1 `0.667` to `1.000` and finishes from `1/2` to `2/2` with no regressions on the other fixtures, while unfiltered starts remained `0/2` on four fixtures. Those numbers must be replaced by the orchestrator's fresh `npm run measure` output after the `detector.ts:122` and `evalRunner.test.ts` repairs.
 
 ### Real-photo evaluation
 

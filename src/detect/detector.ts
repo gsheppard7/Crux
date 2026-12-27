@@ -39,7 +39,7 @@ function samplePixelRgb(buf: Uint8ClampedArray, idx: number): Rgb {
  * a coarse grid of cell medians (robust to holds & chalk covering <50% of a cell),
  * bilinearly interpolated back to every pixel.
  */
-function buildLocalBackgroundLab(
+export function buildLocalBackgroundLab(
   L: Float32Array,
   A: Float32Array,
   B: Float32Array,
@@ -119,7 +119,7 @@ function buildLocalBackgroundLab(
       const idx = rowOff + x
       bgL[idx] = w00 * gL[i00]! + w10 * gL[i10]! + w01 * gL[i01]! + w11 * gL[i11]!
       bgA[idx] = w00 * gA[i00]! + w10 * gA[i10]! + w01 * gA[i01]! + w11 * gA[i11]!
-      bgB[idx] = w00 * gB[i00]! + w10 * gB[i10]! + w01 * gB[i11]! + w11 * gB[i11]!
+      bgB[idx] = w00 * gB[i00]! + w10 * gB[i10]! + w01 * gB[i01]! + w11 * gB[i11]!
     }
   }
 

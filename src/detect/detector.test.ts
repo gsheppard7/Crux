@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DetectionResultSchema, type DetectedHold } from '../contracts/detection'
 import { type Rgb } from './color'
-import { classicalDetector } from './detector'
+import { buildLocalBackgroundLab, classicalDetector } from './detector'
 import { buildSyntheticFixtures } from './fixtures/synthetic'
 import { groupHoldsIntoRoutes, routeColorDistance } from './routes'
 import { createImageData } from './segment'
@@ -50,6 +50,32 @@ function makeHold(id: string, u: number, v: number, color: string, score = 0.8):
 }
 
 describe('classicalDetector (G-003)', () => {
+  it('bilinearly interpolates the b* wall background using i01 (not i11)', () => {
+    const W = 4
+    const H = 4
+    const n = W * H
+    const L = new Float32Array(n)
+    const A = new Float32Array(n)
+    const B = new Float32Array(n)
+    // Distinct cell medians on a 2x2 grid: (0,0)=10, (1,0)=20, (0,1)=30, (1,1)=80.
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const val = y < 2 ? (x < 2 ? 10 : 20) : (x < 2 ? 30 : 80)
+        const i = y * W + x
+        L[i] = val
+        A[i] = val
+        B[i] = val
+      }
+    }
+    const { bgL, bgA, bgB } = buildLocalBackgroundLab(L, A, B, W, H, 2, 2)
+    expect(Array.from(bgA)).toEqual(Array.from(bgL))
+    expect(Array.from(bgB)).toEqual(Array.from(bgL))
+    // Interior pixel (1,2): fx=0.25, fy=0.75 => 0.1875*10 + 0.0625*20 + 0.5625*30 + 0.1875*80 = 35.
+    expect(bgB[2 * W + 1]).toBeCloseTo(35, 5)
+    // Bottom-left pixel (0,3): fx=-0.25 (tx=0), fy=1.25 (y0=1,y1=1) => 30 (using gB[i11] gave 42.5).
+    expect(bgB[3 * W + 0]).toBeCloseTo(30, 5)
+  })
+
   it('finds holds of multiple colors with NO color input and returns valid RouteProposals', async () => {
     const W = 400
     const H = 500
