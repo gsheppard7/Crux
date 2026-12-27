@@ -70,6 +70,7 @@ Rules for changing the schema:
 | `holds` | `Hold[]` | Every annotated hold, whether or not it is on the route. |
 | `startHoldIds` | string[] | Start holds. Each must reference an existing hold with `inRoute: true`. |
 | `finishHoldIds` | string[] | Finish holds, with the same rules. |
+| `startEdited`, `finishEdited` | boolean, optional | `true` once the user has changed that list by hand, even to empty. Detection then keeps the choice instead of suggesting another. Missing means not edited, so older files need no migration. |
 
 ## `Hold`
 

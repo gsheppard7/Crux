@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Route } from '../model/schema'
 import { listClimbs, type ClimbMeta } from '../lib/library'
-import { sampleRoutes } from '../samples/sampleRoutes'
+import { openSample, sampleRoutes } from '../samples/sampleRoutes'
 import { Modal } from './Modal'
 import { Button } from './form'
 
@@ -151,7 +151,7 @@ export function LibraryModal({
               </div>
               <Button
                 onClick={() => {
-                  const route = s.load()
+                  const route = openSample(s)
                   onLoadSample(route, `Loaded sample “${route.name}”`)
                   onClose()
                 }}

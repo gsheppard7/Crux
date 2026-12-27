@@ -150,14 +150,18 @@ export function updateHold(route: Route, id: string, patch: Partial<Omit<Hold, '
   let next = { ...route, holds }
   const updated = getHold(next, id)
   // Leaving the route also drops start/finish membership.
-  if (updated && !updated.inRoute) {
-    next = {
-      ...next,
-      startHoldIds: next.startHoldIds.filter((x) => x !== id),
-      finishHoldIds: next.finishHoldIds.filter((x) => x !== id),
-    }
-  }
+  if (updated && !updated.inRoute) next = { ...next, ...endpointsWithout(next, id) }
   return next
+}
+
+/** Start and finish after the user took a hold out of the route, noting which of them that changed. */
+function endpointsWithout(route: Route, id: string): Pick<Route, 'startHoldIds' | 'finishHoldIds' | 'startEdited' | 'finishEdited'> {
+  return {
+    startHoldIds: route.startHoldIds.filter((x) => x !== id),
+    finishHoldIds: route.finishHoldIds.filter((x) => x !== id),
+    ...(route.startHoldIds.includes(id) && { startEdited: true }),
+    ...(route.finishHoldIds.includes(id) && { finishEdited: true }),
+  }
 }
 
 export function moveHold(route: Route, id: string, to: { u: number; v: number }): Route {
@@ -195,12 +199,13 @@ export function duplicateHold(
 
 export function removeHold(route: Route, id: string): Route {
   if (!getHold(route, id)) return route
-  return {
-    ...route,
-    holds: route.holds.filter((h) => h.id !== id),
-    startHoldIds: route.startHoldIds.filter((x) => x !== id),
-    finishHoldIds: route.finishHoldIds.filter((x) => x !== id),
-  }
+  return { ...route, holds: route.holds.filter((h) => h.id !== id), ...endpointsWithout(route, id) }
+}
+
+/** Remove every hold for a fresh start, so detection may suggest a start and finish again. */
+export function clearHolds(route: Route): Route {
+  const { startEdited: _start, finishEdited: _finish, ...rest } = route
+  return { ...rest, holds: [], startHoldIds: [], finishHoldIds: [] }
 }
 
 function toggleIn(list: string[], id: string): string[] {
@@ -220,14 +225,14 @@ export function toggleStart(route: Route, id: string): Route {
   const hold = getHold(route, id)
   if (!hold) return route
   const startHoldIds = toggleIn(route.startHoldIds, id)
-  return { ...route, holds: holdsAfterToggle(route, hold, startHoldIds.includes(id)), startHoldIds }
+  return { ...route, holds: holdsAfterToggle(route, hold, startHoldIds.includes(id)), startHoldIds, startEdited: true }
 }
 
 export function toggleFinish(route: Route, id: string): Route {
   const hold = getHold(route, id)
   if (!hold) return route
   const finishHoldIds = toggleIn(route.finishHoldIds, id)
-  return { ...route, holds: holdsAfterToggle(route, hold, finishHoldIds.includes(id)), finishHoldIds }
+  return { ...route, holds: holdsAfterToggle(route, hold, finishHoldIds.includes(id)), finishHoldIds, finishEdited: true }
 }
 
 export function toggleInRoute(route: Route, id: string): Route {
@@ -263,7 +268,9 @@ function sameSpot(image: RouteImage, a: Hold, b: Hold): boolean {
  *
  * Start and finish keep their current holds when the detector suggests none,
  * except those that were just replaced. If the user already chose holds, a
- * suggestion is only used where it re-finds a current choice.
+ * suggestion is only used where it re-finds a current choice. If the user
+ * edited the list, the choice is kept where its holds are found again, and an
+ * emptied list stays empty.
  */
 export function mergeDetected(route: Route, found: DetectedHolds, replacePrevious: boolean): Route {
   const kept = replacePrevious ? route.holds.filter((h) => h.source !== 'model') : route.holds
@@ -271,7 +278,14 @@ export function mergeDetected(route: Route, found: DetectedHolds, replacePreviou
   const added = found.holds.filter((h) => !own.some((o) => sameSpot(route.image, h, o)))
   const holds = [...kept, ...added]
   const ids = new Set(holds.map((h) => h.id))
-  const pick = (suggestedIds: string[], currentIds: string[]): string[] => {
+  const pick = (suggestedIds: string[], currentIds: string[], edited = false): string[] => {
+    if (edited) {
+      const replaced = route.holds.filter((h) => currentIds.includes(h.id) && !ids.has(h.id))
+      const refound = replaced.flatMap((old) => added.find((h) => h.inRoute && sameSpot(route.image, h, old))?.id ?? [])
+      const choice = [...new Set([...currentIds.filter((id) => ids.has(id)), ...refound])]
+      // If every chosen hold is gone, for example on a route of another color, suggestions are better than nothing.
+      if (choice.length > 0 || currentIds.length === 0) return choice
+    }
     const suggested = suggestedIds.filter((id) => ids.has(id))
     if (suggested.length === 0) return currentIds.filter((id) => ids.has(id))
     const chosen = currentIds.filter((id) => own.some((h) => h.id === id))
@@ -283,8 +297,8 @@ export function mergeDetected(route: Route, found: DetectedHolds, replacePreviou
   const next: Route = {
     ...route,
     holds,
-    startHoldIds: pick(found.startHoldIds, route.startHoldIds),
-    finishHoldIds: pick(found.finishHoldIds, route.finishHoldIds),
+    startHoldIds: pick(found.startHoldIds, route.startHoldIds, route.startEdited),
+    finishHoldIds: pick(found.finishHoldIds, route.finishHoldIds, route.finishEdited),
   }
   return found.floorV === null ? next : setWall(next, { floorV: found.floorV })
 }
@@ -318,13 +332,7 @@ export function replaceImage(route: Route, image: RouteImage, keepHolds: boolean
     const widthM = route.image.width * route.wall.metersPerPixel
     next.wall = { ...route.wall, metersPerPixel: widthM / image.width }
   }
-  if (!keepHolds) {
-    next.holds = []
-    next.startHoldIds = []
-    next.finishHoldIds = []
-    next.wall = { ...next.wall, floorV: null }
-  }
-  return next
+  return keepHolds ? next : { ...clearHolds(next), wall: { ...next.wall, floorV: null } }
 }
 
 export function aspectRatioMismatch(a: { width: number; height: number }, b: { width: number; height: number }): number {

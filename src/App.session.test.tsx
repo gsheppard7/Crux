@@ -6,6 +6,7 @@ import { listClimbs, loadClimb, saveClimb } from './lib/library'
 import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route } from './model/schema'
 import { serializeRoute } from './model/serialize'
+import { sampleRoutes } from './samples/sampleRoutes'
 import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
 import { stubMediaQueries } from './test/media'
 import { failNextWrite } from './test/storage'
@@ -231,6 +232,107 @@ describe('opening climbs while edits are unsaved', () => {
     expect(angleInput().value).toBe('5')
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect((await loadClimb('outgoing')).wall.angleDeg).toBe(5)
+  })
+})
+
+describe('relaunching when the draft and the saved climb differ', () => {
+  const savedAngle = async (id: string) => (await loadClimb(id)).wall.angleDeg
+
+  /** Leave a draft at 5° and a newer saved climb at 6°, as when localStorage fills up. */
+  async function leaveOutdatedDraft(id: string) {
+    const first = render(<App initialRoute={() => photoRoute(id)} />)
+    setAngle(5)
+    hideApp()
+    await waitFor(async () => expect(await savedAngle(id)).toBe(5))
+    const full = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    setAngle(6)
+    hideApp()
+    await waitFor(async () => expect(await savedAngle(id)).toBe(6))
+    first.unmount()
+    full.mockRestore()
+    expect(loadDraft()?.wall.angleDeg).toBe(5)
+  }
+
+  it('opens the saved climb when the last draft could not be written', async () => {
+    await leaveOutdatedDraft('outdated-draft')
+    render(<App />)
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(screen.getByText(/newer than the draft/)).toBeInTheDocument()
+
+    // Longer than both autosaves.
+    await pause(1500)
+    expect(await savedAngle('outdated-draft')).toBe(6)
+    expect(loadDraft()?.wall.angleDeg).toBe(6)
+  })
+
+  it('saves nothing until both copies are compared, and keeps an edit made meanwhile in undo', async () => {
+    await leaveOutdatedDraft('outdated-edited')
+    render(<App />)
+    setAngle(9)
+    hideApp()
+    expect(loadDraft()?.wall.angleDeg).toBe(5)
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(await savedAngle('outdated-edited')).toBe(6)
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+    expect(angleInput().value).toBe('9')
+  })
+
+  it('keeps the draft when it is newer than the saved climb', async () => {
+    const id = 'newer-than-saved'
+    const first = render(<App initialRoute={() => photoRoute(id)} />)
+    setAngle(5)
+    hideApp()
+    await waitFor(async () => expect(await savedAngle(id)).toBe(5))
+    const open = failLibrary('Storage is full')
+    setAngle(6)
+    hideApp()
+    await screen.findByRole('alert')
+    first.unmount()
+    open.mockRestore()
+
+    render(<App />)
+    await pause(150)
+    expect(angleInput().value).toBe('6')
+    hideApp()
+    await waitFor(async () => expect(await savedAngle(id)).toBe(6))
+  })
+})
+
+describe('loading a sample again', () => {
+  const [sample] = sampleRoutes
+  it.each<[string, number, () => void]>([
+    ['toolbar', 7, () => void fireEvent.change(screen.getByLabelText('Load sample route'), { target: { value: sample.id } })],
+    [
+      'library',
+      8,
+      () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Climbs' }))
+        const row = within(screen.getByRole('list', { name: 'Sample routes' })).getAllByRole('listitem')[0]
+        fireEvent.click(within(row).getByRole('button', { name: 'Open' }))
+      },
+    ],
+  ])('keeps the edited saved copy when loaded from the %s', async (_name, newAngle, loadAgain) => {
+    // Earlier versions saved samples under their fixed ID.
+    render(<App initialRoute={() => ({ ...sample.load(), name: 'My ladder' })} />)
+    setAngle(5)
+    hideApp()
+    await waitFor(async () => expect((await loadClimb(sample.id)).wall.angleDeg).toBe(5))
+
+    loadAgain()
+    expect(await screen.findByText(/Loaded sample “Tangerine Ladder”/)).toBeInTheDocument()
+    expect(angleInput().value).toBe('0')
+    setAngle(newAngle)
+    hideApp()
+    await waitFor(async () =>
+      expect((await listClimbs()).some((c) => c.name === sample.name && c.angleDeg === newAngle)).toBe(true),
+    )
+
+    const row = await savedClimb('My ladder')
+    fireEvent.click(row.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(/Loaded “My ladder”/)).toBeInTheDocument()
+    expect(angleInput().value).toBe('5')
   })
 })
 

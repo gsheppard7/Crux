@@ -3,6 +3,7 @@ import type { Hold, Route, RouteImage } from './model/schema'
 import { fitView, type ViewState } from './model/coords'
 import {
   aspectRatioMismatch,
+  clearHolds,
   createEmptyRoute,
   getHold,
   mergeDetected,
@@ -20,11 +21,11 @@ import {
 import { sessionFromParts } from './model/session'
 import type { PlanResult } from './planner/types'
 import { parseRouteJson, routeFileName, serializeRoute } from './model/serialize'
-import { sampleRoutes } from './samples/sampleRoutes'
-import { onAppHide, useRouteEditor } from './state/useRouteEditor'
+import { openSample, sampleRoutes } from './samples/sampleRoutes'
+import { onAppHide, useRouteEditor, type RouteVersion } from './state/useRouteEditor'
 import { downloadText, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
-import { deleteClimb, loadClimb, saveClimb, type SaveOptions } from './lib/library'
+import { deleteClimb, loadClimb, nextEditStamp, saveClimb, type SaveOptions } from './lib/library'
 import type { Rgb } from './integration/holdColor'
 import { EditorCanvas, type Tool } from './components/EditorCanvas'
 import { HoldInspector, Kbd } from './components/HoldInspector'
@@ -58,8 +59,26 @@ const isBlank = (r: Route) => r.image.name === '' && !r.image.dataUrl && r.holds
 const baseName =(name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
 
 export default function App({ initialRoute }: { initialRoute?: () => Route }) {
-  const editor = useRouteEditor(initialRoute)
-  const { route, apply, amend, replace, forget } = editor
+  const [climber, setClimber] = useState<ClimberProfile>(() => loadClimber())
+  const [avatarColor, setAvatarColor] = useState(() => loadAvatarColor())
+  const [toast, setToast] = useState<Toast | null>(null)
+  /** Use the climber and avatar color saved with a climb. */
+  const adoptSession = useCallback((r: Route) => {
+    if (!r.session) return
+    setClimber(r.session.climber)
+    setAvatarColor(r.session.avatarColor)
+    saveClimber(r.session.climber)
+    saveAvatarColor(r.session.avatarColor)
+  }, [])
+  const onNewerCopy = useCallback(
+    (saved: Route) => {
+      adoptSession(saved)
+      setToast({ message: `Opened the copy of “${saved.name}” in Climbs, because it is newer than the draft`, tone: 'ok' })
+    },
+    [adoptSession],
+  )
+  const editor = useRouteEditor(initialRoute, onNewerCopy)
+  const { route, editedAt, reconciling, apply, amend, replace, forget } = editor
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const [layout, setLayout] = useState<Layout>('2d')
@@ -74,20 +93,17 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const [exportOpen, setExportOpen] = useState(false)
   const [climberOpen, setClimberOpen] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
-  const [climber, setClimber] = useState<ClimberProfile>(() => loadClimber())
-  const [avatarColor, setAvatarColor] = useState(() => loadAvatarColor())
   const [playback, setPlayback] = useState<BetaPlayback>({ beta: null, time: 0, ctx: null })
   const [pickMode, setPickMode] = useState(false)
   const [sampledColor, setSampledColor] = useState<Rgb | null>(null)
-  const [toast, setToast] = useState<Toast | null>(null)
   const imageInput = useRef<HTMLInputElement>(null)
   const jsonInput = useRef<HTMLInputElement>(null)
   const onPlayback = useCallback((p: BetaPlayback) => setPlayback(p), [])
   /** Climbs whose latest save failed, by ID. */
   const [saveFailures, setSaveFailures] = useState<ReadonlyMap<string, { name: string; message: string }>>(new Map())
   /** The newest version of each climb that the library has not confirmed, and those a flush is already writing. */
-  const unsavedClimbs = useRef(new Map<string, Route>())
-  const flushingClimbs = useRef(new Set<Route>())
+  const unsavedClimbs = useRef(new Map<string, RouteVersion>())
+  const flushingClimbs = useRef(new Set<RouteVersion>())
   /** Climbs deleted in this session. A pending autosave must not write them again. */
   const deletedClimbs = useRef(new Set<string>())
 
@@ -105,6 +121,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       ),
     [route, climber, avatarColor],
   )
+  const versionForSave = useMemo<RouteVersion>(() => ({ route: routeForSave, editedAt }), [routeForSave, editedAt])
 
   /** Saves can finish out of order, so each is numbered when it starts. */
   const saveAttempts = useRef(0)
@@ -120,14 +137,15 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
    * or a save of it started after the failure, are written. Saving another climb
    * does not clear it. True only if this save was written.
    */
-  const persistClimb = useCallback(async (r: Route, opts?: SaveOptions): Promise<boolean> => {
+  const persistClimb = useCallback(async (version: RouteVersion, opts?: SaveOptions): Promise<boolean> => {
+    const r = version.route
     if (deletedClimbs.current.has(r.id)) return false
     const attempt = ++saveAttempts.current
     try {
       // Null means a newer save took over. That one reports its own result.
-      if (!(await saveClimb(r, opts))) return false
+      if (!(await saveClimb(r, { ...opts, editedAt: version.editedAt }))) return false
       lastSavedAttempt.current.set(r.id, Math.max(attempt, lastSavedAttempt.current.get(r.id) ?? 0))
-      const isLatest = unsavedClimbs.current.get(r.id) === r
+      const isLatest = unsavedClimbs.current.get(r.id) === version
       if (isLatest) unsavedClimbs.current.delete(r.id)
       if (isLatest || attempt > (lastFailedAttempt.current.get(r.id) ?? 0)) clearFailure(r.id)
       return true
@@ -146,23 +164,26 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
    * save. The writes are asynchronous, so iOS can still cut them off.
    */
   const flushClimbs = useCallback(() => {
-    for (const r of unsavedClimbs.current.values()) {
-      if (flushingClimbs.current.has(r)) continue
-      flushingClimbs.current.add(r)
-      void persistClimb(r, { thumbnail: false }).then(() => flushingClimbs.current.delete(r))
+    for (const version of unsavedClimbs.current.values()) {
+      if (flushingClimbs.current.has(version)) continue
+      flushingClimbs.current.add(version)
+      void persistClimb(version, { thumbnail: false }).then(() => flushingClimbs.current.delete(version))
     }
   }, [persistClimb])
 
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
-    if (isBlank(routeForSave)) {
-      unsavedClimbs.current.delete(routeForSave.id)
+    // An outdated draft must not be saved over the newer climb it is being compared with.
+    if (reconciling) return
+    const { route: r } = versionForSave
+    if (isBlank(r)) {
+      unsavedClimbs.current.delete(r.id)
       return
     }
-    unsavedClimbs.current.set(routeForSave.id, routeForSave)
-    const timer = window.setTimeout(() => void persistClimb(routeForSave), 1200)
+    unsavedClimbs.current.set(r.id, versionForSave)
+    const timer = window.setTimeout(() => void persistClimb(versionForSave), 1200)
     return () => window.clearTimeout(timer)
-  }, [routeForSave, persistClimb])
+  }, [versionForSave, reconciling, persistClimb])
   useEffect(() => onAppHide(flushClimbs), [flushClimbs])
 
   const selected = getHold(route, selectedId)
@@ -195,18 +216,22 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   )
 
   const saveClimbNow = useCallback(async () => {
+    if (reconciling) {
+      setToast({ message: 'Still checking Climbs for a newer copy. Try again in a moment.', tone: 'warn' })
+      return
+    }
     if (routeForSave.session !== route.session) {
       amend((r) => setSession(r, routeForSave.session))
     }
     // A failure is shown by the save alert.
-    if (await persistClimb(routeForSave)) {
+    if (await persistClimb(versionForSave)) {
       setToast({
         message:
           'Climb saved with photo, holds, wall & scale, climber profile, avatar color, and beta plan (when you have run Find beta).',
         tone: 'ok',
       })
     }
-  }, [route, routeForSave, amend, persistClimb])
+  }, [route, routeForSave, versionForSave, reconciling, amend, persistClimb])
 
   const loadRoute = useCallback(
     (next: Route, message: string) => {
@@ -216,16 +241,11 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       deletedClimbs.current.delete(next.id)
       replace(next)
       setSelectedId(null)
-      if (next.session) {
-        setClimber(next.session.climber)
-        setAvatarColor(next.session.avatarColor)
-        saveClimber(next.session.climber)
-        saveAvatarColor(next.session.avatarColor)
-      }
+      adoptSession(next)
       setToast({ message, tone: 'ok' })
-      void persistClimb(next)
+      void persistClimb({ route: next, editedAt: nextEditStamp() })
     },
-    [replace, flushClimbs, persistClimb],
+    [replace, flushClimbs, persistClimb, adoptSession],
   )
 
   /** Open a climb from the library, unless this session has edits to it that the library does not. */
@@ -239,7 +259,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         return
       }
       // Looked up before reading, because a save that finishes meanwhile removes the entry.
-      const next = unsavedClimbs.current.get(id) ?? (await loadClimb(id))
+      const next = unsavedClimbs.current.get(id)?.route ?? (await loadClimb(id))
       loadRoute(next, `Loaded “${next.name}”`)
     },
     [openId, openName, loadRoute],
@@ -461,8 +481,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   /** Phones show one step's panels at a time. They stay mounted, so nothing entered is lost. */
   const hiddenUnless = (s: PhoneStep) => phone && step !== s
 
-  const clearHolds = () => {
-    apply((r) => ({ ...r, holds: [], startHoldIds: [], finishHoldIds: [] }))
+  const clearAllHolds = () => {
+    apply(clearHolds)
     setSelectedId(null)
     setToast({ message: 'Cleared all holds (undo to restore)', tone: 'warn' })
   }
@@ -498,7 +518,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
             { title: 'Import JSON', onClick: () => jsonInput.current?.click() },
             { title: 'Export with photo', disabled: !route.image.dataUrl, onClick: () => exportRoute(true) },
             { title: 'Export without photo', onClick: () => exportRoute(false) },
-            { title: 'Clear holds', disabled: route.holds.length === 0, onClick: clearHolds },
+            { title: 'Clear holds', disabled: route.holds.length === 0, onClick: clearAllHolds },
             { title: 'Help', detail: 'Gestures and shortcuts', onClick: () => setHelpOpen(true) },
           ]}
         />
@@ -525,7 +545,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
           value=""
           onChange={(e) => {
             const sample = sampleRoutes.find((s) => s.id === e.target.value)
-            if (sample) loadRoute(sample.load(), `Loaded sample “${sample.name}”`)
+            if (sample) loadRoute(openSample(sample),`Loaded sample “${sample.name}”`)
           }}
         >
           <option value="" disabled>
@@ -576,7 +596,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         <Button
           variant="ghost"
           disabled={route.holds.length === 0}
-          onClick={clearHolds}
+          onClick={clearAllHolds}
           title="Remove all holds from this route (undoable)"
         >
           Clear holds

@@ -10,7 +10,18 @@
 		C70000000000000000000101 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000201 /* AppDelegate.swift */; };
 		C70000000000000000000102 /* BundleSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000202 /* BundleSchemeHandler.swift */; };
 		C70000000000000000000103 /* WebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000203 /* WebViewController.swift */; };
+		C70000000000000000000104 /* BundleSchemeHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70000000000000000000207 /* BundleSchemeHandlerTests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C70000000000000000000901 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C70000000000000000000601 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C70000000000000000000501;
+			remoteInfo = Crux;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		C70000000000000000000201 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -19,10 +30,19 @@
 		C70000000000000000000204 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C70000000000000000000205 /* build-web.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; name = "build-web.sh"; path = "Scripts/build-web.sh"; sourceTree = "<group>"; };
 		C70000000000000000000206 /* Crux.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Crux.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C70000000000000000000207 /* BundleSchemeHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BundleSchemeHandlerTests.swift; sourceTree = "<group>"; };
+		C70000000000000000000208 /* CruxTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CruxTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		C70000000000000000000302 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C70000000000000000000306 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -36,8 +56,17 @@
 			isa = PBXGroup;
 			children = (
 				C70000000000000000000402 /* Crux */,
+				C70000000000000000000404 /* CruxTests */,
 				C70000000000000000000403 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		C70000000000000000000404 /* CruxTests */ = {
+			isa = PBXGroup;
+			children = (
+				C70000000000000000000207 /* BundleSchemeHandlerTests.swift */,
+			);
+			path = CruxTests;
 			sourceTree = "<group>";
 		};
 		C70000000000000000000402 /* Crux */ = {
@@ -56,6 +85,7 @@
 			isa = PBXGroup;
 			children = (
 				C70000000000000000000206 /* Crux.app */,
+				C70000000000000000000208 /* CruxTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -81,6 +111,23 @@
 			productReference = C70000000000000000000206 /* Crux.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C70000000000000000000502 /* CruxTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C70000000000000000000703 /* Build configuration list for PBXNativeTarget "CruxTests" */;
+			buildPhases = (
+				C70000000000000000000305 /* Sources */,
+				C70000000000000000000306 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C70000000000000000000902 /* PBXTargetDependency */,
+			);
+			name = CruxTests;
+			productName = CruxTests;
+			productReference = C70000000000000000000208 /* CruxTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -93,6 +140,10 @@
 				TargetAttributes = {
 					C70000000000000000000501 = {
 						CreatedOnToolsVersion = 16.0;
+					};
+					C70000000000000000000502 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = C70000000000000000000501;
 					};
 				};
 			};
@@ -110,6 +161,7 @@
 			projectRoot = "";
 			targets = (
 				C70000000000000000000501 /* Crux */,
+				C70000000000000000000502 /* CruxTests */,
 			);
 		};
 /* End PBXProject section */
@@ -158,7 +210,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C70000000000000000000305 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C70000000000000000000104 /* BundleSchemeHandlerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		C70000000000000000000902 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C70000000000000000000501 /* Crux */;
+			targetProxy = C70000000000000000000901 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		C70000000000000000000801 /* Debug */ = {
@@ -239,6 +307,34 @@
 			};
 			name = Release;
 		};
+		C70000000000000000000805 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crux.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Crux.app/Crux";
+			};
+			name = Debug;
+		};
+		C70000000000000000000806 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.crux.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Crux.app/Crux";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -256,6 +352,15 @@
 			buildConfigurations = (
 				C70000000000000000000803 /* Debug */,
 				C70000000000000000000804 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C70000000000000000000703 /* Build configuration list for PBXNativeTarget "CruxTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C70000000000000000000805 /* Debug */,
+				C70000000000000000000806 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

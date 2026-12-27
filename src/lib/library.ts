@@ -18,9 +18,32 @@ export interface ClimbMeta {
   angleDeg: number
   thumbDataUrl: string | null
   imageSignature: string
+  /** Edit stamp of the saved version. Missing on climbs saved before stamps existed. */
+  editedAt?: number
+}
+
+let lastEditStamp = 0
+
+/**
+ * Time of an edit in ms, always later than every stamp seen so far. Compares a
+ * draft with the saved copy by when the content changed. Write times cannot do
+ * that, because a slow save can finish after a newer draft.
+ */
+export function nextEditStamp(): number {
+  lastEditStamp = Math.max(Date.now(), lastEditStamp + 1)
+  return lastEditStamp
+}
+
+/** Read a stored stamp. 0, older than any edit, if there is none. */
+export function readEditStamp(value: unknown): number {
+  if (!Number.isSafeInteger(value) || (value as number) < 0) return 0
+  lastEditStamp = Math.max(lastEditStamp, value as number)
+  return value as number
 }
 
 export interface SaveOptions {
+  /** When this version was edited, from `nextEditStamp`. */
+  editedAt?: number
   /**
    * False skips making a missing thumbnail, so the write starts sooner. Use it
    * when the app is being hidden. A later save fills the thumbnail in.
@@ -234,6 +257,7 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
       angleDeg: route.wall.angleDeg,
       thumbDataUrl,
       imageSignature: sig,
+      editedAt: opts.editedAt,
     }
 
     if ((lastWrite.get(route.id) ?? 0) > order) return null
@@ -253,16 +277,33 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
   }
 }
 
+async function getClimb(db: IDBDatabase, id: string): Promise<Route> {
+  const json = await idbReq<string | undefined>(
+    db.transaction(CLIMB_DATA_STORE, 'readonly').objectStore(CLIMB_DATA_STORE).get(id),
+  )
+  if (typeof json !== 'string') throw new Error(`Climb “${id}” was not found in the library.`)
+  const parsed = parseRouteJson(json)
+  if (!parsed.ok) throw new Error(parsed.errors.join(' '))
+  return parsed.route
+}
+
 export async function loadClimb(id: string): Promise<Route> {
   const db = await openDb()
   try {
-    const json = await idbReq<string | undefined>(
-      db.transaction(CLIMB_DATA_STORE, 'readonly').objectStore(CLIMB_DATA_STORE).get(id),
-    )
-    if (typeof json !== 'string') throw new Error(`Climb “${id}” was not found in the library.`)
-    const parsed = parseRouteJson(json)
-    if (!parsed.ok) throw new Error(parsed.errors.join(' '))
-    return parsed.route
+    // Edits made from here on must count as newer than the saved copy, even if the clock was set back.
+    readEditStamp((await getMeta(db, id))?.editedAt)
+    return await getClimb(db, id)
+  } finally {
+    db.close()
+  }
+}
+
+/** The saved copy of a climb if it was edited after `editedAt`, otherwise null. */
+export async function loadNewerClimb(id: string, editedAt: number): Promise<Route | null> {
+  const db = await openDb()
+  try {
+    if (readEditStamp((await getMeta(db, id))?.editedAt) <= editedAt) return null
+    return await getClimb(db, id)
   } finally {
     db.close()
   }

@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { setMeta } from '../model/route'
+import { addHold, clearHolds, createHold, moveHold, removeHold, setMeta, setWall } from '../model/route'
+import type { Route } from '../model/schema'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import { useRouteEditor } from './useRouteEditor'
 
@@ -27,6 +28,29 @@ describe('route revision', () => {
     expect(editor().route.holds).toHaveLength(route.holds.length)
     expect(editor().revision).not.toBe(replaced)
     expect(editor().revision).not.toBe(first)
+  })
+
+  it.each<[string, boolean, (r: Route) => Route]>([
+    ['clearing the holds', true, clearHolds],
+    ['deleting a hold', true, (r) => removeHold(r, r.holds[0].id)],
+    ['the wall angle', true, (r) => setWall(r, { angleDeg: 33 })],
+    ['the scale', true, (r) => setWall(r, { metersPerPixel: 0.01 })],
+    ['the floor line', true, (r) => setWall(r, { floorV: 0.9 })],
+    ['adding a hold', false, (r) => addHold(r, createHold({ u: 0.1, v: 0.1 }))],
+    ['moving a hold', false, (r) => moveHold(r, r.holds[0].id, { u: 0.3, v: 0.3 })],
+  ])('after %s, whether a pending detection is outdated: %s', (_name, outdated, edit) => {
+    const { editor } = setup()
+    const { revision } = editor()
+    act(() => editor().apply(edit))
+    expect(editor().revision !== revision).toBe(outdated)
+  })
+
+  it('does not change when a detection is applied, so its summary stays', () => {
+    const { editor } = setup()
+    const { revision } = editor()
+    act(() => editor().apply((r) => setWall(clearHolds(r), { floorV: 0.9 }), { ifRevision: revision }))
+    expect(editor().route.holds).toEqual([])
+    expect(editor().revision).toBe(revision)
   })
 
   it('does not change when there is nothing to undo or redo', () => {

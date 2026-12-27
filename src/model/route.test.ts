@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addHold,
+  clearHolds,
   createEmptyRoute,
   createHold,
   holdRole,
@@ -235,6 +236,45 @@ describe('corrections survive re-detection', () => {
     expect(next.startHoldIds).toEqual(['right'])
     expect(next.finishHoldIds).toEqual(['top'])
     expect(parseRouteJson(serializeRoute(next)).ok).toBe(true)
+  })
+
+  describe.each([
+    ['start', 'startHoldIds', toggleStart],
+    ['finish', 'finishHoldIds', toggleFinish],
+  ] as const)('after the user edits the suggested %s', (_name, list, toggle) => {
+    const suggested = (): Route => ({ ...routeWith(at('a', 0.3, 0.5), at('b', 0.6, 0.5)), [list]: ['a'] })
+    /** The same two holds and a new one, which the detector now suggests. */
+    const again = () => found([at('a2', 0.3, 0.5), at('b2', 0.6, 0.5), at('x2', 0.8, 0.5)], ['x2'], ['x2'])
+    const reopen = (r: Route): Route => {
+      const parsed = parseRouteJson(serializeRoute(r))
+      if (!parsed.ok) throw new Error(parsed.errors.join(' '))
+      return parsed.route
+    }
+
+    it.each<[string, (r: Route) => Route]>([
+      ['toggling it off', (r) => toggle(r, 'a')],
+      ['taking it out of the route', (r) => toggleInRoute(r, 'a')],
+      ['deleting the hold', (r) => removeHold(r, 'a')],
+    ])('keeps the list empty after %s, also when reopened', (_how, edit) => {
+      const cleared = edit(suggested())
+      expect(cleared[list]).toEqual([])
+      expect(mergeDetected(cleared, again(), true)[list]).toEqual([])
+      expect(mergeDetected(reopen(cleared), again(), true)[list]).toEqual([])
+    })
+
+    it('finds the remaining choice again after another hold was removed from it', () => {
+      const trimmed = toggle({ ...suggested(), [list]: ['a', 'b'] }, 'b')
+      const next = mergeDetected(trimmed, again(), true)
+      expect(next[list]).toEqual(['a2'])
+      expect(parseRouteJson(serializeRoute(next)).ok).toBe(true)
+    })
+
+    it('uses suggestions when it was not edited, every choice is gone, or all holds were cleared', () => {
+      const elsewhere = found([at('x2', 0.8, 0.5)], ['x2'], ['x2'])
+      expect(mergeDetected(suggested(), again(), true)[list]).toEqual(['x2'])
+      expect(mergeDetected(toggle({ ...suggested(), [list]: ['a', 'b'] }, 'b'), elsewhere, true)[list]).toEqual(['x2'])
+      expect(mergeDetected(clearHolds(toggle(suggested(), 'a')), again(), true)[list]).toEqual(['x2'])
+    })
   })
 
   it('keeps both start holds when only one was corrected', () => {

@@ -11,7 +11,7 @@ import { Button, Field, Section, Toggle } from './form'
 export interface DetectionSource {
   routeId: string
   photo: string | null
-  /** Tells apart two versions of a climb with the same ID and photo. */
+  /** Tells apart versions of a climb with the same ID and photo. */
   revision: number
 }
 
@@ -24,7 +24,7 @@ export interface DetectionMeta {
 
 export interface DetectPanelProps {
   route: Route
-  /** Changes when the route is replaced, not when it is edited. */
+  /** Changes when the route is replaced, a hold is removed or a wall setting changes. Results made before are dropped. */
   revision: number
   /** Called once a proposal is chosen. Parent merges holds / floorV into the route. */
   onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta: DetectionMeta) => void
@@ -94,7 +94,7 @@ export function DetectPanel({
   const [lastRun, setLastRun] = useState<Run | null>(null)
 
   const current = sourceOf(route, revision)
-  // Drop the result as soon as the photo or climb is replaced, so coming back does not revive it.
+  // Drop the result as soon as it no longer fits the route, so coming back does not revive it.
   const [seenSource, setSeenSource] = useState(current)
   if (!sameSource(seenSource, current)) {
     setSeenSource(current)
@@ -134,7 +134,7 @@ export function DetectPanel({
         wallAngleDeg: route.wall.angleDeg,
       })
       if (latest.current.changes !== changes) {
-        setError('The photo or climb changed during detection, so the result was discarded. Run detection again.')
+        setError('The photo, climb, holds or wall settings changed during detection, so the result was discarded. Run detection again.')
         return
       }
       const next: Run = { source, result, includeOther, chosen: null }

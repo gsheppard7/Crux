@@ -107,8 +107,7 @@ extension WebViewController: WKNavigationDelegate {
         guard let url = navigationAction.request.url else { return .cancel }
         if url.scheme?.lowercased() == "blob" {
             // JSON export: the page clicks an <a download> that points at a blob it created.
-            let isOwnBlob = url.absoluteString.hasPrefix("blob:\(AppOrigin.origin)/")
-            return isOwnBlob && navigationAction.shouldPerformDownload ? .download : .cancel
+            return AppOrigin.ownsBlob(url) && navigationAction.shouldPerformDownload ? .download : .cancel
         }
         return AppOrigin.contains(url) && !navigationAction.shouldPerformDownload ? .allow : .cancel
     }

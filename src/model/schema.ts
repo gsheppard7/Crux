@@ -142,6 +142,9 @@ export const RouteSchema = z.object({
   holds: z.array(HoldSchema),
   startHoldIds: z.array(z.string()),
   finishHoldIds: z.array(z.string()),
+  /** True once the user has changed the start holds, even to none. Detection then does not choose others. */
+  startEdited: z.boolean().optional(),
+  finishEdited: z.boolean().optional(),
   /** Saved climber, avatar color, and beta plan for this problem. */
   session: ClimbSessionSchema.nullable().default(null),
 })

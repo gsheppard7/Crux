@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { canRestorePhoto, couldBeSamePhoto, imageSignature, loadClimbPhoto, omittedPhoto, rememberOmittedPhoto } from '../lib/library'
+import {
+  canRestorePhoto,
+  couldBeSamePhoto,
+  imageSignature,
+  loadClimbPhoto,
+  loadNewerClimb,
+  nextEditStamp,
+  omittedPhoto,
+  readEditStamp,
+  rememberOmittedPhoto,
+} from '../lib/library'
 import type { Route, RouteImage } from '../model/schema'
 import { amend, canRedo, canUndo, commit, createHistory, redo, rollback, undo, type History } from '../model/history'
 import { parseRouteObject, serializeRoute } from '../model/serialize'
@@ -26,7 +36,7 @@ export function onAppHide(fn: () => void): () => void {
 export interface CommitOptions {
   coalesceKey?: string
   sticky?: boolean
-  /** Skip the edit if the route has been replaced since this revision. */
+  /** For detection results: skip the edit if the revision has changed since. */
   ifRevision?: number
 }
 
@@ -35,6 +45,7 @@ type Action =
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
   | { type: 'amend'; fn: (r: Route) => Route }
   | { type: 'restore-photo'; routeId: string; photo: RouteImage }
+  | { type: 'reconcile'; route: Route }
   | { type: 'forget'; routeId: string; fallback: Route }
   | { type: 'cancel'; key: string }
   | { type: 'undo' }
@@ -54,6 +65,15 @@ function restorePhoto(state: History<Route>, routeId: string, photo: RouteImage)
     future: state.future.map(fill),
     droppedFuture: state.droppedFuture?.map(fill),
   }
+}
+
+/**
+ * Replace an outdated draft with the newer saved copy. An edit made while the
+ * copy was loading stays reachable with undo.
+ */
+function reconcile(state: History<Route>, saved: Route): History<Route> {
+  if (state.present.id !== saved.id) return state
+  return canUndo(state) || canRedo(state) ? commit(state, saved) : createHistory(saved)
 }
 
 /** Remove a deleted climb from the editor and from undo and redo, so neither can bring it back. */
@@ -87,6 +107,8 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return amend(state, action.fn(state.present))
     case 'restore-photo':
       return restorePhoto(state, action.routeId, action.photo)
+    case 'reconcile':
+      return reconcile(state, action.route)
     case 'forget':
       return forgetRoute(state, action.routeId, action.fallback)
     case 'cancel': {
@@ -103,38 +125,69 @@ function reducer(state: History<Route>, action: Action): History<Route> {
 interface EditorState {
   history: History<Route>
   /**
-   * Goes up when the whole route is swapped for another state: a load, import,
-   * delete, undo or redo. The climb ID and photo can be the same before and after.
+   * Goes up when a detection made earlier no longer fits the route. That is
+   * after the whole route is swapped for another state (a load, import, delete,
+   * undo or redo), and after an edit named by `outdatesDetection`. The climb ID
+   * and photo can be the same before and after.
    */
   revision: number
+  /** Edit stamp of the present route. Stored with the draft and the saved climb to tell which is newer. */
+  editedAt: number
 }
 
-const SWAPS: ReadonlySet<Action['type']> = new Set<Action['type']>(['commit', 'forget', 'undo', 'redo'])
+const SWAPS: ReadonlySet<Action['type']> = new Set<Action['type']>(['commit', 'reconcile', 'forget', 'undo', 'redo'])
+
+/**
+ * Whether an edit makes a pending detection wrong: it would bring back removed
+ * holds, or it used other wall settings. Merging already protects holds the
+ * user added or corrected, so those edits do not count.
+ */
+function outdatesDetection(before: Route, after: Route): boolean {
+  const a = before.wall
+  const b = after.wall
+  if (a.angleDeg !== b.angleDeg || a.metersPerPixel !== b.metersPerPixel || a.floorV !== b.floorV) return true
+  if (before.holds === after.holds) return false
+  const left = new Set(after.holds.map((h) => h.id))
+  return before.holds.some((h) => !left.has(h.id))
+}
 
 function editorReducer(state: EditorState, action: Action): EditorState {
-  if (action.type === 'apply' && action.opts?.ifRevision !== undefined && action.opts.ifRevision !== state.revision) return state
+  const madeOn = action.type === 'apply' ? action.opts?.ifRevision : undefined
+  if (madeOn !== undefined && madeOn !== state.revision) return state
   const history = reducer(state.history, action)
   if (history === state.history) return state
-  const swapped = SWAPS.has(action.type) && history.present !== state.history.present
-  return { history, revision: swapped ? state.revision + 1 : state.revision }
+  const before = state.history.present
+  const after = history.present
+  if (before === after) return { ...state, history }
+  // Applying a detection also changes holds and the floor, but that is its own result.
+  const outdated = SWAPS.has(action.type) || (action.type === 'apply' && madeOn === undefined && outdatesDetection(before, after))
+  return { history, revision: outdated ? state.revision + 1 : state.revision, editedAt: nextEditStamp() }
 }
 
 export type DraftStatus = 'saved' | 'saved-without-image' | 'failed' | 'idle'
 
-export function loadDraft(storage: Storage | undefined = globalThis.localStorage): Route | null {
+/** A route and when it was last edited. */
+export interface RouteVersion {
+  route: Route
+  editedAt: number
+}
+
+function readDraft(): RouteVersion | null {
   try {
-    const text = storage?.getItem(DRAFT_STORAGE_KEY)
+    const text = localStorage.getItem(DRAFT_STORAGE_KEY)
     if (!text) return null
     const raw: unknown = JSON.parse(text)
     const parsed = parseRouteObject(raw)
     if (!parsed.ok) return null
-    const { omittedPhoto: signature } = raw as { omittedPhoto?: unknown }
+    const { omittedPhoto: signature, editedAt } = raw as { omittedPhoto?: unknown; editedAt?: unknown }
     rememberOmittedPhoto(parsed.route.id, typeof signature === 'string' ? signature : null)
-    return parsed.route
+    return { route: parsed.route, editedAt: readEditStamp(editedAt) }
   } catch {
     return null
   }
 }
+
+export const loadDraft = (): Route | null => readDraft()?.route ?? null
 
 function clearDraft(routeId: string) {
   try {
@@ -146,26 +199,28 @@ function clearDraft(routeId: string) {
 }
 
 /**
- * A draft without its photo also names the photo it was made on. That extra
- * field is part of the same write, so neither can be stored without the other.
- * It is not part of the route format, and `parseRouteObject` drops it.
+ * A draft also holds its edit stamp and, without its photo, the signature of
+ * the photo it was made on. Both are part of the same write as the route, so
+ * none can be stored without the others. They are not part of the route format,
+ * and `parseRouteObject` drops them.
  */
-function photolessDraft(route: Route): string {
-  const draft = { ...route, omittedPhoto: omittedPhoto(route.id) }
-  return serializeRoute(draft, { embedImage: false })
+function draftText({ route, editedAt }: RouteVersion, embedImage: boolean): string {
+  const draft = { ...route, editedAt, omittedPhoto: embedImage ? undefined : omittedPhoto(route.id) }
+  return serializeRoute(draft, { embedImage })
 }
 
-function saveDraft(route: Route): DraftStatus {
+function saveDraft(version: RouteVersion): DraftStatus {
+  const { route } = version
   const hasPhoto = Boolean(route.image.dataUrl)
   try {
-    localStorage.setItem(DRAFT_STORAGE_KEY, hasPhoto ? serializeRoute(route) : photolessDraft(route))
+    localStorage.setItem(DRAFT_STORAGE_KEY, draftText(version, hasPhoto))
     if (hasPhoto) rememberOmittedPhoto(route.id, null)
     return 'saved'
   } catch {
     // Most likely a quota error from a large embedded photo.
     if (hasPhoto) rememberOmittedPhoto(route.id, imageSignature(route.image))
     try {
-      localStorage.setItem(DRAFT_STORAGE_KEY, photolessDraft(route))
+      localStorage.setItem(DRAFT_STORAGE_KEY, draftText(version, false))
     } catch {
       return 'failed'
     }
@@ -173,16 +228,52 @@ function saveDraft(route: Route): DraftStatus {
   }
 }
 
-export function useRouteEditor(initial?: () => Route) {
-  const [{ history, revision }, dispatch] = useReducer(editorReducer, undefined, () => ({
-    history: createHistory(initial ? initial() : (loadDraft() ?? loadDefaultSample())),
+/** What to open first. A draft may be older than the saved climb, because writing it can fail. */
+function openingVersion(initial?: () => Route): RouteVersion & { isDraft: boolean } {
+  const draft = initial ? null : readDraft()
+  if (draft) return { ...draft, isDraft: true }
+  return { route: initial ? initial() : loadDefaultSample(), editedAt: nextEditStamp(), isDraft: false }
+}
+
+/** `onNewerCopy` runs when a saved climb newer than the draft has replaced it. */
+export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Route) => void) {
+  const [opening] = useState(() => openingVersion(initial))
+  const [{ history, revision, editedAt }, dispatch] = useReducer(editorReducer, opening, (first) => ({
+    history: createHistory(first.route),
     revision: 0,
+    editedAt: first.editedAt,
   }))
   const [draftStatus, setDraftStatus] = useState<DraftStatus>('idle')
   const route = history.present
 
-  /** The route not yet written to the draft, or null when the draft is current. */
-  const unsaved = useRef<Route | null>(null)
+  /** True until the draft has been compared with the saved climb. Nothing may be saved before that. */
+  const [reconciling, setReconciling] = useState(opening.isDraft)
+  const openId = useRef(route.id)
+  useEffect(() => {
+    openId.current = route.id
+  }, [route.id])
+  useEffect(() => {
+    if (!opening.isDraft) return
+    let cancelled = false
+    loadNewerClimb(opening.route.id, opening.editedAt)
+      .then((saved) => {
+        if (!saved || cancelled || openId.current !== saved.id) return
+        dispatch({ type: 'reconcile', route: saved })
+        onNewerCopy?.(saved)
+      })
+      .catch(() => {
+        // Without a readable library, the draft is the only copy.
+      })
+      .finally(() => {
+        if (!cancelled) setReconciling(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [opening, onNewerCopy])
+
+  /** The version not yet written to the draft, or null when the draft is current. */
+  const unsaved = useRef<RouteVersion | null>(null)
   const flushDraft = useCallback(() => {
     if (!unsaved.current) return
     const status = saveDraft(unsaved.current)
@@ -190,17 +281,18 @@ export function useRouteEditor(initial?: () => Route) {
     setDraftStatus(status)
   }, [])
   useEffect(() => {
-    unsaved.current = route
+    if (reconciling) return
+    unsaved.current = { route, editedAt }
     const timer = window.setTimeout(flushDraft, 400)
     return () => window.clearTimeout(timer)
-  }, [route, flushDraft])
+  }, [route, editedAt, reconciling, flushDraft])
   useEffect(() => onAppHide(flushDraft), [flushDraft])
 
   // A draft too large for localStorage is stored without its photo. The library may still have it.
   const routeId = route.id
   const photoMissing = !route.image.dataUrl
   useEffect(() => {
-    if (!photoMissing) return
+    if (!photoMissing || reconciling) return
     let cancelled = false
     loadClimbPhoto(routeId)
       .then((photo) => {
@@ -213,7 +305,7 @@ export function useRouteEditor(initial?: () => Route) {
     return () => {
       cancelled = true
     }
-  }, [routeId, photoMissing])
+  }, [routeId, photoMissing, reconciling])
 
   const apply = useCallback((fn: (r: Route) => Route, opts?: CommitOptions) => {
     dispatch({ type: 'apply', fn, opts })
@@ -226,7 +318,7 @@ export function useRouteEditor(initial?: () => Route) {
       if (routeId === deletedId) {
         unsaved.current = null
         clearDraft(deletedId)
-        setDraftStatus(saveDraft(fallback))
+        setDraftStatus(saveDraft({ route: fallback, editedAt: nextEditStamp() }))
       }
       dispatch({ type: 'forget', routeId: deletedId, fallback })
     },
@@ -241,6 +333,8 @@ export function useRouteEditor(initial?: () => Route) {
     () => ({
       route,
       revision,
+      editedAt,
+      reconciling,
       apply,
       amend: amendRoute,
       replace,
@@ -252,7 +346,7 @@ export function useRouteEditor(initial?: () => Route) {
       canRedo: canRedo(history),
       draftStatus,
     }),
-    [route, revision, apply, amendRoute, replace, forget, cancelEdit, doUndo, doRedo, history, draftStatus],
+    [route, revision, editedAt, reconciling, apply, amendRoute, replace, forget, cancelEdit, doUndo, doRedo, history, draftStatus],
   )
 }
 

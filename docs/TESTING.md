@@ -15,7 +15,15 @@
 
 ## iPhone app
 
-`npm run check` does not compile the Swift code, and CI does not either. Build it separately with the unsigned simulator command in [IOS.md](IOS.md#build).
+`npm run check` does not compile the Swift code, and CI does not either. Build it separately with the unsigned simulator command in [IOS.md](IOS.md#build). The check does test the build script, with a fake Node and npm (`ios/CruxTests/build-web.test.ts`). Its copy step is tested on macOS only.
+
+The `CruxTests` target covers path traversal, missing files, MIME types and other origins. It also asks a real web view whether a page's blob URLs are ones the app accepts for export. It needs an installed simulator and has no recorded run:
+
+```bash
+xcodebuild -project ios/Crux.xcodeproj -scheme Crux \
+  -destination 'platform=iOS Simulator,name=<device name>' \
+  -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO test
+```
 
 Record these as separate results; one does not imply the next:
 
@@ -39,7 +47,7 @@ No result is recorded yet for any of them. The web check does have one; see the 
 ## Known gaps
 
 - No browser test of the whole flow. Component tests run in jsdom, which has no layout, so they cannot find overlap or safe-area problems.
-- No automated tests of the Swift host.
+- Swift tests cover the file server and blob URLs only, not the share sheet, permissions or the retry screen.
 - No real photos in the repository. The G-001 set is kept local, and the current route grouping has not been measured on it.
 - No comparison with real climbs. Passing tests show the model is consistent, not that a beta works on the wall.
 - Timings depend on the machine. Report before and after on the same one, with nothing else running.

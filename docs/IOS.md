@@ -4,11 +4,11 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-26. The author had file tools only, so the descriptions below come from reading the code. The web outcomes come from the QA review of a check run on the third repair (commit `4ee89ed`). **The code has changed since, so they need a new run.** No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+Updated 2026-12-26. The author had file tools only, so the descriptions below come from reading the code. The web outcomes come from the QA review of a check run on the fourth repair (commit `23c8e4a`). **The fifth repair changed the code after that, so they need a new run.** No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | Passed on the third repair, as reported by QA. **Not re-run since** |
+| Web check | Types, lint, tests and web build pass | Passed on the fourth repair, as reported by QA. **Not run on the fifth** |
 | Compiled | Swift compiles and the web files are in the app | **Not recorded** |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
@@ -18,11 +18,12 @@ Each level needs its own evidence. A successful compile does not show that the a
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
 | 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Not recorded |
-| 2 | `npm run check` | Passes | Passed on the third repair, as reported by QA. Not re-run since |
+| 2 | `npm run check` | Passes | Passed on the fourth repair, as reported by QA, with 24 motion and 14 detection tests. Not run on the fifth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
 | 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
 | 6 | `grep -rEoh "https?://[A-Za-z0-9./_-]+" dist \| sort -u` | Only namespaces, license and documentation links; nothing the app loads | Not recorded |
+| 7 | The simulator tests in [TESTING.md](TESTING.md#iphone-app) | `TEST SUCCEEDED` | Not recorded |
 
 ## Build
 
@@ -75,6 +76,8 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
+- **Which copy opens:** the draft and the saved climb both store when they were last edited. If the saved climb is newer, because the draft could not be written, it opens instead of the draft. Nothing is saved until the two are compared.
+- **Samples:** each time a sample is loaded it becomes a new climb in the library, so an edited copy is never replaced. Unwanted copies must be deleted by hand.
 - **Failed saves:** a warning names the climb and stays until that climb is saved. Its edits are kept in memory for retrying, so closing the app loses them unless they are also in the current draft.
 - **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
 - **Deleting everything:** delete the app. There is no "erase all data" control. Exported files and device backups are not affected.
@@ -98,7 +101,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. Items 1 to 8 were in the QA check run above; items 9 to 11 are newer and have not been run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. Items 1 to 11 were in the QA check run above; the changes for items 12 to 15 are newer and have not been run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -113,7 +116,12 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 9 | Opening the climb that was already open replaced unsaved edits with the older saved copy | Changed, with a regression test |
 | 10 | Saving one climb hid the warning that another had not been saved | Changed, with a regression test |
 | 11 | With storage nearly full, a draft could lose track of which photo it was made on | Changed, with a regression test |
-| 12 | Loading a sample again replaces the saved copy of that sample, including any edits. Undo works only until the app closes | **Open** |
+| 12 | Loading a sample again replaced the saved copy of that sample, including any edits | Changed, with a regression test |
+| 13 | If a draft could not be written, the next launch opened the older draft and saved it over the newer climb | Changed, with regression tests |
+| 14 | After the last start or finish was removed, detection chose another one | Changed, with regression tests |
+| 15 | A pending detection could bring back cleared holds, or use old wall settings | Changed, with regression tests |
+| 16 | Importing a JSON file replaces the saved climb with the same ID, without asking. Undo works only until the app closes | **Open** |
+| 17 | Exports work only if WebKit writes the page's blob URLs as `blob:crux://app/...` | **Not verified.** A simulator test now checks it |
 
 ## Simulator checks
 

@@ -12,11 +12,16 @@ enum AppOrigin {
     static func contains(_ url: URL) -> Bool {
         url.scheme?.lowercased() == scheme && url.host?.lowercased() == host && url.port == nil
     }
+
+    /// Whether a blob URL was created by a page of this app.
+    static func ownsBlob(_ url: URL) -> Bool {
+        url.absoluteString.hasPrefix("blob:\(origin)/")
+    }
 }
 
 /// Serves the web build from the app bundle's `web` folder.
 final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
-    private enum Lookup {
+    enum Lookup: Equatable {
         case file(URL)
         case forbidden
         case missing
@@ -65,7 +70,7 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
 
-    private func lookup(_ url: URL) -> Lookup {
+    func lookup(_ url: URL) -> Lookup {
         guard AppOrigin.contains(url),
               let encodedPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
               let path = encodedPath.removingPercentEncoding,
@@ -103,7 +108,7 @@ final class BundleSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didFinish()
     }
 
-    private static func mimeType(forExtension ext: String) -> String {
+    static func mimeType(forExtension ext: String) -> String {
         switch ext.lowercased() {
         case "html": return "text/html; charset=utf-8"
         case "js", "mjs": return "text/javascript; charset=utf-8"

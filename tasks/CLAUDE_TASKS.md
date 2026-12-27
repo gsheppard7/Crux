@@ -97,9 +97,22 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
   | V1, two betas | 102.0 and 113.3 cm | 4.4 and 6.3 cm | 1788 ms |
   | V4, two betas | 134.1 and 152.9 cm | 4.9 and 7.0 cm | 2496 ms |
 
-- **Changed since, not yet re-run:** a flag chosen by the load estimate is now drawn during playback, not only in the settled pose. When a hand and both feet change, the feet now move one after the other. The second change alters motion, so the figures above need a new run.
-- **Timing comparison added, no figures yet:** `npm run measure:motion` now prints median planning time with the old and new drawing check, the one-time cost of preparing the animations, and the time to draw a frame. It also checks that both give the same moves and costs. The search code is the current one in both runs, so this measures the effect of C-005, not of earlier planner changes.
-- **To finish:** copy the new motion and timing tables here, and watch both samples play. If a limit fails, report the value and do not loosen it.
+- **Fourth repair (`23c8e4a`):** a flag chosen by the load estimate is now drawn during playback, not only in the settled pose. When a hand and both feet change, the feet now move one after the other.
+- **Measured after that (2026-12-26), as reported by QA:** all 24 skeleton tests passed. Across the four betas at 60 frames per move:
+
+  | Measure | Before | After | Limit |
+  |---|---|---|---|
+  | Largest joint move per frame | 102.0–152.9 cm | 4.4–7.0 cm | 10 cm |
+  | Overstretched frames | 28.8–56.7% | 0% | 2% |
+  | Planted contact error | 17.1–29.4 mm | 0 mm | - |
+
+  | Sample | Median planning, before | After | Animation preparation added |
+  |---|---|---|---|
+  | V1 | 1646 ms | 1649 ms | 39 ms |
+  | V4 | 2566 ms | 2565 ms | 51 ms |
+
+- **What the timing compares:** `npm run measure:motion` prints median planning time with the old and new drawing check, the one-time cost of preparing the animations, and the time to draw a frame. It also checks that both give the same moves and costs. The search code is the current one in both runs, so this measures the effect of C-005, not of earlier planner changes.
+- **To finish:** watch both samples play. If a limit fails in a later run, report the value and do not loosen it.
 
 ## C-006: Planner in a Web Worker
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
@@ -117,9 +130,10 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** split `App.tsx` into state and shell. Add a bottom sheet with Photo, Holds, and Beta steps, an overflow menu for import/export, two-finger pinch-zoom and pan, and playback over the photo. Keep the desktop layout.
 - **Acceptance:** full flow at 390x844 with no overlap or horizontal scroll. Touch targets at least 44 px. Avatar and controls visible together.
 - **Tests:** two-pointer gesture tests; screenshots at 390 px and 1440 px.
-- **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). QA reported that `npm run check` passed on the third repair (`4ee89ed`). No simulator build, screenshot or phone test is recorded.
+- **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). QA reported that `npm run check` passed on the fourth repair (`23c8e4a`). No simulator build, screenshot or phone test is recorded.
 - **To finish:** pass the check again, take the screenshots, confirm no overlap or horizontal scroll at 390x844, and record the simulator build.
-- **Fourth repair (not yet run):** opening the climb that is already open keeps its unsaved edits. A failed save keeps its warning and its edits until that climb is saved, with Try again and Open climb buttons. A draft without its photo stores the photo's fingerprint in the same write. Each has a regression test.
+- **Fifth repair (not yet run):** the draft and the saved climb now store when they were last edited, and the newer one opens after a relaunch. Loading a sample makes a new climb, so an edited copy is never replaced. Start and finish choices survive re-detection even when emptied. A new `CruxTests` target covers the file server and blob URLs, and `ios/CruxTests/build-web.test.ts` covers the build script.
+- **Fourth repair (check passed, as reported by QA):** opening the climb that is already open keeps its unsaved edits. A failed save keeps its warning and its edits until that climb is saved, with Try again and Open climb buttons. A draft without its photo stores the photo's fingerprint in the same write. Each has a regression test.
 - **Found in review, changed in earlier repairs:** deleting the open climb now removes its draft, pending saves and undo history. A library save no longer puts an older photo under holds placed on a newer one. Photos are now compared by a hash of their content, because different photos can share a name, size and encoded length. A save overtaken by a newer one no longer counts as a success or hides the newer one's failure. Smaller defects and their state are in [IOS.md](../docs/IOS.md#defects-found-while-writing-this).
 
 ## C-008: Detection review UI
@@ -139,7 +153,9 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
   | Finishes correct | 1 of 2 | 2 of 2 |
 
   Start detection is still poor: 0 of 2 on four of the five fixtures. The review did not quote the other rows.
-- **Fourth repair (not yet run):** a detection or route choice made before the climb was replaced by an edited copy, or before an undo or redo, is now dropped even when the ID and photo match. A new test checks that scoring one requested color does not count other colors as misses.
+- **Measured again (2026-12-26), as reported by QA on the fourth repair (`23c8e4a`):** all 14 tests passed. On the overlapping same-color fixture, route F1 was again 0.667 without the split and 1.000 with it, and finishes 1 of 2 and 2 of 2. No declines were reported in any of the three request modes. With any color, starts stay at 0 of 2 on four fixtures and 0.333 on similar hues.
+- **Fifth repair (not yet run):** removing a hold or changing the wall angle, scale or floor now drops a pending detection or route choice. Adding or correcting a hold does not, because merging keeps those. Tests are in `src/App.detection.test.tsx` and `src/state/useRouteEditor.test.ts`.
+- **Fourth repair (check passed, as reported by QA):** a detection or route choice made before the climb was replaced by an edited copy, or before an undo or redo, is now dropped even when the ID and photo match. A new test checks that scoring one requested color does not count other colors as misses.
 - **Found in review, changed in earlier repairs:** switching to another climb or photo and back no longer revives old route choices or accepts a detection started before the switch. The panel no longer imports from `src/detect/` directly.
 - **To finish:** stepping through uncertain holds with type, delete and merge actions, and timing the correction of a typical photo. Copy the full comparison tables here too. C-007 and G-003 are still open.
 
