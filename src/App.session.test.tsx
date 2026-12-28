@@ -346,6 +346,26 @@ describe('closing the app after leaving a climb the library has not saved', () =
     return serializeRoute(version, { embedImage })
   }
 
+  it.each([true, false])('keeps the original photo draft if parking fails (draft only %s)', async (draftOnly) => {
+    const id = 'keep-open-' + draftOnly
+    const next = 'other-' + id
+    await saveClimb({ ...photoRoute(next), name: next })
+    const first = render(<App initialRoute={() => photoRoute(id)} />)
+    const row = await savedClimb(next)
+    setAngle(5)
+    hideApp()
+    await waitFor(() => expect(loadDraft()?.image.dataUrl).toBe(PHOTO))
+    setAngle(6)
+    await waitFor(() => expect(loadDraft()?.wall.angleDeg).toBe(6))
+    limitLocalStorage(draftOnly)
+    beforeEachWrite(() => { throw new Error('Storage is full') })
+    fireEvent.click(row.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(/Climb kept open/)).toBeInTheDocument()
+    expect(parkedText(id)).toBeNull()
+    first.unmount()
+    expect(loadDraft()).toMatchObject({ id, wall: { angleDeg: 6 }, image: { dataUrl: PHOTO } })
+  })
+
   it.each<[string, (name: string) => Promise<void>]>([
     ['opening another climb', async () => {}],
     [

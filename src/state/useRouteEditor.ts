@@ -344,6 +344,8 @@ function writeVersion(key: string, version: DraftVersion): DraftStatus {
     localStorage.setItem(key, versionText(version, true))
     return 'saved'
   } catch {
+    // Never replace an existing parked copy with a partial version.
+    if (key !== DRAFT_STORAGE_KEY) return 'failed'
     // Most likely a quota error from a large embedded photo.
     try {
       localStorage.setItem(key, versionText(version, false))

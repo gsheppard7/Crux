@@ -222,8 +222,13 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
    */
   const leaveOpenClimb = useCallback(() => {
     const version = unsavedClimbs.current.get(openNow.current.route.id)
-    if (version) parkClimb(version)
+    // A fingerprint alone cannot recover a replacement photo after an interrupted save.
+    const safe = !version || parkClimb(version) === 'saved'
     flushClimbs()
+    if (!safe) {
+      setToast({ message: 'Climb kept open. Save the current climb before switching, or free up storage and try again.', tone: 'error' })
+    }
+    return safe
   }, [flushClimbs])
 
   /**
@@ -330,7 +335,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     (next: Route, message: string) => {
       // The open draft cannot be saved yet, and the next climb would replace it.
       if (blockedByDraftCheck()) return
-      leaveOpenClimb()
+      if (!leaveOpenClimb()) return
       // Opening a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
       replace(next, sessionNow.current)
@@ -354,7 +359,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       const target = direction === 'undo' ? undoTarget : redoTarget
       if (!target) return
       if (target.id !== route.id) {
-        leaveOpenClimb()
+        if (!leaveOpenClimb()) return
         adoptSession(target)
       }
       if (direction === 'undo') undo(sessionNow.current)
