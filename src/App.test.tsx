@@ -174,7 +174,7 @@ describe('App on a phone', () => {
     expect(screen.getByRole('button', { name: 'Choose another photo' })).toBeVisible()
     expect(screen.queryByRole('button', { name: /Find beta/ })).not.toBeInTheDocument()
 
-    goTo(/Holds/)
+    goTo(/Edit/)
     expect(screen.getByRole('list', { name: 'Hold list' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Choose another photo' })).not.toBeInTheDocument()
 
@@ -192,7 +192,7 @@ describe('App on a phone', () => {
     for (const name of [/^Import JSON/, /^Export with photo/, /^Export without photo/, /^Open climbs/]) {
       expect(within(menu).getByRole('button', { name })).toBeVisible()
     }
-    expect(within(menu).getByRole('radio', { name: '2D + 3D' })).toBeVisible()
+    expect(within(menu).queryByRole('radiogroup')).not.toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(screen.queryByRole('group', { name: 'More actions' })).not.toBeInTheDocument()
@@ -201,7 +201,7 @@ describe('App on a phone', () => {
   it('selects a hold, deletes it on the photo, and undoes', () => {
     const route = sample()
     render(<App initialRoute={() => route} />)
-    goTo(/Holds/)
+    goTo(/Edit/)
     fireEvent.click(holdRows()[0])
     fireEvent.click(screen.getByRole('button', { name: /^Delete hold/ }))
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()

@@ -359,10 +359,10 @@ function writeVersion(key: string, version: DraftVersion): DraftStatus {
 const saveDraft = (version: DraftVersion): DraftStatus => writeVersion(DRAFT_STORAGE_KEY, version)
 
 /** What to open first. A draft may be older than the saved climb, because writing it can fail. */
-function openingVersion(initial?: () => Route): DraftVersion & { isDraft: boolean } {
+function openingVersion(initial?: () => Route, fallback = loadDefaultSample): DraftVersion & { isDraft: boolean } {
   const draft = initial ? null : openingDraft()
   if (draft) return { ...draft, isDraft: true }
-  return { route: initial ? initial() : loadDefaultSample(), editedAt: nextEditStamp(), isDraft: false }
+  return { route: initial ? initial() : fallback(), editedAt: nextEditStamp(), isDraft: false }
 }
 
 /**
@@ -375,8 +375,9 @@ export function useRouteEditor(
   initial?: () => Route,
   onNewerCopy?: (saved: Route, keptAs: string | null) => void,
   withSession?: (route: Route) => Route,
+  fallback?: () => Route,
 ) {
-  const [opening] = useState(() => openingVersion(initial))
+  const [opening] = useState(() => openingVersion(initial, fallback))
   const [{ history, revision, editedAt }, dispatch] = useReducer(editorReducer, opening, (first) => ({
     history: createHistory(first.route),
     revision: 0,

@@ -129,7 +129,7 @@ describe('phone flow', () => {
     expect(position().value).toBe(position().max)
 
     // The climber does not cover the holds while editing them.
-    fireEvent.click(steps.getByRole('button', { name: /Holds/ }))
+    fireEvent.click(steps.getByRole('button', { name: /Edit/ }))
     expect(screen.queryByTestId('avatar-overlay')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))

@@ -2,18 +2,10 @@ import { useEffect, useState } from 'react'
 import { Button, MenuItem } from './form'
 
 export type PhoneStep = 'photo' | 'holds' | 'beta'
-export type Layout = '2d' | 'split' | '3d'
-
 const STEPS: { id: PhoneStep; label: string }[] = [
   { id: 'photo', label: 'Photo' },
-  { id: 'holds', label: 'Holds' },
+  { id: 'holds', label: 'Edit' },
   { id: 'beta', label: 'Beta' },
-]
-
-const LAYOUTS: { id: Layout; label: string }[] = [
-  { id: '2d', label: '2D' },
-  { id: 'split', label: '2D + 3D' },
-  { id: '3d', label: '3D' },
 ]
 
 interface HeaderProps {
@@ -24,12 +16,10 @@ interface HeaderProps {
   onUndo: () => void
   onRedo: () => void
   onSave: () => void
-  layout: Layout
-  onLayoutChange: (layout: Layout) => void
   menu: { title: string; detail?: string; disabled?: boolean; onClick: () => void }[]
 }
 
-export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onSave, layout, onLayoutChange, menu }: HeaderProps) {
+export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onSave, menu }: HeaderProps) {
   const [open, setOpen] = useState(false)
 
   useEffect(() => {
@@ -86,23 +76,7 @@ export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onS
                 }}
               />
             ))}
-            <div role="radiogroup" aria-label="Layout" className="mt-1 flex gap-1 border-t border-stone-800 p-1 pt-2">
-              {LAYOUTS.map((l) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={layout === l.id}
-                  onClick={() => {
-                    setOpen(false)
-                    onLayoutChange(l.id)
-                  }}
-                  className={`flex-1 rounded text-xs font-semibold ${layout === l.id ? 'bg-stone-700 text-white' : 'text-stone-400'}`}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
+
           </div>
         </>
       )}
@@ -122,9 +96,9 @@ export function StepBar({
   onTogglePanel: () => void
 }) {
   return (
-    <nav aria-label="Steps" className="safe-bottom shrink-0 border-t border-stone-800 bg-stone-900">
+    <nav aria-label="Steps" className="editor-steps shrink-0 border-t border-stone-800 bg-stone-900">
       <div className="flex gap-1 p-1">
-        {STEPS.map((s, i) => (
+        {STEPS.map((s) => (
           <button
             key={s.id}
             type="button"
@@ -132,7 +106,7 @@ export function StepBar({
             onClick={() => onStep(s.id)}
             className={`flex-1 rounded-md text-sm font-semibold ${s.id === step ? 'bg-amber-500 text-stone-950' : 'text-stone-300 hover:bg-stone-800'}`}
           >
-            {i + 1}. {s.label}
+            {s.label}
           </button>
         ))}
         <button
