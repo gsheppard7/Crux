@@ -51,3 +51,4 @@ No result is recorded yet for any of them. The web check does have one; see the 
 - No real photos in the repository. The G-001 set is kept local, and the current route grouping has not been measured on it.
 - No comparison with real climbs. Passing tests show the model is consistent, not that a beta works on the wall.
 - Timings depend on the machine. Report before and after on the same one, with nothing else running.
+- Some tests have time limits, so a busy or sleeping machine can fail them. `vite.config.ts` limits Vitest to a quarter of the cores to reduce this. If tests time out or workers do not start, rerun on an idle, awake machine before looking for a code fault. Do not raise the limits to get a pass.

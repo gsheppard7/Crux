@@ -2,7 +2,9 @@
 
 Updated 2026-12-27 for the user and Codex, by the author of the Claude-owned changes. **It is not an independent review. The Codex review is still outstanding.**
 
-The author had file tools only and ran nothing. "QA" means results reported by the QA reviews. The latest is that `npm run check` **passed on the sixth repair** (`b5701cb`), though QA could not confirm that the tested worktree matched the one it reviewed. The seventh repair is newer and **has not been run**. It stops an older draft from replacing a newer climb after a failed read, and stops a late photo from changing another climb.
+The author had file tools only and ran nothing. "QA" means results reported by the QA reviews. The latest `npm run check` **failed on the seventh repair**: 7 of 307 tests failed, 8 were skipped, and 3 test workers did not start. Only two failures are named in the available log, both about time. One is V4 planning at 231 s, against about 2.3 s on the sixth repair, which points to an overloaded or sleeping machine. The other five failures are not identified. The eighth repair limits how many test workers run at once and **has not been run**.
+
+The last pass was on the sixth repair (`b5701cb`), though QA could not confirm that the tested worktree matched the one it reviewed. The seventh repair stops an older draft from replacing a newer climb after a failed read, and stops a late photo from changing another climb.
 
 Earlier results: the check passed on the fourth repair (`23c8e4a`) and failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed.
 
@@ -10,11 +12,11 @@ Earlier results: the check passed on the fourth repair (`23c8e4a`) and failed on
 
 | Requirement | State | Evidence |
 |---|---|---|
-| Web version still works | Passed on the sixth repair (QA); seventh not run | `npm run check` |
+| Web version still works | **Check failed on the seventh repair**; eighth not run. Passed on the sixth (QA) | `npm run check` |
 | Xcode project, shared scheme, bundled `dist` | Not tested | Files are in `ios/`; no `xcodebuild` result |
-| Photo import, touch editing, safe areas | Component tests passed on the sixth repair (QA); late photo fix not run | `src/App.photo.test.tsx` is new. No screenshots, simulator or phone run |
-| Local save and reopen | Component tests passed on the sixth repair (QA); failed comparison fix not run | `src/App.session.test.tsx`, `src/model/serialize.test.ts` |
-| Beta playback, reach limits, determinism | Passed | QA: 24 motion tests; equal betas on repeat runs |
+| Photo import, touch editing, safe areas | Component tests passed on the sixth repair (QA); late photo fix not confirmed | `src/App.photo.test.tsx` is new. No screenshots, simulator or phone run |
+| Local save and reopen | Component tests passed on the sixth repair (QA); failed comparison fix not confirmed | `src/App.session.test.tsx`, `src/model/serialize.test.ts` |
+| Beta playback, reach limits, determinism | Passed on the sixth repair (QA); the V4 repeat test failed its time limit on the seventh | QA: 24 motion tests; equal betas on repeat runs |
 | Manual corrections survive detection | Tests passed on the sixth repair (QA) | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
 | One measured mapping improvement | Passed on synthetic images | QA: 14 detection tests |
 | Before and after detection baseline | **Failed** | Findings 1 and 2 |
@@ -53,7 +55,7 @@ All from QA on the fourth repair. On the sixth, QA reported the same joint movem
 
 | Check | Result from reading the code |
 |---|---|
-| File ownership | The seventh repair by Claude touches no Gemini-owned file. Earlier commits need checking with `git log --stat` |
+| File ownership | Claude's seventh and eighth repairs touch no Gemini-owned file. Earlier commits need checking with `git log --stat` |
 | Saved format | Still version 2, with coordinates unchanged. Two optional fields, `startEdited` and `finishEdited`, were added. Library entries and drafts also hold an edit time, outside the route format |
 | Remote requests | A search of `src/`, `index.html` and `ios/` found no network calls or remote assets. The built files still need checking |
 | Photos and build output | No photo files found in the worktree. `dist` and `ios/build` are ignored by Git |
