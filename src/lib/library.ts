@@ -49,6 +49,8 @@ export interface SaveOptions {
    * when the app is being hidden. A later save fills the thumbnail in.
    */
   thumbnail?: boolean
+  /** Update a climb that is already saved, but do not add a new one. */
+  onlyExisting?: boolean
 }
 
 /** 53-bit content hash (cyrb53). Synchronous, because a draft is saved while the app is being hidden. */
@@ -228,13 +230,15 @@ function claimWrite(id: string, order: number): () => void {
  * known to have been placed on a different one.
  *
  * Resolves to null when a newer save or a delete got there first, so nothing
- * was written. That is not a success: the newer write may still fail.
+ * was written. That is not a success: the newer write may still fail. Also null
+ * when `onlyExisting` is set and the climb is not in the library.
  */
 export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<ClimbMeta | null> {
   const order = ++saveCount
   const db = await openDb()
   try {
     const prior = await getMeta(db, route.id)
+    if (opts.onlyExisting && !prior) return null
     let image = route.image
     if (prior && !image.dataUrl) {
       const stored = await getPhoto(db, route.id)

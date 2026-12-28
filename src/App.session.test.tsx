@@ -2,11 +2,14 @@ import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
-import { listClimbs, loadClimb, saveClimb } from './lib/library'
+import { DEFAULT_CLIMBER, loadClimber } from './climber/profile'
+import { deleteClimb, listClimbs, loadClimb, saveClimb } from './lib/library'
 import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route } from './model/schema'
 import { serializeRoute } from './model/serialize'
+import { emptySession } from './model/session'
 import { sampleRoutes } from './samples/sampleRoutes'
+import { loadAvatarColor } from './ui/avatarTheme'
 import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
 import { stubMediaQueries } from './test/media'
 import { failNextWrite } from './test/storage'
@@ -232,6 +235,108 @@ describe('opening climbs while edits are unsaved', () => {
     expect(angleInput().value).toBe('5')
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
     expect((await loadClimb('outgoing')).wall.angleDeg).toBe(5)
+  })
+})
+
+/** Open a saved climb and wait for the library to close. */
+async function openSaved(name: string) {
+  const row = await savedClimb(name)
+  fireEvent.click(row.getByRole('button', { name: 'Open' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.getByText(`Loaded “${name}”`)).toBeInTheDocument()
+}
+
+describe('undo and redo across climbs', () => {
+  const SKY = '#38bdf8'
+  const VIOLET = '#a78bfa'
+  const current = () => [loadClimber().name, loadAvatarColor()]
+  const stored = async (id: string) => {
+    const { session } = await loadClimb(id)
+    return [session?.climber.name, session?.avatarColor]
+  }
+
+  it('keeps each climb its own climber and avatar color through autosave and reopening', async () => {
+    const withClimber = (id: string, name: string, climber: string, color: string): Route => ({
+      ...photoRoute(id),
+      name,
+      session: emptySession({ ...DEFAULT_CLIMBER, name: climber }, color),
+    })
+    await saveClimb(withClimber('undo-a', 'Climb A', 'Ana', SKY))
+    await saveClimb(withClimber('undo-b', 'Climb B', 'Ben', VIOLET))
+    render(<App initialRoute={() => photoRoute('undo-start')} />)
+    await openSaved('Climb A')
+    expect(current()).toEqual(['Ana', SKY])
+
+    // A profile change is not an undo step, so history must pick it up when the climb is left.
+    fireEvent.click(screen.getByRole('button', { name: 'Climber' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Ana 2' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await openSaved('Climb B')
+    expect(current()).toEqual(['Ben', VIOLET])
+
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+    expect(loadClimber().name).toBe('Ana 2')
+    await pause(1500) // Longer than both autosaves.
+    expect(current()).toEqual(['Ana 2', SKY])
+    expect(await stored('undo-a')).toEqual(['Ana 2', SKY])
+    expect(await stored('undo-b')).toEqual(['Ben', VIOLET])
+
+    fireEvent.click(screen.getByRole('button', { name: /Redo/ }))
+    await pause(1500)
+    expect(current()).toEqual(['Ben', VIOLET])
+    expect(await stored('undo-a')).toEqual(['Ana 2', SKY])
+    expect(await stored('undo-b')).toEqual(['Ben', VIOLET])
+
+    await openSaved('Climb A')
+    expect(current()).toEqual(['Ana 2', SKY])
+    await openSaved('Climb B')
+    expect(current()).toEqual(['Ben', VIOLET])
+  }, 20_000)
+})
+
+describe('climbs without a photo or holds', () => {
+  const noPhoto = { name: '', width: 1200, height: 1600, dataUrl: null }
+  const emptyLibrary = async () => {
+    for (const c of await listClimbs()) await deleteClimb(c.id)
+  }
+
+  it('saves the removal of the last hold of a saved climb', async () => {
+    await emptyLibrary()
+    await saveClimb({ ...photoRoute('elsewhere'), name: 'Elsewhere' })
+    const id = 'last-hold'
+    const route = { ...createEmptyRoute({ image: noPhoto, id }), holds: [createHold({ id: 'only', label: '1', u: 0.5, v: 0.5 })] }
+    render(<App initialRoute={() => route} />)
+    hideApp()
+    await waitFor(async () => expect((await loadClimb(id)).holds).toHaveLength(1))
+
+    const list = within(screen.getByRole('list', { name: 'Hold list' }))
+    fireEvent.click(list.getAllByRole('button', { name: /^(?!Toggle)/ })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(screen.getByText(/Holds \(0\)/)).toBeInTheDocument()
+
+    await openSaved('Elsewhere')
+    await waitFor(async () => expect((await loadClimb(id)).holds).toEqual([]))
+    await openSaved('Untitled route')
+    expect(screen.getByText(/Holds \(0\)/)).toBeInTheDocument()
+  })
+
+  it('adds the blank climb left by a delete to the library only once it is edited', async () => {
+    await emptyLibrary()
+    render(<App initialRoute={() => ({ ...photoRoute('leaves-blank'), name: 'Leaves blank' })} />)
+    hideApp()
+    await waitFor(async () => expect(await listClimbs()).toHaveLength(1))
+    const row = await savedClimb('Leaves blank')
+    fireEvent.click(row.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/Climb removed/)).toBeInTheDocument()
+    await pause(1500)
+    hideApp()
+    await pause(150)
+    expect(await listClimbs()).toEqual([])
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Planned' } })
+    hideApp()
+    await waitFor(async () => expect(await listClimbs()).toMatchObject([{ name: 'Planned', holdCount: 0 }]))
   })
 })
 

@@ -1,9 +1,31 @@
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { addHold, clearHolds, createHold, moveHold, removeHold, setMeta, setWall } from '../model/route'
+import { DEFAULT_CLIMBER } from '../climber/profile'
 import type { Route } from '../model/schema'
+import { emptySession } from '../model/session'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import { useRouteEditor } from './useRouteEditor'
+
+describe('sessions when history switches climbs', () => {
+  it('gives every state of a climb the session it was last left with', () => {
+    const { result } = renderHook(() => useRouteEditor(sampleRoutes[0].load))
+    const session = (name: string) => emptySession({ ...DEFAULT_CLIMBER, name })
+    const first = result.current.route
+    const other = { ...sampleRoutes[1].load(), session: session('Ben') }
+    act(() => result.current.replace(other, session('Ana')))
+    act(() => result.current.replace({ ...first, name: 'Opened again', session: session('Ana') }, other.session))
+
+    // The climber was changed on the second visit, so the first visit's state gets that change too.
+    act(() => result.current.undo(session('Ana, stronger')))
+    expect(result.current.route.session?.climber.name).toBe('Ben')
+    expect(result.current.undoTarget?.id).toBe(first.id)
+    act(() => result.current.undo(other.session))
+    expect(result.current.route).toMatchObject({ id: first.id, name: first.name, session: { climber: { name: 'Ana, stronger' } } })
+    act(() => result.current.redo(session('Ana, stronger')))
+    expect(result.current.route.session?.climber.name).toBe('Ben')
+  })
+})
 
 describe('route revision', () => {
   const setup = () => {

@@ -4,7 +4,7 @@ Updated 2026-12-27 for the user and Codex, by the author of the Claude-owned cha
 
 The author had file tools only and ran nothing. "QA" means results reported by the QA reviews. The latest recorded `npm run check` **passed (exit 0) on commit `ffa79d3`**, the end of the tenth repair, run by Citadel on 2026-12-27. QA reports that it included 24 motion and 14 detection measurement tests.
 
-Commits after `ffa79d3` have no recorded run. In the eleventh repair, Claude changed documents only.
+Commits after `ffa79d3` have no recorded run. In the eleventh repair, Claude changed documents only. In the twelfth, Claude changed `src/App.tsx`, `src/state/useRouteEditor.ts` and `src/lib/library.ts`, with tests.
 
 Earlier results: passed on the ninth and eighth; passed on the fourth repair (`23c8e4a`); failed on the fifth (1 of 316 tests), which the sixth fixed; passed on the sixth (`b5701cb`); failed on the seventh (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause of the last failure, but this was never confirmed.
 
@@ -15,22 +15,24 @@ Earlier results: passed on the ninth and eighth; passed on the fourth repair (`2
 | Web version still works | Check passed on `ffa79d3` | `npm run check`, exit 0. Not checked by hand in a browser |
 | Xcode project, shared scheme, bundled `dist` | Not tested | Files are in `ios/`; no `xcodebuild` result |
 | Photo import, touch editing, safe areas | Component tests passed on `ffa79d3` | `src/App.photo.test.tsx`, `src/components/EditorCanvas.test.tsx`. No screenshots, simulator or phone run |
-| Local save and reopen | Component tests passed on `ffa79d3` | `src/App.session.test.tsx`, `src/model/serialize.test.ts` |
+| Local save and reopen | Component tests passed on `ffa79d3`. **Two defects found since**; the fixes have no recorded run | `src/App.session.test.tsx`, `src/model/serialize.test.ts`; findings 1 and 2 |
 | Beta playback, reach limits, determinism | Tests passed on `ffa79d3` | QA: 24 motion tests; equal betas on repeat runs |
 | Manual corrections survive detection | Tests passed on `ffa79d3` | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
 | One measured mapping improvement | Passed on synthetic images | [Detection baseline](#detection-baseline); QA: 14 detection tests |
-| Before and after detection baseline | Measured on `ffa79d3`. **Failed QA** because the figures were not in the harness README or fixed in a test | Finding 1 |
+| Before and after detection baseline | Measured on `ffa79d3`. QA has read the figures in the harness README and the fixed assertions; the assertions have no recorded run | `tools/cv/README.md`, `tools/cv/evalRunner.test.ts`; finding 3 |
 | Real-photo accuracy | Not tested | No permitted labeled photos in the repository |
 
 ## Open findings, most severe first
 
 | # | Severity | Finding | Owner |
 |---|---|---|---|
-| 1 | Medium | At `ffa79d3`, `tools/cv/README.md` lacked the baseline figures, and no test compared the scores with fixed values, so a drop that repeats in both runs would pass. The figures are now available. To close: put them in that file, assert them in `tools/cv/evalRunner.test.ts`, and pass the check on that commit | Gemini |
-| 2 | Medium | Exports need WebKit to write blob URLs as `blob:crux://app/...`. Unverified; `ios/CruxTests` checks it | Claude |
-| 3 | Medium | Start detection is weak: 1 of 11 synthetic routes without a color, and 1 of 6 with the old detector and a color | Gemini |
-| 4 | Low | Planning freezes the screen, for up to about 8 s (C-006) | Claude |
-| 5 | Low | Each sample load or JSON import adds a climb to the library | Claude |
+| 1 | High | Undo or redo back to another climb kept the wrong climber and avatar color, and autosave stored them in that climb. Fixed in the twelfth repair. To close: pass the check | Claude |
+| 2 | Medium | Removing the last hold of a saved climb that never had a photo was not saved. Fixed in the twelfth repair. To close: pass the check | Claude |
+| 3 | Medium | The fixed baseline scores added to `tools/cv/evalRunner.test.ts` in the eleventh repair have no recorded run. To close: pass the check | Gemini |
+| 4 | Medium | Exports need WebKit to write blob URLs as `blob:crux://app/...`. Unverified; `ios/CruxTests` checks it | Claude |
+| 5 | Medium | Start detection is weak: 1 of 11 synthetic routes without a color, and 1 of 6 with the old detector and a color | Gemini |
+| 6 | Low | Planning freezes the screen, for up to about 8 s (C-006) | Claude |
+| 7 | Low | Each sample load or JSON import adds a climb to the library | Claude |
 
 Closed by the check on `ffa79d3`:
 
@@ -74,7 +76,7 @@ Overall scores on the five synthetic fixtures, from the check on `ffa79d3`. **Th
 
 | Check | Result from reading the code |
 |---|---|
-| File ownership | Claude's seventh to eleventh repairs touch no Gemini-owned file. Earlier commits need checking with `git log --stat` |
+| File ownership | Claude's seventh to twelfth repairs touch no Gemini-owned file. Earlier commits need checking with `git log --stat` |
 | Saved format | Still version 2, with coordinates unchanged. Two optional fields, `startEdited` and `finishEdited`, were added. Library entries and drafts also hold an edit time, and a draft edited before its comparison holds an ID for the separate copy, all outside the route format |
 | Remote requests | A search of `src/`, `index.html` and `ios/` found no network calls or remote assets. The built files still need checking |
 | Photos and build output | No photo files found in the worktree. `dist` and `ios/build` are ignored by Git |

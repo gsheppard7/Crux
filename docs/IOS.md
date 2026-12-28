@@ -103,7 +103,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. All the changes listed are in `ffa79d3`, whose web check passed. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and have no recorded run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -129,6 +129,8 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 20 | Edits made while the draft was being compared with the saved climb were lost if the app closed first | Changed, with a regression test |
 | 21 | Dropping a photo with no file type was refused, though the file picker accepted it | Changed, with a regression test |
 | 22 | Edits made during a pending or failed comparison were discarded on the next launch if the saved climb was newer | Changed: they are saved as a separate climb. With regression tests |
+| 23 | Undo or redo back to another climb kept the wrong climber and avatar color, and autosave then stored them in that climb | Changed, with regression tests |
+| 24 | Removing the last hold of a saved climb that never had a photo was not saved, so the hold came back on reopening | Changed, with a regression test |
 
 ## Simulator checks
 

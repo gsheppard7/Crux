@@ -44,16 +44,17 @@ export interface CommitOptions {
   ifRevision?: number
 }
 
+/** `leaving` is the open climb's current session, kept in history if the action opens another climb. */
 type Action =
-  | { type: 'commit'; route: Route; opts?: CommitOptions }
+  | { type: 'commit'; route: Route; leaving?: Route['session'] }
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
   | { type: 'amend'; fn: (r: Route) => Route }
   | { type: 'restore-photo'; routeId: string; photo: RouteImage }
   | { type: 'reconcile'; route: Route }
   | { type: 'forget'; routeId: string; fallback: Route }
   | { type: 'cancel'; key: string }
-  | { type: 'undo' }
-  | { type: 'redo' }
+  | { type: 'undo'; leaving?: Route['session'] }
+  | { type: 'redo'; leaving?: Route['session'] }
 
 /**
  * Put a recovered photo back without touching any edit. Undo and redo states
@@ -101,10 +102,28 @@ function keepSession(from: History<Route>, to: History<Route>): History<Route> {
   return amend(to, { ...to.present, session: from.present.session })
 }
 
+/**
+ * Before history moves to another climb, store the open climb's session in all
+ * of its states. The session is not an edit, so whichever state undo or redo
+ * returns to must have the latest one.
+ */
+function leaveClimb(state: History<Route>, to: Route, session: Route['session'] | undefined): History<Route> {
+  const { id } = state.present
+  if (!session || to.id === id) return state
+  const fill = (r: Route): Route => (r.id === id ? { ...r, session } : r)
+  return {
+    ...state,
+    past: state.past.map(fill),
+    present: fill(state.present),
+    future: state.future.map(fill),
+    droppedFuture: state.droppedFuture?.map(fill),
+  }
+}
+
 function reducer(state: History<Route>, action: Action): History<Route> {
   switch (action.type) {
     case 'commit':
-      return commit(state, action.route, action.opts)
+      return commit(leaveClimb(state, action.route, action.leaving), action.route)
     case 'apply':
       return commit(state, action.fn(state.present), action.opts)
     case 'amend':
@@ -119,10 +138,16 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       const next = rollback(state, action.key)
       return next === state ? state : keepSession(state, next)
     }
-    case 'undo':
-      return canUndo(state) ? keepSession(state, undo(state)) : state
-    case 'redo':
-      return canRedo(state) ? keepSession(state, redo(state)) : state
+    case 'undo': {
+      if (!canUndo(state)) return state
+      const from = leaveClimb(state, state.past[state.past.length - 1], action.leaving)
+      return keepSession(from, undo(from))
+    }
+    case 'redo': {
+      if (!canRedo(state)) return state
+      const from = leaveClimb(state, state.future[0], action.leaving)
+      return keepSession(from, redo(from))
+    }
   }
 }
 
@@ -391,7 +416,7 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
     dispatch({ type: 'apply', fn, opts })
   }, [])
   const amendRoute = useCallback((fn: (r: Route) => Route) => dispatch({ type: 'amend', fn }), [])
-  const replace = useCallback((next: Route) => dispatch({ type: 'commit', route: next }), [])
+  const replace = useCallback((next: Route, leaving?: Route['session']) => dispatch({ type: 'commit', route: next, leaving }), [])
   /** Drop a climb deleted from the library. If it is open, `fallback` replaces it and its draft at once. */
   const forget = useCallback(
     (deletedId: string, fallback: Route) => {
@@ -408,8 +433,8 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
   )
   /** Drop the edit made by a cancelled gesture, named by its `coalesceKey`. */
   const cancelEdit = useCallback((key: string) => dispatch({ type: 'cancel', key }), [])
-  const doUndo = useCallback(() => dispatch({ type: 'undo' }), [])
-  const doRedo = useCallback(() => dispatch({ type: 'redo' }), [])
+  const doUndo = useCallback((leaving?: Route['session']) => dispatch({ type: 'undo', leaving }), [])
+  const doRedo = useCallback((leaving?: Route['session']) => dispatch({ type: 'redo', leaving }), [])
 
   return useMemo(
     () => ({
@@ -428,6 +453,9 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
       redo: doRedo,
       canUndo: canUndo(history),
       canRedo: canRedo(history),
+      /** The state undo or redo would open. It can belong to another climb. */
+      undoTarget: history.past[history.past.length - 1] ?? null,
+      redoTarget: history.future[0] ?? null,
       draftStatus,
     }),
     [

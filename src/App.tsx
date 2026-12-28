@@ -54,10 +54,24 @@ const isTypingTarget = (t: EventTarget | null) =>
 
 /** What is left open after deleting the open climb. An empty photo name marks it as never having had one. */
 const blankRoute = () => createEmptyRoute({ image: { name: '', width: 1200, height: 1600, dataUrl: null } })
-/** Nothing to keep yet, so it does not belong in the library. */
-const isBlank = (r: Route) => r.image.name === '' && !r.image.dataUrl && r.holds.length === 0
+/**
+ * Looks like `blankRoute()` with nothing added, so it must not be added to the
+ * library. A saved climb can look the same after its last hold is removed, and
+ * that change must be saved. Only the library can tell the two apart.
+ */
+const looksUntouched = (r: Route) =>
+  r.image.name === '' &&
+  !r.image.dataUrl &&
+  r.holds.length === 0 &&
+  r.name === 'Untitled route' &&
+  r.grade === '' &&
+  r.notes === '' &&
+  r.footRule === 'open' &&
+  r.wall.angleDeg === 0 &&
+  r.wall.scaleSource === 'default' &&
+  r.wall.floorV === null
 
-const baseName =(name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
+const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
 
 export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   const [climber, setClimber] = useState<ClimberProfile>(() => loadClimber())
@@ -127,6 +141,11 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [route, climber, avatarColor],
   )
   const versionForSave = useMemo<RouteVersion>(() => ({ route: routeForSave, editedAt }), [routeForSave, editedAt])
+  /** The open climb's session now, for loads that finish after it has changed. */
+  const sessionNow = useRef(routeForSave.session)
+  useEffect(() => {
+    sessionNow.current = routeForSave.session
+  }, [routeForSave])
 
   /** Saves can finish out of order, so each is numbered when it starts. */
   const saveAttempts = useRef(0)
@@ -147,7 +166,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     if (deletedClimbs.current.has(r.id)) return false
     const attempt = ++saveAttempts.current
     try {
-      // Null means a newer save took over. That one reports its own result.
+      // Null means a newer save took over, which reports its own result, or that an untouched blank climb was not added.
       if (!(await saveClimb(r, { ...opts, editedAt: version.editedAt }))) return false
       lastSavedAttempt.current.set(r.id, Math.max(attempt, lastSavedAttempt.current.get(r.id) ?? 0))
       const isLatest = unsavedClimbs.current.get(r.id) === version
@@ -172,7 +191,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     for (const version of unsavedClimbs.current.values()) {
       if (flushingClimbs.current.has(version)) continue
       flushingClimbs.current.add(version)
-      void persistClimb(version, { thumbnail: false }).then(() => flushingClimbs.current.delete(version))
+      void persistClimb(version, { thumbnail: false, onlyExisting: looksUntouched(version.route) }).then(() => flushingClimbs.current.delete(version))
     }
   }, [persistClimb])
 
@@ -181,12 +200,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     // An outdated draft must not be saved over the newer climb it is being compared with.
     if (reconciling) return
     const { route: r } = versionForSave
-    if (isBlank(r)) {
-      unsavedClimbs.current.delete(r.id)
-      return
-    }
     unsavedClimbs.current.set(r.id, versionForSave)
-    const timer = window.setTimeout(() => void persistClimb(versionForSave), 1200)
+    const timer = window.setTimeout(() => void persistClimb(versionForSave, { onlyExisting: looksUntouched(r) }), 1200)
     return () => window.clearTimeout(timer)
   }, [versionForSave, reconciling, persistClimb])
   useEffect(() => onAppHide(flushClimbs), [flushClimbs])
@@ -256,7 +271,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       flushClimbs()
       // Opening a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
-      replace(next)
+      replace(next, sessionNow.current)
       setSelectedId(null)
       setPhotoChoice(null)
       adoptSession(next)
@@ -264,6 +279,27 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       void persistClimb({ route: next, editedAt: nextEditStamp() })
     },
     [blockedByDraftCheck, replace, flushClimbs, persistClimb, adoptSession],
+  )
+
+  /**
+   * Undo or redo. Opening a climb is a step too, so this can switch climbs. The
+   * climber and avatar color must then switch with it, or autosave would store
+   * one climb's settings in the other.
+   */
+  const { undoTarget, redoTarget, undo, redo } = editor
+  const stepHistory = useCallback(
+    (direction: 'undo' | 'redo') => {
+      const target = direction === 'undo' ? undoTarget : redoTarget
+      if (!target) return
+      if (target.id !== route.id) {
+        // As in `loadRoute`, the outgoing climb's autosave timer is about to be cancelled.
+        flushClimbs()
+        adoptSession(target)
+      }
+      if (direction === 'undo') undo(sessionNow.current)
+      else redo(sessionNow.current)
+    },
+    [undoTarget, redoTarget, undo, redo, route, flushClimbs, adoptSession],
   )
 
   /** Open a climb from the library, unless this session has edits to it that the library does not. */
@@ -400,13 +436,12 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       const sel = getHold(route, selectedId)
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault()
-        if (e.shiftKey) editor.redo()
-        else editor.undo()
+        stepHistory(e.shiftKey ? 'redo' : 'undo')
         return
       }
       if (mod && e.key.toLowerCase() === 'y') {
         e.preventDefault()
-        editor.redo()
+        stepHistory('redo')
         return
       }
       if (mod && e.key.toLowerCase() === 'c') {
@@ -505,7 +540,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [apply, editor, setView])
+  }, [apply, stepHistory, setView])
 
   // The hold list scrolls its selected row into view. On a phone that would hide the inspector above it.
   useEffect(() => {
@@ -547,8 +582,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
           grade={route.grade}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
-          onUndo={editor.undo}
-          onRedo={editor.redo}
+          onUndo={() => stepHistory('undo')}
+          onRedo={() => stepHistory('redo')}
           onSave={() => void saveClimbNow()}
           layout={layout}
           onLayoutChange={setLayout}
@@ -627,10 +662,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
           Climber
         </Button>
         <div className="mx-1 h-6 w-px bg-stone-700" />
-        <Button variant="ghost" onClick={editor.undo} disabled={!editor.canUndo} title="Undo (⌘Z)">
+        <Button variant="ghost" onClick={() => stepHistory('undo')} disabled={!editor.canUndo} title="Undo (⌘Z)">
           ↶ Undo
         </Button>
-        <Button variant="ghost" onClick={editor.redo} disabled={!editor.canRedo} title="Redo (⇧⌘Z)">
+        <Button variant="ghost" onClick={() => stepHistory('redo')} disabled={!editor.canRedo} title="Redo (⇧⌘Z)">
           ↷ Redo
         </Button>
         <Button
