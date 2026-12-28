@@ -1,13 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, MenuItem } from './form'
 
-export type PhoneStep = 'photo' | 'holds' | 'beta'
-const STEPS: { id: PhoneStep; label: string }[] = [
-  { id: 'photo', label: 'Photo' },
-  { id: 'holds', label: 'Edit' },
-  { id: 'beta', label: 'Beta' },
-]
-
 interface HeaderProps {
   name: string
   grade: string
@@ -33,16 +26,17 @@ export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onS
     return () => window.removeEventListener('keydown', onKey, true)
   }, [open])
 
+  // No backdrop-filter or transform here: either would trap the fixed menu inside the header.
   return (
-    <header className="safe-header flex shrink-0 items-center gap-1 border-b border-stone-800 bg-stone-900 px-2 pb-2">
-      <div className="min-w-0 flex-1 truncate px-1 text-sm font-bold" title={name}>
+    <header className="safe-header flex shrink-0 items-center gap-1 px-3 pb-2">
+      <div className="min-w-0 flex-1 truncate px-1 text-lg font-bold tracking-tight text-white" title={name}>
         {name}
-        {grade && <span className="font-normal text-stone-400"> · {grade}</span>}
+        {grade && <span className="text-base font-medium text-stone-400"> · {grade}</span>}
       </div>
-      <Button variant="ghost" onClick={onUndo} disabled={!canUndo} aria-label="Undo">
+      <Button variant="ghost" className="w-11 px-0! text-lg!" onClick={onUndo} disabled={!canUndo} aria-label="Undo">
         ↶
       </Button>
-      <Button variant="ghost" onClick={onRedo} disabled={!canRedo} aria-label="Redo">
+      <Button variant="ghost" className="w-11 px-0! text-lg!" onClick={onRedo} disabled={!canRedo} aria-label="Redo">
         ↷
       </Button>
       <Button onClick={onSave}>Save</Button>
@@ -51,7 +45,7 @@ export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onS
         aria-label="More actions"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="rounded-md text-lg font-bold text-stone-200 hover:bg-stone-800"
+        className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-lg font-bold text-stone-200 hover:bg-white/10"
       >
         ⋯
       </button>
@@ -62,7 +56,7 @@ export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onS
           <div
             role="group"
             aria-label="More actions"
-            className="safe-menu fixed z-50 w-64 overflow-y-auto overscroll-contain rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-xl"
+            className="safe-menu scroll-touch fixed z-50 w-72 max-w-[calc(100vw-1rem)] rounded-3xl border border-white/10 bg-stone-900/90 p-2 shadow-2xl backdrop-blur-2xl"
           >
             {menu.map((item) => (
               <MenuItem
@@ -76,7 +70,6 @@ export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onS
                 }}
               />
             ))}
-
           </div>
         </>
       )}
@@ -84,41 +77,38 @@ export function PhoneHeader({ name, grade, canUndo, canRedo, onUndo, onRedo, onS
   )
 }
 
+interface EditToggleProps {
+  editing: boolean
+  onEdit: () => void
+  onDone: () => void
+  /** Draw attention to Edit, because the photo scan needs help. */
+  needsEdit?: boolean
+}
+
+/** Opens and closes the manual editor. One button, so keyboard focus stays on it. */
+export function EditToggle({ editing, onEdit, onDone, needsEdit = false }: EditToggleProps) {
+  return (
+    <button type="button" className="studio-mode" data-strong={editing || needsEdit} onClick={editing ? onDone : onEdit}>
+      {editing ? 'Done' : 'Edit'}
+    </button>
+  )
+}
+
+/** The phone's bottom bar: Edit or Done, and hiding the panel to see more of the photo. */
 export function StepBar({
-  step,
-  onStep,
   panelOpen,
   onTogglePanel,
-}: {
-  step: PhoneStep
-  onStep: (step: PhoneStep) => void
+  ...toggle
+}: EditToggleProps & {
   panelOpen: boolean
   onTogglePanel: () => void
 }) {
   return (
-    <nav aria-label="Steps" className="editor-steps shrink-0 border-t border-stone-800 bg-stone-900">
-      <div className="flex gap-1 p-1">
-        {STEPS.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            aria-current={s.id === step ? 'step' : undefined}
-            onClick={() => onStep(s.id)}
-            className={`flex-1 rounded-md text-sm font-semibold ${s.id === step ? 'bg-amber-500 text-stone-950' : 'text-stone-300 hover:bg-stone-800'}`}
-          >
-            {s.label}
-          </button>
-        ))}
-        <button
-          type="button"
-          aria-expanded={panelOpen}
-          aria-label={panelOpen ? 'Hide panel' : 'Show panel'}
-          onClick={onTogglePanel}
-          className="rounded-md text-stone-300 hover:bg-stone-800"
-        >
-          {panelOpen ? '▾' : '▴'}
-        </button>
-      </div>
+    <nav aria-label="Studio controls">
+      <EditToggle {...toggle} />
+      <button type="button" aria-expanded={panelOpen} aria-label={panelOpen ? 'Hide panel' : 'Show panel'} onClick={onTogglePanel}>
+        {panelOpen ? '▾' : '▴'}
+      </button>
     </nav>
   )
 }

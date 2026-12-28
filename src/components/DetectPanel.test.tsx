@@ -168,6 +168,7 @@ describe('choosing a proposal', () => {
   it('keeps holds outside the route as off-route when asked', async () => {
     vi.mocked(runDetector).mockResolvedValue(detection([PINK_ROUTE]))
     render(<Harness initial={emptyRoute()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced settings' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Include holds outside the route' }))
     await detect()
     expect(readRoute().holds.map((h) => h.inRoute)).toEqual([true, true, true, false, false])
@@ -279,6 +280,24 @@ describe('replacing the climb with an edited copy that shares its ID and photo',
     replaceWithEditedCopy()
     expect(screen.queryByRole('list', { name: 'Route proposals' })).not.toBeInTheDocument()
     expect(applied).not.toHaveBeenCalled()
+  })
+})
+
+describe('advanced settings', () => {
+  it('stay behind a disclosure and keep their values when it closes', async () => {
+    vi.mocked(runDetector).mockResolvedValue(detection([]))
+    render(<Harness initial={emptyRoute()} />)
+    expect(screen.queryByRole('slider', { name: /Sensitivity/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+
+    const disclosure = screen.getByRole('button', { name: 'Advanced settings', expanded: false })
+    fireEvent.click(disclosure)
+    fireEvent.change(screen.getByRole('slider', { name: /Sensitivity/ }), { target: { value: '0.8' } })
+    fireEvent.click(disclosure)
+    expect(screen.queryByRole('slider', { name: /Sensitivity/ })).not.toBeInTheDocument()
+
+    await detect()
+    expect(vi.mocked(runDetector).mock.lastCall?.[2].sensitivity).toBe(0.8)
   })
 })
 

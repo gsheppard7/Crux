@@ -96,7 +96,7 @@ export function HoldInspector({ route, hold, apply, onSelect }: Props) {
       </div>
 
       {grip && (
-        <div className="rounded-md border border-stone-800 bg-stone-950/50 px-2.5 py-2 text-xs text-stone-400">
+        <div className="rounded-2xl bg-white/5 px-3.5 py-3 text-xs text-stone-300">
           For {climber.name}: <b className="text-stone-200 capitalize">{grip.rating}</b> ({(grip.capacity * 100).toFixed(0)}% BW one-hand capacity)
           {!grip.oneHandWithFeet && route.wall.angleDeg > 10 ? ' · not a one-hand rest on this wall' : ''}
         </div>
@@ -252,7 +252,7 @@ function RoleButton({
       aria-pressed={active}
       title={title}
       onClick={onClick}
-      className="rounded-full border px-3 py-1 text-xs font-semibold transition"
+      className="min-h-11 flex-1 rounded-full border px-4 text-sm font-semibold whitespace-nowrap transition"
       style={
         active
           ? { borderColor: color, background: `${color}26`, color }

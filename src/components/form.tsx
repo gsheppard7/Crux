@@ -13,20 +13,20 @@ export function Section({
 }) {
   const [open, setOpen] = useState(defaultOpen)
   return (
-    <section className="border-b border-stone-800">
-      <div className="flex items-center justify-between px-4 py-2.5 max-md:py-1">
+    <section className="border-t border-white/10">
+      <div className="flex items-center justify-between gap-3 px-4 py-1">
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="flex items-center gap-2 text-xs font-semibold tracking-wider text-stone-400 uppercase hover:text-stone-200"
+          className="flex min-h-11 items-center gap-2 text-base font-semibold tracking-tight text-white"
           aria-expanded={open}
         >
-          <span className={`inline-block transition ${open ? 'rotate-90' : ''}`}>▸</span>
+          <span className={`inline-block text-xs text-stone-400 transition ${open ? 'rotate-90' : ''}`}>▸</span>
           {title}
         </button>
         {right}
       </div>
-      {open && <div className="space-y-3 px-4 pb-4">{children}</div>}
+      {open && <div className="space-y-4 px-4 pb-5">{children}</div>}
     </section>
   )
 }
@@ -34,18 +34,18 @@ export function Section({
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string) => ReactNode }) {
   const id = useId()
   return (
-    <div className="space-y-1">
-      <label htmlFor={id} className="block text-xs font-medium text-stone-400">
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-[13px] font-medium text-stone-300">
         {label}
       </label>
       {children(id)}
-      {hint && <p className="text-[11px] leading-snug text-stone-500">{hint}</p>}
+      {hint && <p className="text-xs leading-snug text-stone-400">{hint}</p>}
     </div>
   )
 }
 
 export const inputClass =
-  'w-full rounded-md border border-stone-700 bg-stone-950 px-2 py-1.5 text-sm text-stone-100 placeholder:text-stone-600 focus:border-amber-500 focus:outline-none disabled:opacity-50'
+  'min-h-11 w-full rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-stone-100 placeholder:text-stone-500 focus:border-amber-500 disabled:opacity-50'
 
 export function TextInput({
   id,
@@ -154,13 +154,8 @@ export function Toggle({
   title?: string
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-sm text-stone-200" title={title}>
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 rounded border-stone-600 bg-stone-900 accent-amber-500"
-      />
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-stone-100" title={title}>
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="switch" />
       {label}
     </label>
   )
@@ -178,7 +173,7 @@ export function Segmented<T extends string | number>({
   ariaLabel: string
 }) {
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className="flex flex-wrap gap-1">
+    <div role="radiogroup" aria-label={ariaLabel} className="flex flex-wrap gap-1 rounded-3xl bg-white/5 p-1">
       {options.map((o) => (
         <button
           key={String(o.value)}
@@ -187,10 +182,8 @@ export function Segmented<T extends string | number>({
           aria-checked={o.value === value}
           title={o.title}
           onClick={() => onChange(o.value)}
-          className={`rounded-md border px-2 py-1 text-xs font-medium transition ${
-            o.value === value
-              ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-              : 'border-stone-700 text-stone-300 hover:border-stone-500'
+          className={`min-h-11 min-w-11 flex-auto rounded-full px-3 text-sm font-medium transition ${
+            o.value === value ? 'bg-white/20 text-white shadow' : 'text-stone-300 hover:bg-white/10'
           }`}
         >
           {o.label}
@@ -206,9 +199,9 @@ export function MenuItem({ onClick, title, detail, disabled }: { onClick: () => 
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="block w-full rounded-md px-3 py-2 text-left hover:bg-stone-800 disabled:opacity-40"
+      className="block min-h-11 w-full rounded-2xl px-4 py-2.5 text-left hover:bg-white/10 disabled:opacity-40"
     >
-      <div className="text-sm font-medium">{title}</div>
+      <div className="text-[15px] font-medium">{title}</div>
       {detail && <div className="text-xs text-stone-400">{detail}</div>}
     </button>
   )
@@ -234,10 +227,10 @@ export function Button({
   'aria-label'?: string
 }) {
   const styles = {
-    default: 'border border-stone-700 bg-stone-800 text-stone-100 hover:bg-stone-700',
+    default: 'border border-white/10 bg-white/10 text-stone-100 hover:bg-white/20',
     primary: 'bg-amber-500 text-stone-950 hover:bg-amber-400',
-    danger: 'border border-rose-800 bg-rose-950 text-rose-200 hover:bg-rose-900',
-    ghost: 'text-stone-300 hover:bg-stone-800',
+    danger: 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30',
+    ghost: 'text-stone-200 hover:bg-white/10',
   }[variant]
   return (
     <button
@@ -246,7 +239,7 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40 ${styles} ${className}`}
+      className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold whitespace-nowrap transition disabled:cursor-not-allowed disabled:opacity-40 ${styles} ${className}`}
     >
       {children}
     </button>

@@ -114,7 +114,7 @@ export function RoutePanel({ route, selected, apply }: Props) {
           options={ANGLE_PRESETS}
         />
 
-        <div className="rounded-md border border-stone-800 bg-stone-950/60 p-2.5 text-xs text-stone-400">
+        <div className="rounded-2xl bg-white/5 px-3.5 py-3 text-xs leading-relaxed text-stone-300">
           Photo covers ≈ <b className="text-stone-200">{widthM.toFixed(2)} × {heightM.toFixed(2)} m</b> of wall ({SCALE_LABELS[route.wall.scaleSource]}).
           <br />
           {(route.wall.metersPerPixel * 1000).toFixed(2)} mm per image pixel

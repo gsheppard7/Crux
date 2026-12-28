@@ -141,6 +141,7 @@ describe('changing the climb while a photo is being read', () => {
   it('asks before replacing the photo under a hold added meanwhile', async () => {
     render(<App initialRoute={emptyClimb} />)
     choosePhoto('new.jpg')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     fireEvent.click(screen.getByRole('button', { name: '+ Circle' }))
     const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
     fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })

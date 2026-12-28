@@ -16,10 +16,10 @@ export function IssuesPanel({ issues, onSelect }: { issues: RouteIssue[]; onSele
       ) : (
         <ul className="space-y-1.5 text-sm" aria-label="Route checks">
           {issues.map((issue, i) => (
-            <li key={i} className={`flex gap-2 ${COLOR[issue.level]}`}>
+            <li key={i} className={`flex items-center gap-2 ${COLOR[issue.level]}`}>
               <span aria-hidden>{ICON[issue.level]}</span>
               {issue.holdId ? (
-                <button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => onSelect(issue.holdId!)}>
+                <button type="button" className="min-h-11 flex-1 rounded-2xl bg-white/5 px-3 py-2 text-left hover:bg-white/10" onClick={() => onSelect(issue.holdId!)}>
                   {issue.message}
                 </button>
               ) : (

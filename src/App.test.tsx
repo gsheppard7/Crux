@@ -9,6 +9,19 @@ import { fitView, normalizedToScreen, viewTransform } from './model/coords'
 import { stubMediaQueries } from './test/media'
 
 const sample = () => sampleRoutes[0].load()
+const openEdit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+const closeEdit = () => fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+
+/** What the clean view must not offer. */
+function expectNoManualControls() {
+  for (const name of ['Run detection', '+ Circle', 'Outline', 'Clear holds', 'Set floor']) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+  }
+  expect(screen.queryByRole('list', { name: 'Hold list' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('list', { name: 'Route checks' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument()
+  expect(screen.getByTestId('manual-editor')).not.toBeVisible()
+}
 
 function holdRows() {
   return within(screen.getByRole('list', { name: 'Hold list' })).getAllByRole('button', { name: /^(?!Toggle)/ })
@@ -25,6 +38,7 @@ describe('App', () => {
   it('selects a hold, edits roles, and undoes', async () => {
     const user = userEvent.setup()
     render(<App initialRoute={sample} />)
+    openEdit()
     const first = holdRows()[0]
     await user.click(first)
     const startBtn = screen.getByRole('button', { name: /Start$/, pressed: false })
@@ -37,6 +51,7 @@ describe('App', () => {
   it('adds a hold with the Add tool and deletes it with the keyboard', async () => {
     const user = userEvent.setup()
     render(<App initialRoute={sample} />)
+    openEdit()
     await user.click(screen.getByRole('button', { name: '+ Circle' }))
     const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
     fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
@@ -49,6 +64,7 @@ describe('App', () => {
 
   it('discards an unfinished outline when the tool changes', () => {
     render(<App initialRoute={sample} />)
+    openEdit()
     fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
     const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
     fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
@@ -62,6 +78,7 @@ describe('App', () => {
     const route = sample()
     const hold = route.holds[2]
     render(<App initialRoute={() => route} />)
+    openEdit()
     // jsdom has no layout, so the canvas uses its 800×600 fallback size.
     const t = viewTransform({ width: 800, height: 600 }, route.image, fitView(route.image))
     const start = normalizedToScreen(t, route.image, hold)
@@ -104,7 +121,8 @@ describe('App', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
     render(<App initialRoute={sample} />)
-    const angle = screen.getByLabelText('Wall angle degrees')
+    openEdit()
+    const angle =screen.getByLabelText('Wall angle degrees')
     await user.clear(angle)
     await user.type(angle, '35')
     await user.click(screen.getByRole('button', { name: /Export JSON/ }))
@@ -142,6 +160,7 @@ describe('App', () => {
   it('autosaves a draft and restores it on reload', async () => {
     vi.useFakeTimers()
     const { unmount } = render(<App initialRoute={sample} />)
+    openEdit()
     fireEvent.click(holdRows()[0])
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await act(async () => {
@@ -156,10 +175,60 @@ describe('App', () => {
 
   it('shows no phone controls on desktop', () => {
     render(<App initialRoute={sample} />)
-    expect(screen.queryByRole('navigation', { name: 'Steps' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: 'Studio controls' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Hide panel' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import JSON' })).toBeVisible()
     expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
+    openEdit()
     expect(screen.getByRole('button', { name: 'Run detection' })).toBeVisible()
+  })
+
+  it('opens to a clean, read-only view on desktop', () => {
+    const route = sample()
+    render(<App initialRoute={() => route} />)
+    expectNoManualControls()
+    expect(screen.getByText(/^\d+ holds on route$/)).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
+
+    // Neither pressing a hold nor double-clicking the photo changes anything.
+    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
+    fireEvent.pointerDown(screen.getByTestId(`hold-${route.holds[0].id}`).querySelector('circle')!, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+    fireEvent.pointerUp(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+    fireEvent.doubleClick(canvas, { clientX: 400, clientY: 300 })
+    expect(screen.queryByTestId('resize-handle')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeDisabled()
+  })
+
+  it('ignores edit shortcuts outside Edit mode', () => {
+    render(<App initialRoute={sample} />)
+    openEdit()
+    fireEvent.click(holdRows()[0])
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
+    fireEvent.click(holdRows()[0])
+    closeEdit()
+
+    for (const key of ['Delete', 'Backspace', 'a', 'o', 's', 'f', 'r', ']', 'ArrowUp', '?']) fireEvent.keyDown(window, { key })
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(window, { key: 'v', ctrlKey: true })
+    expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    openEdit()
+    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
+  })
+
+  it('scrolls the panel content but not the Edit and Done button', () => {
+    render(<App initialRoute={sample} />)
+    const scroller = screen.getByTestId('inspector-scroll')
+    expect(scroller).toHaveClass('inspector')
+    expect(scroller).toContainElement(screen.getByRole('button', { name: /Find beta/ }))
+    expect(scroller).not.toContainElement(screen.getByRole('button', { name: 'Edit' }))
+    openEdit()
+    expect(scroller).toContainElement(screen.getByRole('list', { name: 'Hold list' }))
+    expect(scroller).not.toContainElement(screen.getByRole('button', { name: 'Done' }))
   })
 })
 
@@ -167,21 +236,31 @@ describe('App on a phone', () => {
   beforeEach(() => stubMediaQueries(['max-width', 'coarse']))
   afterEach(() => stubMediaQueries(null))
 
-  const goTo = (step: RegExp) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Steps' })).getByRole('button', { name: step }))
-
-  it('shows one step at a time', () => {
+  it('shows either the clean view or the editor', () => {
     render(<App initialRoute={sample} />)
     expect(screen.getByRole('button', { name: 'Choose another photo' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: /Find beta/ })).not.toBeInTheDocument()
-
-    goTo(/Edit/)
-    expect(screen.getByRole('list', { name: 'Hold list' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Choose another photo' })).not.toBeInTheDocument()
-
-    goTo(/Beta/)
     expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
+    expectNoManualControls()
     // Touches during playback must not edit the route.
     expect(screen.queryByRole('toolbar', { name: 'Photo tools' })).not.toBeInTheDocument()
+
+    openEdit()
+    expect(screen.getByRole('toolbar', { name: 'Photo tools' })).toBeVisible()
+    expect(screen.getByRole('list', { name: 'Hold list' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Choose another photo' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Find beta/ })).not.toBeInTheDocument()
+  })
+
+  it('keeps edits when Done returns to the clean view', () => {
+    render(<App initialRoute={sample} />)
+    openEdit()
+    fireEvent.click(holdRows()[0])
+    fireEvent.click(screen.getByRole('button', { name: /^Delete hold/ }))
+    closeEdit()
+    expectNoManualControls()
+    expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
+    openEdit()
+    expect(screen.getByText(/Holds \(11\)/)).toBeVisible()
   })
 
   it('keeps secondary actions in the overflow menu', () => {
@@ -201,7 +280,7 @@ describe('App on a phone', () => {
   it('selects a hold, deletes it on the photo, and undoes', () => {
     const route = sample()
     render(<App initialRoute={() => route} />)
-    goTo(/Edit/)
+    openEdit()
     fireEvent.click(holdRows()[0])
     fireEvent.click(screen.getByRole('button', { name: /^Delete hold/ }))
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()

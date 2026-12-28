@@ -78,7 +78,7 @@ export function ClimberModal({
                 type="button"
                 title={p.label}
                 onClick={() => setColor(p.color)}
-                className={`h-8 w-8 rounded-full ring-2 ring-offset-2 ring-offset-stone-900 ${color.toLowerCase() === p.color.toLowerCase() ? 'ring-amber-400' : 'ring-transparent'}`}
+                className={`h-11 w-11 rounded-full ring-2 ring-offset-2 ring-offset-stone-900 ${color.toLowerCase() === p.color.toLowerCase() ? 'ring-amber-400' : 'ring-transparent'}`}
                 style={{ backgroundColor: p.color }}
                 aria-label={p.label}
               />
@@ -186,8 +186,8 @@ export function ClimberModal({
         </Field>
       ))}
 
-      <div className="rounded-lg border border-stone-800 bg-stone-950/60 p-3 text-[11px] text-stone-400">
-        <div className="mb-1 font-semibold tracking-wider text-stone-500 uppercase">Derived</div>
+      <div className="rounded-3xl bg-white/5 p-4 text-xs text-stone-400">
+        <div className="mb-2 text-sm font-semibold text-white">Derived</div>
         <div className="grid grid-cols-2 gap-x-3 gap-y-1">
           <span>Standing reach</span>
           <span className="text-right text-stone-200">{dims.standingReach.toFixed(2)} m</span>

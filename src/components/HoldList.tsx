@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { Route } from '../model/schema'
 import { holdRole, holdsByHeight, toggleFinish, toggleStart } from '../model/route'
 import type { CommitOptions } from '../state/useRouteEditor'
@@ -16,16 +16,8 @@ type Filter = 'all' | 'route' | 'off'
 
 export function HoldList({ route, selectedId, onSelect, apply }: Props) {
   const [filter, setFilter] = useState<Filter>('all')
-  const listRef = useRef<HTMLUListElement>(null)
   const holds = holdsByHeight(route).filter((h) => (filter === 'all' ? true : filter === 'route' ? h.inRoute : !h.inRoute))
   const inRoute = route.holds.filter((h) => h.inRoute).length
-
-  useEffect(() => {
-    if (!selectedId) return
-    const rows = listRef.current?.querySelectorAll<HTMLElement>('[data-hold-row]') ?? []
-    const el = Array.from(rows).find((row) => row.dataset.holdRow === selectedId)
-    el?.scrollIntoView?.({ block: 'nearest' })
-  }, [selectedId])
 
   return (
     <Section
@@ -45,14 +37,15 @@ export function HoldList({ route, selectedId, onSelect, apply }: Props) {
       {holds.length === 0 ? (
         <p className="text-sm text-stone-500">No holds{filter !== 'all' ? ' match this filter' : ''}.</p>
       ) : (
-        <ul ref={listRef} className="max-h-72 space-y-0.5 overflow-y-auto pr-1" aria-label="Hold list">
+        // No scroller of its own: the inspector around it scrolls.
+        <ul className="space-y-1" aria-label="Hold list">
           {holds.map((h) => {
             const role = holdRole(route, h)
             const selected = h.id === selectedId
             const isStart = route.startHoldIds.includes(h.id)
             const isFinish = route.finishHoldIds.includes(h.id)
             return (
-              <li key={h.id} data-hold-row={h.id}>
+              <li key={h.id}>
                 <div
                   role="button"
                   tabIndex={0}
@@ -61,8 +54,8 @@ export function HoldList({ route, selectedId, onSelect, apply }: Props) {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') onSelect(h.id)
                   }}
-                  className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
-                    selected ? 'bg-amber-500/15 ring-1 ring-amber-500/60' : 'hover:bg-stone-800'
+                  className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl py-0.5 pr-0.5 pl-3 text-sm transition ${
+                    selected ? 'bg-amber-500/15 ring-1 ring-amber-500/60' : 'bg-white/5 hover:bg-white/10'
                   }`}
                 >
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ROLE_COLORS[role] }} />
@@ -120,7 +113,7 @@ function QuickToggle({
         e.stopPropagation()
         onClick()
       }}
-      className="h-6 w-6 shrink-0 rounded text-xs font-bold transition"
+      className="h-11 w-11 shrink-0 rounded-full text-sm font-bold transition"
       style={active ? { background: color, color: '#0c0a09' } : { border: '1px solid #44403c', color: '#78716c' }}
     >
       {label}

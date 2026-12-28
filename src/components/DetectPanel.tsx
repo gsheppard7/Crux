@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { DetectionResult, RouteProposal } from '../contracts/detection'
 import type { Hold, Route } from '../model/schema'
 import { classicalDetector } from '../integration/classicalDetector'
@@ -89,6 +89,8 @@ export function DetectPanel({
   const [sensitivity, setSensitivity] = useState(0.55)
   const [includeOther, setIncludeOther] = useState(false)
   const [replaceModel, setReplaceModel] = useState(true)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const advancedId = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [lastRun, setLastRun] = useState<Run | null>(null)
@@ -150,7 +152,7 @@ export function DetectPanel({
   const filtered = sampledColor !== null || named !== null
 
   return (
-    <Section title="Auto-detect">
+    <Section title="Detect again">
       <Field label="Route color (optional)">
         {() => (
           <div className="space-y-2">
@@ -163,7 +165,7 @@ export function DetectPanel({
                   onClearSample()
                   setNamed(null)
                 }}
-                className={`h-7 rounded-md border-2 px-2 text-xs font-medium transition ${
+                className={`h-11 rounded-full border-2 px-4 text-sm font-medium transition ${
                   filtered ? 'border-stone-700 hover:border-stone-500' : 'border-amber-400 ring-1 ring-amber-400/40'
                 }`}
               >
@@ -183,7 +185,7 @@ export function DetectPanel({
                       onClearSample()
                       setNamed(c.name)
                     }}
-                    className={`h-7 w-7 rounded-md border-2 transition ${
+                    className={`h-11 w-11 rounded-full border-2 transition ${
                       selected ? 'border-amber-400 ring-1 ring-amber-400/40' : 'border-stone-700 hover:border-stone-500'
                     }`}
                     style={{ backgroundColor: c.hex }}
@@ -223,33 +225,48 @@ export function DetectPanel({
         )}
       </Field>
 
-      <Field label={`Sensitivity: ${sensitivity.toFixed(2)}`} hint="Higher finds more holds (and more noise).">
-        {(id) => (
-          <input
-            id={id}
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={sensitivity}
-            onChange={(e) => setSensitivity(Number(e.target.value))}
-            className="w-full accent-amber-500"
+      <div className="rounded-3xl bg-white/5 px-4">
+        <button
+          type="button"
+          aria-expanded={advancedOpen}
+          aria-controls={advancedId}
+          onClick={() => setAdvancedOpen(!advancedOpen)}
+          className="flex min-h-11 w-full items-center justify-between text-left text-sm font-medium text-stone-200"
+        >
+          Advanced settings
+          <span aria-hidden="true" className={`text-xs text-stone-400 transition ${advancedOpen ? 'rotate-90' : ''}`}>
+            ▸
+          </span>
+        </button>
+        <div id={advancedId} hidden={!advancedOpen} className="space-y-2 pb-3">
+          <Field label={`Sensitivity: ${sensitivity.toFixed(2)}`} hint="Higher finds more holds (and more noise).">
+            {(id) => (
+              <input
+                id={id}
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={sensitivity}
+                onChange={(e) => setSensitivity(Number(e.target.value))}
+                className="min-h-11 w-full accent-amber-500"
+              />
+            )}
+          </Field>
+          <Toggle
+            checked={includeOther}
+            onChange={setIncludeOther}
+            label="Include holds outside the route"
+            title="Keep the other detected holds as off-route annotations"
           />
-        )}
-      </Field>
-
-      <Toggle
-        checked={includeOther}
-        onChange={setIncludeOther}
-        label="Include holds outside the route"
-        title="Keep the other detected holds as off-route annotations"
-      />
-      <Toggle
-        checked={replaceModel}
-        onChange={setReplaceModel}
-        label="Replace previous auto holds"
-        title="Remove uncorrected auto-detected holds before applying"
-      />
+          <Toggle
+            checked={replaceModel}
+            onChange={setReplaceModel}
+            label="Replace previous auto holds"
+            title="Remove uncorrected auto-detected holds before applying"
+          />
+        </div>
+      </div>
 
       <Button variant="primary" disabled={!canRun} onClick={() => void detect()} className="w-full">
         {busy ? 'Detecting…' : 'Run detection'}
@@ -265,7 +282,7 @@ export function DetectPanel({
                   <button
                     type="button"
                     onClick={() => choose(run, i)}
-                    className="flex w-full items-center gap-2.5 rounded-md border border-stone-700 px-2.5 py-2 text-left hover:border-amber-500"
+                    className="flex min-h-11 w-full items-center gap-3 rounded-2xl border border-white/10 bg-white/5 px-3 py-2.5 text-left hover:border-amber-500"
                   >
                     <span
                       aria-hidden="true"

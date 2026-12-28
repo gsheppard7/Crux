@@ -49,10 +49,11 @@ import { DetectPanel, type DetectionMeta } from './components/DetectPanel'
 import { AvatarOverlay } from './components/AvatarOverlay'
 import { Modal } from './components/Modal'
 import { Button, MenuItem } from './components/form'
-import { PhoneHeader, StepBar, type PhoneStep } from './components/PhoneShell'
-import { usePhotoScan } from './integration/usePhotoScan'
+import { EditToggle, PhoneHeader, StepBar } from './components/PhoneShell'
+import { usePhotoScan, type ScanStatus } from './integration/usePhotoScan'
 import { loadAvatarColor, saveAvatarColor } from './ui/avatarTheme'
 import { PHONE_QUERY, useMediaQuery } from './ui/useMediaQuery'
+import './components/studio.css'
 
 type Toast = { message: string; tone: 'ok' | 'warn' | 'error' }
 
@@ -79,6 +80,24 @@ const looksUntouched = (r: Route) =>
   r.wall.floorV === null
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
+
+/** The headline and short status of the clean view. */
+function studioStatus(route: Route, scan: ScanStatus, problems: number): { title: string; detail: string } {
+  if (scan === 'scanning') return { title: 'Finding holds…', detail: 'Looking for the route in your photo.' }
+  if (scan === 'none') return { title: 'No route found', detail: 'Tap Edit to choose a color or add holds.' }
+  if (scan === 'failed') return { title: 'Scan failed', detail: 'Couldn’t scan this photo. Tap Edit to try again or add holds.' }
+  if (route.holds.length === 0) {
+    return route.image.dataUrl
+      ? { title: 'No holds yet', detail: 'Tap Edit to detect or add holds.' }
+      : { title: 'Start a climb', detail: 'Choose a wall photo to find its holds automatically.' }
+  }
+  const count = route.holds.filter((h) => h.inRoute).length
+  const title = `${count} hold${count === 1 ? '' : 's'} on route`
+  if (!route.image.dataUrl) return { title, detail: 'The wall photo is missing. Choose it to see the holds in place.' }
+  if (scan === 'choices') return { title, detail: 'Best match selected. Tap Edit to change routes.' }
+  if (problems > 0) return { title, detail: `${problems} thing${problems === 1 ? '' : 's'} to check before finding beta. Tap Edit.` }
+  return { title, detail: 'Check the marked holds. Tap Edit to fix any mistakes.' }
+}
 
 /** The route with this climber and avatar color, keeping its plan. */
 const sessionWith = (r: Route, climber: ClimberProfile, avatarColor: string): Route =>
@@ -123,11 +142,12 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
   const phone = useMediaQuery(PHONE_QUERY)
-  const guided = phone || !!onPost
-  const [step, setStep] = useState<PhoneStep>('photo')
+  /** The manual editor is open. Otherwise the photo is read-only and the editing panels are hidden. */
+  const [editing, setEditing] = useState(false)
+  /** Only phones can hide the panel. */
   const [panelOpen, setPanelOpen] = useState(true)
   const [playbackSlot, setPlaybackSlot] = useState<HTMLDivElement | null>(null)
-  const panelRef = useRef<HTMLElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
   /** A photo waiting for the user to choose how to use it, and the climb it was chosen for. */
   const [photoChoice, setPhotoChoice] = useState<{ image: RouteImage; routeId: string } | null>(null)
   const pendingImage = photoChoice?.routeId === route.id ? photoChoice.image : null
@@ -410,12 +430,26 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       apply((r) => (r.id === source.routeId && r.image.dataUrl === source.photo ? mergeDetected(r, found, replaceModelHolds) : r), {
         ifRevision: source.revision,
       })
-      setToast({ message: `Detected ${holds.length} hold${holds.length === 1 ? '' : 's'} — adjust as needed`, tone: 'ok' })
+      setToast({ message: `Detected ${holds.length} hold${holds.length === 1 ? '' : 's'}`, tone: 'ok' })
     },
     [apply],
   )
 
-  const {scan,notice} = usePhotoScan(route,revision,applyDetected)
+  const { scan, status: scanStatus } = usePhotoScan(route, revision, applyDetected)
+
+  const openEditor = () => {
+    setEditing(true)
+    setPanelOpen(true)
+  }
+  /** Every edit is already applied, so this only puts the tools away. */
+  const closeEditor = useCallback(() => {
+    setEditing(false)
+    setPanelOpen(true)
+    setPickMode(false)
+    setTool('select')
+    setSelectedId(null)
+  }, [])
+
   const photoReads = useRef(0)
   const handleImageFile = useCallback(
     async (file: File) => {
@@ -436,9 +470,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
               ? { ...replaceImage(r, image, false), name: r.name === 'Untitled route' ? baseName(file.name) : r.name }
               : r,
           )
-          scan(image)
-          setStep('photo')
-          setPanelOpen(true)
+          scan(image, routeId)
+          closeEditor()
           setToast({ message: `Loaded photo ${image.width}×${image.height}`, tone: 'ok' })
         } else {
           setPhotoChoice({ image, routeId })
@@ -447,7 +480,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         if (read === photoReads.current) setToast({ message: (e as Error).message, tone: 'error' })
       }
     },
-    [apply,scan],
+    [apply, scan, closeEditor],
   )
 
   const handleJsonFile = useCallback(
@@ -487,7 +520,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     setToast({ message: `Export started: ${routeFileName(route)}${embedImage ? '' : ' (without photo)'}`, tone: 'ok' })
   }
 
-  // Keyboard shortcuts.
+  // Keyboard shortcuts. They all belong to the editor, so they do nothing outside it.
   const latest = useRef({ selectedId, route, tool })
   const clipboardId = useRef<string | null>(null)
   useEffect(() => {
@@ -495,7 +528,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!active || (guided && step !== 'holds') || isTypingTarget(e.target)) return
+      if (!active || !editing || isTypingTarget(e.target)) return
       const mod = e.metaKey || e.ctrlKey
       const { selectedId, route, tool } = latest.current
       const sel = getHold(route, selectedId)
@@ -605,22 +638,12 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [active,guided,step,apply, stepHistory, setView])
+  }, [active, editing, apply, stepHistory, setView])
 
-  // The hold list scrolls its selected row into view. On a phone that would hide the inspector above it.
+  // The selected hold's controls come first in the panel, so show them after a new selection.
   useEffect(() => {
-    if (phone && panelRef.current) panelRef.current.scrollTop = 0
-  }, [phone, step, selectedId])
-
-  const goToStep = (next: PhoneStep) => {
-    setStep(next)
-    setPanelOpen(true)
-    setPickMode(false)
-    if (next !== 'holds') {setTool('select');setSelectedId(null)}
-    if(next === 'holds') scan(null)
-  }
-  /** Phones show one step's panels at a time. They stay mounted, so nothing entered is lost. */
-  const hiddenUnless = (s: PhoneStep) => guided && step !== s
+    if (panelRef.current) panelRef.current.scrollTop = 0
+  }, [editing, selectedId])
 
   const clearAllHolds = () => {
     apply(clearHolds)
@@ -629,9 +652,24 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   }
 
   const mismatch = pendingImage ? aspectRatioMismatch(route.image, pendingImage) : 0
+  const hasPhoto = Boolean(route.image.dataUrl)
+  const hasHolds = route.holds.length > 0
+  const status = studioStatus(route, scanStatus, issues.filter((i) => i.level !== 'info').length)
+  const toggle = {
+    editing,
+    onEdit: openEditor,
+    onDone: closeEditor,
+    needsEdit: scanStatus === 'none' || scanStatus === 'failed',
+  }
+  const postButton = onPost && !editing && (
+    <button type="button" className="studio-post" disabled={!hasPhoto} onClick={() => onPost(routeForSave)}>
+      Post
+    </button>
+  )
   return (
+    // Inside the social app, the space around it ends above the tab bar, which handles the bottom inset.
     <div
-      className={`safe-x flex flex-col overflow-hidden bg-stone-950 text-stone-100 ${onPost ? 'studio h-full' : 'h-dvh'}`}
+      className={`studio safe-x text-stone-100 ${phone ? 'studio-phone' : ''} ${onPost ? 'h-full' : 'safe-bottom h-dvh'}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault()
@@ -654,7 +692,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
             { title: 'Import JSON', onClick: () => jsonInput.current?.click() },
             { title: 'Export with photo', disabled: !route.image.dataUrl, onClick: () => exportRoute(true) },
             { title: 'Export without photo', onClick: () => exportRoute(false) },
-            { title: 'Clear holds', disabled: route.holds.length === 0, onClick: clearAllHolds },
+            ...(editing ? [{ title: 'Clear holds', disabled: !hasHolds, onClick: clearAllHolds }] : []),
             { title: 'Help', detail: 'Gestures and shortcuts', onClick: () => setHelpOpen(true) },
           ]}
         />
@@ -663,7 +701,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         <div className="border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">Autosave failed. Export from the ⋯ menu to keep your work.</div>
       )}
       {/* Desktop toolbar. It stays mounted on phones because it also holds the file inputs. */}
-      <header hidden={phone} className="safe-header flex flex-wrap items-center gap-2 border-b border-stone-800 bg-stone-900 px-3 pb-2">
+      <header hidden={phone} className="safe-header flex flex-wrap items-center gap-2 border-b border-white/10 px-4 pb-2">
         <div className="mr-2 flex items-center gap-2">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
           <div className="leading-tight">
@@ -677,7 +715,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
 
         <select
           aria-label="Load sample route"
-          className="rounded-md border border-stone-700 bg-stone-800 px-2 py-1.5 text-sm"
+          className="min-h-11 rounded-full border border-white/10 bg-stone-800 px-4 text-sm"
           value=""
           onChange={(e) => {
             const sample = sampleRoutes.find((s) => s.id === e.target.value)
@@ -700,8 +738,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         <Button onClick={() => void saveClimbNow()} title="Save route, photo, climber, avatar color, and beta to this browser’s library">
           Save climb
         </Button>
-        <Button variant="primary" onClick={() => imageInput.current?.click()} title="Upload a wall photo (or drop one anywhere)">
-          {route.image.dataUrl ? 'Upload photo' : 'Attach photo'}
+        <Button onClick={() => imageInput.current?.click()} title="Upload a wall photo (or drop one anywhere)">
+          {hasPhoto ? 'Upload photo' : 'Attach photo'}
         </Button>
         <Button onClick={() => jsonInput.current?.click()} title="Open a .crux.json route file">
           Import JSON
@@ -711,7 +749,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
             Export JSON ▾
           </Button>
           {exportOpen && (
-            <div className="absolute top-full left-0 z-40 mt-1 w-64 rounded-lg border border-stone-700 bg-stone-900 p-1 shadow-xl">
+            <div className="absolute top-full left-0 z-40 mt-2 w-72 rounded-3xl border border-white/10 bg-stone-900/90 p-2 shadow-2xl backdrop-blur-2xl">
               <MenuItem onClick={() => exportRoute(true)} title="With photo" detail="Portable single file; larger." disabled={!route.image.dataUrl} />
               <MenuItem onClick={() => exportRoute(false)} title="Without photo" detail="Small file; re-attach the photo after import." />
             </div>
@@ -729,14 +767,11 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         <Button variant="ghost" onClick={() => stepHistory('redo')} disabled={!editor.canRedo} title="Redo (⇧⌘Z)">
           ↷ Redo
         </Button>
-        <Button
-          variant="ghost"
-          disabled={route.holds.length === 0}
-          onClick={clearAllHolds}
-          title="Remove all holds from this route (undoable)"
-        >
-          Clear holds
-        </Button>
+        {editing && (
+          <Button variant="ghost" disabled={!hasHolds} onClick={clearAllHolds} title="Remove all holds from this route (undoable)">
+            Clear holds
+          </Button>
+        )}
 
         <div className="ml-auto flex items-center gap-2">
           <span className={`text-xs text-stone-500 ${editor.draftStatus === 'failed' ? '' : 'hidden md:inline'}`} title="Drafts are stored in this browser's localStorage">
@@ -748,7 +783,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                   ? 'Autosave failed — export to keep your work'
                   : ''}
           </span>
-          <Button variant="ghost" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts (?)">
+          <Button variant="ghost" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts (? while editing)">
             ?
           </Button>
         </div>
@@ -807,8 +842,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         </div>
       ))}
 
-      <div className={`flex min-h-0 flex-1 overflow-hidden ${phone ? 'flex-col landscape:flex-row' : ''}`}>
-        <main className={`flex min-h-0 min-w-0 flex-1 ${phone ? 'flex-col' : ''}`}>
+      <div className="studio-body">
+        <main className="studio-stage">
             <div className="relative min-h-0 min-w-0 flex-1">
               <EditorCanvas
                 route={route}
@@ -820,8 +855,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                 onViewChange={setView}
                 apply={apply}
                 cancelEdit={editor.cancelEdit}
-                compact={phone || (guided && step !== 'holds')}
-                readOnly={guided && step !== 'holds'}
+                compact={phone || !editing}
+                readOnly={!editing}
                 pickMode={pickMode}
                 onPickColor={(rgb) => {
                   setSampledColor(rgb)
@@ -829,7 +864,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                   setToast({ message: 'Sampled hold color from photo', tone: 'ok' })
                 }}
                 overlay={
-                  playback.beta && playback.ctx && !hiddenUnless('beta')
+                  playback.beta && playback.ctx && !editing
                     ? (t, image) => (
                         <AvatarOverlay
                           beta={playback.beta!}
@@ -843,24 +878,28 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                     : undefined
                 }
               />
+              {!hasPhoto && !hasHolds && !editing && <div className="studio-empty" aria-hidden="true" />}
+              {scanStatus === 'scanning' && <div className="studio-scan" data-testid="scan-veil" aria-hidden="true" />}
             </div>
-          {phone && (
-            <div ref={setPlaybackSlot} hidden={step !== 'beta'} data-testid="playback-slot" className="shrink-0 border-t border-stone-800 bg-stone-900 px-3 py-1 empty:hidden" />
-          )}
+          {phone && <div ref={setPlaybackSlot} hidden={editing} data-testid="playback-slot" className="studio-playback" />}
         </main>
 
-        <aside
-          ref={panelRef}
-          tabIndex={0}
-          hidden={phone && !panelOpen}
-          className={`inspector min-h-0 shrink-0 overflow-y-auto border-stone-800 bg-stone-900/60 ${
-            phone
-              ? `overscroll-contain border-t landscape:h-auto landscape:w-80 landscape:border-t-0 landscape:border-l ${step === 'beta' ? 'h-[24dvh]' : 'h-[34dvh]'}`
-              : 'safe-bottom w-80 border-l xl:w-[360px]'
-          }`}
-          aria-label="Inspector"
-        >
-          <div hidden={hiddenUnless('beta')}>
+        <aside hidden={phone && !panelOpen} className="studio-panel" data-mode={editing ? 'edit' : 'view'} aria-label="Inspector">
+          <div ref={panelRef} tabIndex={0} role="group" aria-label="Inspector content" className="inspector" data-testid="inspector-scroll">
+          {/* The editing panels are hidden, not removed, so nothing entered in them is lost. */}
+          <div className="review" data-status={scanStatus} hidden={editing && scanStatus !== 'scanning'}>
+            <strong>{status.title}</strong>
+            <p role="status">{status.detail}</p>
+            {!editing && (phone || !hasPhoto) && (
+              <div>
+                <Button variant={hasPhoto || hasHolds ? 'default' : 'primary'} onClick={() => imageInput.current?.click()}>
+                  {hasPhoto ? 'Choose another photo' : 'Choose photo'}
+                </Button>
+                <Button onClick={() => setLibraryOpen(true)}>Open climbs</Button>
+              </div>
+            )}
+          </div>
+          <div hidden={editing || !hasHolds}>
             <BetaPanel
               // A session without a plan has an empty stamp. Gaining one must not reset the panel.
               key={`beta-${route.id}-${route.session?.stamp || 'new'}`}
@@ -875,17 +914,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
               controlsSlot={phone ? playbackSlot : null}
             />
           </div>
-          <div hidden={hiddenUnless('photo')}>
-            {guided && <div className="review">
-              <strong>{route.holds.length ? `${route.holds.filter(h=>h.inRoute).length} holds on route` : route.image.dataUrl ? 'Wall photo' : 'Start a climb'}</strong>
-              <p role="status">{notice || (route.holds.length ? 'Check the marked holds before finding beta.' : 'Choose a wall photo to detect holds automatically.')}</p>
-              <div>
-                <Button variant="primary" onClick={()=>imageInput.current?.click()}>{route.image.dataUrl ? 'Choose another photo' : 'Choose photo'}</Button>
-                <Button onClick={()=>setLibraryOpen(true)}>Open climbs</Button>
-              </div>
-            </div>}
-          </div>
-          <div hidden={hiddenUnless('holds')}>
+          <div hidden={!editing} data-testid="manual-editor">
+            <HoldInspector route={route} hold={selected} apply={apply} onSelect={setSelectedId} />
             <DetectPanel
               route={route}
               revision={editor.revision}
@@ -895,29 +925,31 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
               sampledColor={sampledColor}
               onClearSample={() => setSampledColor(null)}
             />
-          </div>
-          <div hidden={hiddenUnless('holds')}>
-            <HoldInspector route={route} hold={selected} apply={apply} onSelect={setSelectedId} />
             <HoldList route={route} selectedId={selected?.id ?? null} onSelect={setSelectedId} apply={apply} />
-          </div>
-          <div hidden={hiddenUnless('holds')}>
             <RoutePanel route={route} selected={selected} apply={apply} />
-          </div>
-          <div hidden={hiddenUnless('holds')}>
             <IssuesPanel issues={issues} onSelect={setSelectedId} />
           </div>
+          </div>
+          {!phone && (
+            <div className="studio-controls">
+              <EditToggle {...toggle} />
+              {postButton}
+            </div>
+          )}
         </aside>
       </div>
 
-      {guided && <div className="studio-controls">
-      <StepBar step={step} onStep={goToStep} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} />
-      {onPost && <button className="action" disabled={!route.image.dataUrl} onClick={()=>onPost(routeForSave)}>Post</button>}
-      </div>}
+      {phone && (
+        <div className="studio-controls">
+          <StepBar {...toggle} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} />
+          {postButton}
+        </div>
+      )}
 
       {toast && (
         <div
           role="status"
-          className={`pointer-events-none fixed z-50 rounded-lg border px-4 py-2 text-sm shadow-xl ${
+          className={`pointer-events-none absolute z-50 rounded-3xl border px-5 py-3 text-sm shadow-2xl ${
             phone ? 'safe-toast-phone inset-x-4' : 'safe-toast left-1/2 max-w-xl -translate-x-1/2'
           } ${
             toast.tone === 'error'
@@ -954,8 +986,11 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                 variant="primary"
                 onClick={() => {
                   // Closes this dialog too, unless the current climb cannot be left yet.
-                  const fresh=createEmptyRoute({image:pendingImage,name:baseName(pendingImage.name)})
-                  if(loadRoute(fresh,'New route started from photo')) {scan(pendingImage);setStep('photo');setPanelOpen(true)}
+                  const fresh = createEmptyRoute({ image: pendingImage, name: baseName(pendingImage.name) })
+                  if (loadRoute(fresh, 'New route started from photo')) {
+                    scan(pendingImage, fresh.id)
+                    closeEditor()
+                  }
                 }}
               >
                 New route from photo
@@ -993,7 +1028,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
 
       {helpOpen && (
         <Modal title="Shortcuts & gestures" onClose={() => setHelpOpen(false)}>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+          <p>Tap Edit to use these. Pan, zoom and dropping a file always work.</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
             <Shortcut k="A / O / V">Circle hold / outline hold / select</Shortcut>
             <Shortcut k="Click">Add: place a circle. Outline: add a corner; Enter or click the first point to finish</Shortcut>
             <Shortcut k="⌘C / ⌘V">Copy the selected hold and paste a duplicate of its shape and size</Shortcut>
@@ -1009,7 +1045,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
             <Shortcut k="⌘Z / ⇧⌘Z">Undo / redo</Shortcut>
             <Shortcut k="Esc">Deselect</Shortcut>
           </dl>
-          <p className="text-stone-500">Drop a photo or a .crux.json file anywhere to open it. Use Find beta in the sidebar to simulate a sequence.</p>
+          <p className="text-stone-500">Drop a photo or a .crux.json file anywhere to open it. Tap Done, then Find beta, to simulate a sequence.</p>
         </Modal>
       )}
 

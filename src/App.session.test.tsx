@@ -112,8 +112,7 @@ describe('phone flow', () => {
   it('plays the beta beside the photo, saves and reopens', async () => {
     stubMediaQueries(['max-width', 'coarse'])
     render(<App initialRoute={() => ({ ...photoRoute('phone-flow'), name: 'Phone climb' })} />)
-    const steps = within(screen.getByRole('navigation', { name: 'Steps' }))
-    fireEvent.click(steps.getByRole('button', { name: /Beta/ }))
+    const steps = within(screen.getByRole('navigation', { name: 'Studio controls' }))
     fireEvent.click(screen.getByRole('button', { name: /Find beta/ }))
     expect(await screen.findByText(/Verdict/, undefined, { timeout: 5000 })).toBeInTheDocument()
 
@@ -135,7 +134,7 @@ describe('phone flow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     // jsdom never decodes images, so the save waits for the thumbnail to time out.
     expect(await screen.findByText(/Climb saved/, undefined, { timeout: 8000 })).toBeInTheDocument()
-    fireEvent.click(steps.getByRole('button', { name: /Photo/ }))
+    fireEvent.click(steps.getByRole('button', { name: 'Done' }))
     fireEvent.click(screen.getByRole('button', { name: 'Open climbs' }))
     const saved = await screen.findByRole('list', { name: 'Saved climbs' })
     const row = within(saved).getAllByRole('listitem').find((li) => li.textContent?.includes('Phone climb'))
@@ -466,6 +465,7 @@ describe('climbs without a photo or holds', () => {
     hideApp()
     await waitFor(async () => expect((await loadClimb(id)).holds).toHaveLength(1))
 
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
     const list = within(screen.getByRole('list', { name: 'Hold list' }))
     fireEvent.click(list.getAllByRole('button', { name: /^(?!Toggle)/ })[0])
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
