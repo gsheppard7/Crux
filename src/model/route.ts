@@ -101,6 +101,29 @@ function normalizeFacing(deg: number | null): number | null {
   return ((Math.round(deg) % 360) + 360) % 360
 }
 
+/**
+ * Fields a user corrects on a detected hold: position, size, shape, type,
+ * usage, and route membership. Changing one makes the hold the user's own, so
+ * re-detection keeps it.
+ */
+const CORRECTION_FIELDS = [
+  'u',
+  'v',
+  'radius',
+  'outline',
+  'facingDeg',
+  'depthCm',
+  'patches',
+  'type',
+  'allowHand',
+  'allowFoot',
+  'inRoute',
+] as const satisfies readonly (keyof Hold)[]
+
+function isCorrected(before: Hold, after: Hold): boolean {
+  return CORRECTION_FIELDS.some((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]))
+}
+
 export function updateHold(route: Route, id: string, patch: Partial<Omit<Hold, 'id'>>): Route {
   let changed = false
   const holds = route.holds.map((h) => {
@@ -120,20 +143,25 @@ export function updateHold(route: Route, id: string, patch: Partial<Omit<Hold, '
     }
     if (next.difficulty !== null) next.difficulty = clamp(Math.round(next.difficulty), 1, 5)
     if (next.depthCm !== null) next.depthCm = clamp(next.depthCm, 0, 200)
+    if (next.source === 'model' && isCorrected(h, next)) next.source = 'manual'
     return next
   })
   if (!changed) return route
   let next = { ...route, holds }
   const updated = getHold(next, id)
   // Leaving the route also drops start/finish membership.
-  if (updated && !updated.inRoute) {
-    next = {
-      ...next,
-      startHoldIds: next.startHoldIds.filter((x) => x !== id),
-      finishHoldIds: next.finishHoldIds.filter((x) => x !== id),
-    }
-  }
+  if (updated && !updated.inRoute) next = { ...next, ...endpointsWithout(next, id) }
   return next
+}
+
+/** Start and finish after the user took a hold out of the route, noting which of them that changed. */
+function endpointsWithout(route: Route, id: string): Pick<Route, 'startHoldIds' | 'finishHoldIds' | 'startEdited' | 'finishEdited'> {
+  return {
+    startHoldIds: route.startHoldIds.filter((x) => x !== id),
+    finishHoldIds: route.finishHoldIds.filter((x) => x !== id),
+    ...(route.startHoldIds.includes(id) && { startEdited: true }),
+    ...(route.finishHoldIds.includes(id) && { finishEdited: true }),
+  }
 }
 
 export function moveHold(route: Route, id: string, to: { u: number; v: number }): Route {
@@ -171,16 +199,25 @@ export function duplicateHold(
 
 export function removeHold(route: Route, id: string): Route {
   if (!getHold(route, id)) return route
-  return {
-    ...route,
-    holds: route.holds.filter((h) => h.id !== id),
-    startHoldIds: route.startHoldIds.filter((x) => x !== id),
-    finishHoldIds: route.finishHoldIds.filter((x) => x !== id),
-  }
+  return { ...route, holds: route.holds.filter((h) => h.id !== id), ...endpointsWithout(route, id) }
+}
+
+/** Remove every hold for a fresh start, so detection may suggest a start and finish again. */
+export function clearHolds(route: Route): Route {
+  const { startEdited: _start, finishEdited: _finish, ...rest } = route
+  return { ...rest, holds: [], startHoldIds: [], finishHoldIds: [] }
 }
 
 function toggleIn(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
+}
+
+/** Holds after the user toggled one as start or finish, which also confirms a detected hold. */
+function holdsAfterToggle(route: Route, hold: Hold, nowChosen: boolean): Hold[] {
+  const inRoute = hold.inRoute || nowChosen
+  const source = hold.source === 'model' ? 'manual' : hold.source
+  if (inRoute === hold.inRoute && source === hold.source) return route.holds
+  return route.holds.map((h) => (h.id === hold.id ? { ...h, inRoute, source } : h))
 }
 
 /** Toggling a hold into start/finish also puts it in the route. */
@@ -188,20 +225,14 @@ export function toggleStart(route: Route, id: string): Route {
   const hold = getHold(route, id)
   if (!hold) return route
   const startHoldIds = toggleIn(route.startHoldIds, id)
-  const holds = startHoldIds.includes(id) && !hold.inRoute
-    ? route.holds.map((h) => (h.id === id ? { ...h, inRoute: true } : h))
-    : route.holds
-  return { ...route, holds, startHoldIds }
+  return { ...route, holds: holdsAfterToggle(route, hold, startHoldIds.includes(id)), startHoldIds, startEdited: true }
 }
 
 export function toggleFinish(route: Route, id: string): Route {
   const hold = getHold(route, id)
   if (!hold) return route
   const finishHoldIds = toggleIn(route.finishHoldIds, id)
-  const holds = finishHoldIds.includes(id) && !hold.inRoute
-    ? route.holds.map((h) => (h.id === id ? { ...h, inRoute: true } : h))
-    : route.holds
-  return { ...route, holds, finishHoldIds }
+  return { ...route, holds: holdsAfterToggle(route, hold, finishHoldIds.includes(id)), finishHoldIds, finishEdited: true }
 }
 
 export function toggleInRoute(route: Route, id: string): Route {
@@ -218,20 +249,56 @@ export interface DetectedHolds {
 }
 
 /**
- * Add detected holds, optionally replacing earlier detected ones. Start and
- * finish keep their current holds when the detector suggests none, except
- * those that were just replaced.
+ * Whether two annotations are likely the same physical hold: centers close
+ * relative to the larger circle, and sizes comparable, so a small hold bolted
+ * onto a volume still counts as its own hold.
+ */
+function sameSpot(image: RouteImage, a: Hold, b: Hold): boolean {
+  const large = Math.max(a.radius, b.radius)
+  const small = Math.min(a.radius, b.radius)
+  // Radius is a fraction of the image width, so measure v in widths too.
+  const distance = Math.hypot(a.u - b.u, ((a.v - b.v) * image.height) / image.width)
+  return distance <= 0.8 * large && small * 3 >= large
+}
+
+/**
+ * Add detected holds, optionally replacing earlier detected ones. Holds the
+ * user placed or corrected always stay, and detections on top of them are
+ * skipped.
+ *
+ * Start and finish keep their current holds when the detector suggests none,
+ * except those that were just replaced. If the user already chose holds, a
+ * suggestion is only used where it re-finds a current choice. If the user
+ * edited the list, the choice is kept where its holds are found again, and an
+ * emptied list stays empty.
  */
 export function mergeDetected(route: Route, found: DetectedHolds, replacePrevious: boolean): Route {
   const kept = replacePrevious ? route.holds.filter((h) => h.source !== 'model') : route.holds
-  const holds = [...kept, ...found.holds]
+  const own = kept.filter((h) => h.source !== 'model')
+  const added = found.holds.filter((h) => !own.some((o) => sameSpot(route.image, h, o)))
+  const holds = [...kept, ...added]
   const ids = new Set(holds.map((h) => h.id))
-  const pick = (suggested: string[], current: string[]) => (suggested.length > 0 ? suggested : current).filter((id) => ids.has(id))
+  const pick = (suggestedIds: string[], currentIds: string[], edited = false): string[] => {
+    if (edited) {
+      const replaced = route.holds.filter((h) => currentIds.includes(h.id) && !ids.has(h.id))
+      const refound = replaced.flatMap((old) => added.find((h) => h.inRoute && sameSpot(route.image, h, old))?.id ?? [])
+      const choice = [...new Set([...currentIds.filter((id) => ids.has(id)), ...refound])]
+      // If every chosen hold is gone, for example on a route of another color, suggestions are better than nothing.
+      if (choice.length > 0 || currentIds.length === 0) return choice
+    }
+    const suggested = suggestedIds.filter((id) => ids.has(id))
+    if (suggested.length === 0) return currentIds.filter((id) => ids.has(id))
+    const chosen = currentIds.filter((id) => own.some((h) => h.id === id))
+    if (chosen.length === 0) return suggested
+    const current = route.holds.filter((h) => currentIds.includes(h.id))
+    const refound = added.filter((h) => suggested.includes(h.id) && current.some((c) => sameSpot(route.image, h, c)))
+    return [...chosen, ...refound.map((h) => h.id)]
+  }
   const next: Route = {
     ...route,
     holds,
-    startHoldIds: pick(found.startHoldIds, route.startHoldIds),
-    finishHoldIds: pick(found.finishHoldIds, route.finishHoldIds),
+    startHoldIds: pick(found.startHoldIds, route.startHoldIds, route.startEdited),
+    finishHoldIds: pick(found.finishHoldIds, route.finishHoldIds, route.finishEdited),
   }
   return found.floorV === null ? next : setWall(next, { floorV: found.floorV })
 }
@@ -265,13 +332,7 @@ export function replaceImage(route: Route, image: RouteImage, keepHolds: boolean
     const widthM = route.image.width * route.wall.metersPerPixel
     next.wall = { ...route.wall, metersPerPixel: widthM / image.width }
   }
-  if (!keepHolds) {
-    next.holds = []
-    next.startHoldIds = []
-    next.finishHoldIds = []
-    next.wall = { ...next.wall, floorV: null }
-  }
-  return next
+  return keepHolds ? next : { ...clearHolds(next), wall: { ...next.wall, floorV: null } }
 }
 
 export function aspectRatioMismatch(a: { width: number; height: number }, b: { width: number; height: number }): number {

@@ -112,6 +112,8 @@ export const RouteImageSchema = z.object({
   height: z.number().int().positive(),
   /** Embedded image as a data: URL, or null if the file was exported without it. */
   dataUrl: z.string().startsWith('data:image/').nullable(),
+  /** Which photo is missing, when `dataUrl` is null and it is known. See photo.ts. */
+  signature: z.string().optional(),
 })
 
 export const WallSchema = z.object({
@@ -142,6 +144,9 @@ export const RouteSchema = z.object({
   holds: z.array(HoldSchema),
   startHoldIds: z.array(z.string()),
   finishHoldIds: z.array(z.string()),
+  /** True once the user has changed the start holds, even to none. Detection then does not choose others. */
+  startEdited: z.boolean().optional(),
+  finishEdited: z.boolean().optional(),
   /** Saved climber, avatar color, and beta plan for this problem. */
   session: ClimbSessionSchema.nullable().default(null),
 })

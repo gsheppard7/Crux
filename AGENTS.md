@@ -16,7 +16,8 @@ The repository was audited on 2026-12-24. Results are in [docs/CURRENT_STATE.md]
 |---|---|
 | `npm ci` | Install (Node 20+) |
 | `npm run dev` | Dev server at http://localhost:5173 |
-| `npm run check` | Typecheck, lint, tests, build. Must pass before every commit |
+| `npm run check` | Typecheck, lint, tests, build, then print the measurement tables. Must pass before every commit |
+| `npm run measure` | Only the motion and synthetic detection tables |
 | `npx vitest run src/detect` | Run one folder's tests |
 
 ## File ownership

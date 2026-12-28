@@ -1,5 +1,5 @@
 import { ROUTE_FORMAT, ROUTE_SCHEMA_VERSION, type Hold, type Route } from '../model/schema'
-import { createHold } from '../model/route'
+import { createHold, createId } from '../model/route'
 import { renderWallSvg } from './wallArt'
 
 const W = 1200
@@ -176,4 +176,10 @@ export const sampleRoutes: SampleInfo[] = SAMPLES.map((def) => ({
   load: () => buildSample(def),
 }))
 
-export const loadDefaultSample = (): Route => sampleRoutes[0].load()
+/**
+ * A new climb made from a sample. `load` always returns the same ID, so saving
+ * its result would replace a copy the user already edited and saved.
+ */
+export const openSample = (sample: SampleInfo): Route => ({ ...sample.load(), id: createId('r') })
+
+export const loadDefaultSample = (): Route => openSample(sampleRoutes[0])

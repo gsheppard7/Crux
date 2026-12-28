@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addHold,
+  clearHolds,
   createEmptyRoute,
   createHold,
   holdRole,
@@ -178,5 +179,108 @@ describe('merging detected holds', () => {
     expect(next.startHoldIds).toEqual(['mine', 'old'])
     expect(next.finishHoldIds).toEqual(['new'])
     expect(next.wall.floorV).toBe(0.9)
+  })
+})
+
+describe('corrections survive re-detection', () => {
+  const at = (id: string, u: number, v: number, radius = 0.03) => createHold({ id, u, v, radius, source: 'model' })
+  const found = (holds: ReturnType<typeof createHold>[], startHoldIds: string[] = [], finishHoldIds: string[] = []) => ({
+    holds,
+    startHoldIds,
+    finishHoldIds,
+    floorV: null,
+  })
+  const outline = [
+    { u: 0.48, v: 0.48 },
+    { u: 0.52, v: 0.48 },
+    { u: 0.5, v: 0.52 },
+  ]
+
+  it.each<[string, (r: Route) => Route]>([
+    ['position', (r) => moveHold(r, 'a', { u: 0.51, v: 0.5 })],
+    ['size', (r) => updateHold(r, 'a', { radius: 0.04 })],
+    ['shape', (r) => updateHold(r, 'a', { outline })],
+    ['type', (r) => updateHold(r, 'a', { type: 'crimp' })],
+    ['usage', (r) => updateHold(r, 'a', { allowHand: false })],
+    ['route membership', (r) => toggleInRoute(r, 'a')],
+    ['start', (r) => toggleStart(r, 'a')],
+    ['finish', (r) => toggleFinish(r, 'a')],
+  ])('keeps a detected hold after the user edits its %s, without a duplicate', (_name, edit) => {
+    const edited = edit(routeWith(at('a', 0.5, 0.5), at('b', 0.2, 0.2)))
+    expect(edited.holds.map((h) => h.source)).toEqual(['manual', 'model'])
+    const next = mergeDetected(edited, found([at('a2', 0.502, 0.499), at('b2', 0.2, 0.2)]), true)
+    expect(next.holds.map((h) => h.id)).toEqual(['a', 'b2'])
+    expect(next.holds[0]).toEqual(edited.holds[0])
+  })
+
+  it('leaves the source alone when nothing was corrected', () => {
+    const r = routeWith(at('a', 0.5, 0.5), createHold({ id: 's', u: 0.1, v: 0.1, source: 'sample' }))
+    expect(updateHold(r, 'a', { radius: 0.03, note: 'polished' }).holds[0].source).toBe('model')
+    expect(moveHold(r, 'a', { u: 0.5, v: 0.5 }).holds[0].source).toBe('model')
+    expect(moveHold(r, 's', { u: 0.2, v: 0.2 }).holds[1].source).toBe('sample')
+  })
+
+  it('keeps nearby holds and small holds on a volume', () => {
+    const r = routeWith(createHold({ id: 'volume', u: 0.5, v: 0.5, radius: 0.15 }), createHold({ id: 'mine', u: 0.2, v: 0.2, radius: 0.03 }))
+    const next = mergeDetected(r, found([at('on-volume', 0.5, 0.5), at('beside', 0.25, 0.2)]), true)
+    expect(next.holds.map((h) => h.id)).toEqual(['volume', 'mine', 'on-volume', 'beside'])
+  })
+
+  it('keeps manual start and finish choices over new suggestions', () => {
+    let r = routeWith(at('wrong', 0.2, 0.9), at('right', 0.5, 0.9), at('top', 0.5, 0.1))
+    r = { ...r, startHoldIds: ['wrong'] }
+    r = toggleFinish(toggleStart(toggleStart(r, 'wrong'), 'right'), 'top')
+    const again = found([at('w2', 0.2, 0.9), at('r2', 0.5, 0.9), at('t2', 0.5, 0.1), at('x2', 0.8, 0.1)], ['w2'], ['x2'])
+    const next = mergeDetected(r, again, true)
+    expect(next.holds.map((h) => h.id)).toEqual(['wrong', 'right', 'top', 'x2'])
+    expect(next.startHoldIds).toEqual(['right'])
+    expect(next.finishHoldIds).toEqual(['top'])
+    expect(parseRouteJson(serializeRoute(next)).ok).toBe(true)
+  })
+
+  describe.each([
+    ['start', 'startHoldIds', toggleStart],
+    ['finish', 'finishHoldIds', toggleFinish],
+  ] as const)('after the user edits the suggested %s', (_name, list, toggle) => {
+    const suggested = (): Route => ({ ...routeWith(at('a', 0.3, 0.5), at('b', 0.6, 0.5)), [list]: ['a'] })
+    /** The same two holds and a new one, which the detector now suggests. */
+    const again = () => found([at('a2', 0.3, 0.5), at('b2', 0.6, 0.5), at('x2', 0.8, 0.5)], ['x2'], ['x2'])
+    const reopen = (r: Route): Route => {
+      const parsed = parseRouteJson(serializeRoute(r))
+      if (!parsed.ok) throw new Error(parsed.errors.join(' '))
+      return parsed.route
+    }
+
+    it.each<[string, (r: Route) => Route]>([
+      ['toggling it off', (r) => toggle(r, 'a')],
+      ['taking it out of the route', (r) => toggleInRoute(r, 'a')],
+      ['deleting the hold', (r) => removeHold(r, 'a')],
+    ])('keeps the list empty after %s, also when reopened', (_how, edit) => {
+      const cleared = edit(suggested())
+      expect(cleared[list]).toEqual([])
+      expect(mergeDetected(cleared, again(), true)[list]).toEqual([])
+      expect(mergeDetected(reopen(cleared), again(), true)[list]).toEqual([])
+    })
+
+    it('finds the remaining choice again after another hold was removed from it', () => {
+      const trimmed = toggle({ ...suggested(), [list]: ['a', 'b'] }, 'b')
+      const next = mergeDetected(trimmed, again(), true)
+      expect(next[list]).toEqual(['a2'])
+      expect(parseRouteJson(serializeRoute(next)).ok).toBe(true)
+    })
+
+    it('uses suggestions when it was not edited, every choice is gone, or all holds were cleared', () => {
+      const elsewhere = found([at('x2', 0.8, 0.5)], ['x2'], ['x2'])
+      expect(mergeDetected(suggested(), again(), true)[list]).toEqual(['x2'])
+      expect(mergeDetected(toggle({ ...suggested(), [list]: ['a', 'b'] }, 'b'), elsewhere, true)[list]).toEqual(['x2'])
+      expect(mergeDetected(clearHolds(toggle(suggested(), 'a')), again(), true)[list]).toEqual(['x2'])
+    })
+  })
+
+  it('keeps both start holds when only one was corrected', () => {
+    let r: Route = { ...routeWith(at('l', 0.4, 0.9), at('r', 0.6, 0.9)), startHoldIds: ['l', 'r'] }
+    r = updateHold(r, 'l', { type: 'jug' })
+    const next = mergeDetected(r, found([at('l2', 0.4, 0.9), at('r2', 0.6, 0.9)], ['l2', 'r2']), true)
+    expect(next.startHoldIds).toEqual(['l', 'r2'])
   })
 })

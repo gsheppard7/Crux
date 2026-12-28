@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { imageSignature } from './photo'
 import { parseRouteJson, routeFileName, serializeRoute } from './serialize'
 import { addHold, createEmptyRoute, createHold, toggleFinish, toggleStart } from './route'
-import { RouteSchema } from './schema'
+import { RouteSchema, type Route } from './schema'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import minimalFixture from '../../fixtures/minimal-route.crux.json?raw'
 
-function makeRoute() {
+function makeUneditedRoute(): Route {
   let r = createEmptyRoute({
     image: { name: 'wall.jpg', width: 1234, height: 1777, dataUrl: 'data:image/jpeg;base64,AAAA' },
     id: 'r1',
@@ -14,9 +15,10 @@ function makeRoute() {
   })
   // Awkward floats that would expose any rounding in the save path.
   r = addHold(r, createHold({ id: 'a', u: 0.1 + 0.2, v: 1 / 3, radius: Math.PI / 100, facingDeg: 45 }))
-  r = addHold(r, createHold({ id: 'b', u: 0.7071067811865476, v: 0.012345678901234567 }))
-  return toggleFinish(toggleStart(r, 'a'), 'b')
+  return addHold(r, createHold({ id: 'b', u: 0.7071067811865476, v: 0.012345678901234567 }))
 }
+
+const makeRoute = () => toggleFinish(toggleStart(makeUneditedRoute(), 'a'), 'b')
 
 describe('JSON serialization', () => {
   it('round-trips without coordinate drift', () => {
@@ -41,9 +43,29 @@ describe('JSON serialization', () => {
     }
   })
 
+  it('writes the same text whichever of start and finish was edited first', () => {
+    const unedited = makeUneditedRoute()
+    const save = (r: Route) => serializeRoute(r, { now: 'x' })
+    const startFirst = save(toggleFinish(toggleStart(unedited, 'a'), 'b'))
+    const finishFirst = save(toggleStart(toggleFinish(unedited, 'b'), 'a'))
+    expect(finishFirst).toBe(startFirst)
+    // A route with no edited flags gains none.
+    expect(save(unedited)).not.toMatch(/startEdited|finishEdited/)
+  })
+
   it('can omit the embedded image', () => {
     const p = parseRouteJson(serializeRoute(makeRoute(), { embedImage: false }))
     expect(p.ok && p.route.image.dataUrl).toBe(null)
+  })
+
+  it('records which photo was left out, and keeps that when saved again', () => {
+    const route = makeRoute()
+    const p = parseRouteJson(serializeRoute(route, { embedImage: false }))
+    if (!p.ok) throw new Error(p.errors.join())
+    expect(p.route.image.signature).toBe(imageSignature(route.image))
+    const again = parseRouteJson(serializeRoute(p.route))
+    expect(again.ok && again.route.image).toEqual(p.route.image)
+    expect(serializeRoute(route)).not.toContain('signature')
   })
 
   it('every sample route is valid and round-trips', () => {

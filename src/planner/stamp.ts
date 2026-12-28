@@ -1,4 +1,5 @@
 import type { ClimberProfile } from '../climber/profile'
+import { createId } from '../model/route'
 import type { Route } from '../model/schema'
 
 /** 53-bit string hash (cyrb53). Detects edits; not for security. */
@@ -54,4 +55,16 @@ export function planStamp(route: Route, profile: ClimberProfile): string {
       climber,
     ]),
   )}`
+}
+
+/**
+ * The same route as a new climb, so saving it cannot replace one that already
+ * has its ID. The stamp includes the ID, so a plan that was current is stamped
+ * again. An outdated plan stays outdated.
+ */
+export function copyAsNewClimb(route: Route, id = createId('r')): Route {
+  const copy = { ...route, id }
+  const { session } = route
+  if (!session?.plan || session.stamp !== planStamp(route, session.climber)) return copy
+  return { ...copy, session: { ...session, stamp: planStamp(copy, session.climber) } }
 }

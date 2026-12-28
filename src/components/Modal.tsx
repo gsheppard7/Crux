@@ -22,12 +22,12 @@ export function Modal({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={onClose}>
+    <div className="safe-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/60" onMouseDown={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-xl border border-stone-700 bg-stone-900 shadow-2xl"
+        className="max-h-[min(85dvh,100%)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl border border-stone-700 bg-stone-900 shadow-2xl"
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-stone-800 px-5 py-3">

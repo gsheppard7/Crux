@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { imageForSave } from './photo'
 import { ROUTE_FORMAT, ROUTE_SCHEMA_VERSION, RouteSchema, type Route } from './schema'
 import { validateRoute, type RouteIssue } from './route'
 
@@ -9,10 +10,16 @@ export interface SerializeOptions {
 }
 
 export function serializeRoute(route: Route, opts: SerializeOptions = {}): string {
+  // Edits add the optional flags in any order. Write them in schema order, as
+  // parsing returns them, so saving a reopened route gives the same text.
+  const { startEdited, finishEdited, session, ...rest } = route
   const out: Route = {
-    ...route,
+    ...rest,
     updatedAt: opts.now ?? new Date().toISOString(),
-    image: { ...route.image, dataUrl: opts.embedImage === false ? null : route.image.dataUrl },
+    image: imageForSave(route.image, opts.embedImage !== false),
+    startEdited,
+    finishEdited,
+    session,
   }
   return JSON.stringify(out, null, 2)
 }

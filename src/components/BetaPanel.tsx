@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
 import { planBeta, type PlanOptions } from '../planner/search'
@@ -23,7 +24,10 @@ export function BetaPanel({
   onEditClimber,
   onPlayback,
   onPlanSaved,
+  controlsSlot = null,
 }: {
+  /** Where to show the playback controls instead of in the panel (phones: under the photo). */
+  controlsSlot?: HTMLElement | null
   route: Route
   profile: ClimberProfile
   /** When the parent loads a saved climb, pass `route.session?.stamp` to restore plan state. */
@@ -92,6 +96,7 @@ export function BetaPanel({
           route={route}
           profile={profile}
           onPlayback={onPlayback}
+          controlsSlot={controlsSlot}
         />
       )}
     </Section>
@@ -110,7 +115,9 @@ function BetaResult({
   route,
   profile,
   onPlayback,
+  controlsSlot,
 }: {
+  controlsSlot: HTMLElement | null
   result: PlanResult
   betas: Beta[]
   beta: Beta | null
@@ -131,8 +138,55 @@ function BetaResult({
   useEffect(() => {
     onPlayback({ beta, time: playback.time, ctx })
   }, [beta, playback.time, ctx, onPlayback])
+  // Without this, the climber stays drawn over the next route when that route has no beta.
+  useEffect(() => () => onPlayback({ beta: null, time: 0, ctx: null }), [onPlayback])
 
   const effort = (s: BetaStep) => Math.max(s.statics.uMax, s.uMid ?? 0)
+
+  const controls = beta && (
+    <>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button variant="ghost" onClick={playback.first} aria-label="First">
+          ⏮
+        </Button>
+        <Button variant="ghost" onClick={playback.prev} aria-label="Previous">
+          ◀
+        </Button>
+        <Button onClick={playback.toggle}>{playback.playing ? 'Pause' : 'Play'}</Button>
+        <Button variant="ghost" onClick={playback.next} aria-label="Next">
+          ▶
+        </Button>
+        <Button variant="ghost" onClick={playback.last} aria-label="Last">
+          ⏭
+        </Button>
+        <select
+          className="ml-auto rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px]"
+          value={speed}
+          onChange={(e) => setSpeed(Number(e.target.value))}
+          aria-label="Playback speed"
+        >
+          {[0.5, 1, 1.5, 2].map((s) => (
+            <option key={s} value={s}>
+              {s}×
+            </option>
+          ))}
+        </select>
+      </div>
+      <input
+        type="range"
+        aria-label="Playback position"
+        min={0}
+        max={beta.steps.length}
+        step={0.01}
+        value={playback.time}
+        onChange={(e) => {
+          playback.pause()
+          playback.setTime(Number(e.target.value))
+        }}
+        className="block w-full accent-amber-500"
+      />
+    </>
+  )
 
   return (
     <div className="space-y-2 text-xs text-stone-300">
@@ -176,45 +230,17 @@ function BetaResult({
             Verdict: <span className="text-stone-300">{beta.verdict}</span>
             {beta.caveats.length > 0 ? ` · ${beta.caveats.join(' · ')}` : ''}
           </p>
-          <div className="flex flex-wrap items-center gap-1">
-            <Button variant="ghost" onClick={playback.first} aria-label="First">
-              ⏮
-            </Button>
-            <Button variant="ghost" onClick={playback.prev} aria-label="Previous">
-              ◀
-            </Button>
-            <Button onClick={playback.toggle}>{playback.playing ? 'Pause' : 'Play'}</Button>
-            <Button variant="ghost" onClick={playback.next} aria-label="Next">
-              ▶
-            </Button>
-            <Button variant="ghost" onClick={playback.last} aria-label="Last">
-              ⏭
-            </Button>
-            <select
-              className="ml-auto rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px]"
-              value={speed}
-              onChange={(e) => setSpeed(Number(e.target.value))}
-              aria-label="Playback speed"
-            >
-              {[0.5, 1, 1.5, 2].map((s) => (
-                <option key={s} value={s}>
-                  {s}×
-                </option>
-              ))}
-            </select>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0, beta.steps.length - 1)}
-            step={0.01}
-            value={playback.time}
-            onChange={(e) => {
-              playback.pause()
-              playback.setTime(Number(e.target.value))
-            }}
-            className="w-full accent-amber-500"
-          />
+          {controlsSlot
+            ? createPortal(
+                <>
+                  <p className="truncate text-xs text-stone-300" data-testid="current-move">
+                    {beta.steps[playback.stepIndex]?.title}
+                  </p>
+                  {controls}
+                </>,
+                controlsSlot,
+              )
+            : controls}
           <ol className="max-h-64 space-y-1 overflow-y-auto pr-1">
             {beta.steps.map((s) => {
               const active = s.index === playback.stepIndex

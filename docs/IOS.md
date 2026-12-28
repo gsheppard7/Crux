@@ -1,0 +1,200 @@
+# iPhone app
+
+A small Swift app that shows the existing web app from files inside the app bundle. There is no server and no account. It is unsigned, not on TestFlight, and has not been tested on an iPhone.
+
+## Status
+
+Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest recorded web result is a **pass on commit `ffa79d3`**, the end of the tenth repair: Citadel ran `npm run check` on 2026-12-27 and it exited with 0. QA reports that it included 24 motion and 14 detection measurement tests. Later commits have no recorded run. The ninth and eighth repairs also passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+
+| Level | What it shows | State |
+|---|---|---|
+| Web check | Types, lint, tests and web build pass | **Passed on `ffa79d3`**, 2026-12-27 |
+| Compiled | Swift compiles and the web files are in the app | **Not recorded** |
+| Run in simulator | The app works in a simulated iPhone | **Not done** |
+| Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
+
+Each level needs its own evidence. A successful compile does not show that the app runs, and a simulator does not show how a phone behaves.
+
+| # | Command, from the repo root | Expected | Outcome |
+|---|---|---|---|
+| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on the seventh repair: 330 packages |
+| 2 | `npm run check` | Passes | **Latest:** passed (exit 0) on `ffa79d3`, 2026-12-27. **Earlier:** passed on the ninth and eighth repairs; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
+| 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
+| 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
+| 6 | `grep -rEoh "https?://[A-Za-z0-9./_-]+" dist \| sort -u` | Only namespaces, license and documentation links; nothing the app loads | Not recorded |
+| 7 | The simulator tests in [TESTING.md](TESTING.md#iphone-app) | `TEST SUCCEEDED` | Not recorded |
+
+## Build
+
+Needs Xcode with an iOS Simulator SDK, and Node 20 or newer. Run `npm ci` first; the Xcode build never installs packages.
+
+```bash
+xcodebuild -project ios/Crux.xcodeproj -scheme Crux \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build
+```
+
+The build phase runs `ios/Crux/Scripts/build-web.sh`. It runs `npm run build`, checks that the files named in `index.html` exist, and copies `dist` into the app as `web/`. It stops with an error if Node, `node_modules` or `dist` is missing. If Xcode finds the wrong Node, set the `CRUX_NODE_DIR` build setting to the folder containing `node` and `npm`.
+
+To run it on a simulator that is already installed:
+
+```bash
+xcrun simctl list devices available
+xcrun simctl boot "<device name>"
+xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/Crux.app
+xcrun simctl launch booted com.example.crux
+```
+
+The simulator uses the Mac's network, so disconnect the Mac to test offline use.
+
+## Architecture
+
+| Part | File | Role |
+|---|---|---|
+| Host | `ios/Crux/WebViewController.swift` | Web view, navigation rules, exports, retry screen |
+| File server | `ios/Crux/BundleSchemeHandler.swift` | Serves `web/` at `crux://app` |
+| Settings | `ios/Crux/Info.plist` | Permission text, orientations, dark mode |
+| App | `src/` | The same code as the web version |
+
+- iPhone only, iOS 16.4 or later. Portrait and both landscape directions.
+- **The origin `crux://app` must not change.** Saved climbs belong to it. Changing the bundle ID also starts with empty storage, because iOS treats it as another app.
+- Page navigation is limited to the bundled origin. The host does not block other network requests made by a page, and there is no Content Security Policy. The app is offline because its code makes no such requests.
+- JSON exports are handed to the iOS share sheet.
+- The page sets `viewport-fit=cover` and handles safe areas in CSS (`src/index.css`). The host adds no insets of its own.
+- If the web process stops, a retry screen reloads the page.
+
+## Storage and deletion
+
+Everything is in the web view's persistent storage, inside the app's own container.
+
+| Data | Where |
+|---|---|
+| Saved climbs: photo, holds, climber profile, last beta, thumbnail | IndexedDB database `crux` |
+| Current draft, with its photo if it fits, or a fingerprint of the photo if not | localStorage `crux:draft:v1` |
+| A climb that was left before its latest edits were saved, removed once they are | localStorage `crux:unsaved:v1:<climb ID>` |
+| Climber profile: name, height, wingspan, weight, age, strength | localStorage `crux:climber:v1` |
+| Avatar color | localStorage `crux:avatar-color:v1` |
+
+- **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
+- **Which copy opens:** the draft and the saved climb both store when they were last edited. If the saved climb is newer, because the draft could not be written, it opens instead of the draft. Until the two are compared, the library is not written. Edits made in that time go to the draft, which keeps its old edit time. If the saved climb then proves newer, those edits are first saved as a separate climb named "… (unsaved edits)", and a message says so. This also works after a relaunch. If that copy cannot be written, the draft stays open with the warning below.
+- **If they cannot be compared:** a warning offers Try again and Keep this version. Until one of them settles it, the library is not written and no other climb can be opened. Edits go to the draft only. If localStorage is also full, they are not stored, and the app says that autosave failed.
+- **Samples:** each time a sample is loaded it becomes a new climb in the library, so an edited copy is never replaced. Unwanted copies must be deleted by hand.
+- **Imports:** each JSON import also becomes a new climb, even if a saved climb has the same ID. Importing the same file twice makes two climbs. A file exported without its photo needs the photo attached again.
+- **Failed saves:** a warning names the climb and stays until that climb is saved. Opening another climb first copies the unsaved one to localStorage, and the next launch saves it to the library. If localStorage has no room for the photo, the copy has only its fingerprint, so a photo that never reached the library is lost when the app closes. If localStorage has no room at all, the edits are lost too.
+- **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
+- **Deleting everything:** delete the app. There is no "erase all data" control. Exported files and device backups are not affected.
+- **Backups:** the app does not exclude its storage from iPhone backups, so climbs and photos may be included in them. Not tested.
+
+## Photos
+
+- The user picks each photo. The app does not scan the library. Take Photo should appear in the iOS picker; not tested.
+- Files over 40 MB are refused. Others are scaled to at most 2400 px on the long edge and re-encoded as JPEG, which drops metadata such as GPS location. The file name is kept.
+- HEIC depends on iOS converting or decoding the file. Not tested.
+- Detection and planning run on the phone. No photo is uploaded.
+- **Exports contain personal data.** "Export without photo" still includes the climber's name, height, weight, age and strength settings, plus the photo's file name.
+
+## Known limits
+
+- Planning freezes the screen for up to about 8 seconds, its time limit (C-006). It ran for 1.7 s on the samples on the development Mac; there is no iPhone figure. If a slower phone reaches the limit, it can return a different beta from the Mac.
+- Beta is an estimate. It does not show that a move is safe or possible.
+- Detection has no new real-photo measurements since the route grouping change. Expect to correct holds.
+- The 3D view does not show the climber.
+- Photos are treated as flat and front-on.
+
+## Defects found while writing this
+
+Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and change 25 from the thirteenth, and changes 26 to 29 from the fourteenth; they have no recorded run. None has been tested on an iPhone.
+
+| # | Problem | State |
+|---|---|---|
+| 1 | Deleting the open climb left its draft, which saved it again | Changed, with a regression test |
+| 2 | The permission text said photos stay on the device, but backups may include them | Reworded. Whether backups include them is not tested |
+| 3 | The app said "Exported" before the share sheet opened | Now says "Export started" |
+| 4 | Export data was discarded after 1 second | Now 60 seconds, with a test |
+| 5 | A photo with no file type was refused | Now decoded, with a test |
+| 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Photo step |
+| 7 | `src/detect/detector.ts:122` used `gB[i11]` instead of `gB[i01]`, which skewed the wall color estimate | Changed by Gemini, with a regression test. The overall synthetic scores did not change; the effect on real photos is not measured |
+| 8 | `docs/ARCHITECTURE.md` still planned to use Capacitor | Corrected |
+| 9 | Opening the climb that was already open replaced unsaved edits with the older saved copy | Changed, with a regression test |
+| 10 | Saving one climb hid the warning that another had not been saved | Changed, with a regression test |
+| 11 | With storage nearly full, a draft could lose track of which photo it was made on | Changed, with a regression test |
+| 12 | Loading a sample again replaced the saved copy of that sample, including any edits | Changed, with a regression test |
+| 13 | If a draft could not be written, the next launch opened the older draft and saved it over the newer climb | Changed, with regression tests |
+| 14 | After the last start or finish was removed, detection chose another one | Changed, with regression tests |
+| 15 | A pending detection could bring back cleared holds, or use old wall settings | Changed, with regression tests |
+| 16 | Importing a JSON file replaced the saved climb with the same ID, without asking | Changed: an import is always a new climb. With regression tests |
+| 17 | Exports work only if WebKit writes the page's blob URLs as `blob:crux://app/...` | **Not verified.** A simulator test now checks it |
+| 18 | If the saved climb could not be read at launch, an older draft could later be saved over it | Changed, with regression tests |
+| 19 | A photo still loading when another climb was opened could erase that climb's holds | Changed, with regression tests |
+| 20 | Edits made while the draft was being compared with the saved climb were lost if the app closed first | Changed, with a regression test |
+| 21 | Dropping a photo with no file type was refused, though the file picker accepted it | Changed, with a regression test |
+| 22 | Edits made during a pending or failed comparison were discarded on the next launch if the saved climb was newer | Changed: they are saved as a separate climb. With regression tests |
+| 23 | Undo or redo back to another climb kept the wrong climber and avatar color, and autosave then stored them in that climb | Changed, with regression tests |
+| 24 | Removing the last hold of a saved climb that never had a photo was not saved, so the hold came back on reopening | Changed, with a regression test |
+| 25 | An edit made while the separate climb of change 22 was being written was lost if the app closed before that climb was written again | Changed: the draft and that climb store which edits they hold, and the next launch compares them. With a regression test |
+| 26 | After a photo was replaced and saved, undo could put the new photo under the original holds if both had the same name and size | Changed: each undo state, draft and saved climb records which photo it is missing. With regression tests |
+| 27 | Replacing a photo while the original was still loading meant undo could not bring the original back | Changed, with a regression test |
+| 28 | If a save failed or was cut off and another climb was opened, closing the app lost the first climb's edits | Changed: they are stored separately until the library has them. With regression tests |
+| 29 | After a relaunch, a draft could get the climber of another climb, or an older version of its own climber | Changed: the draft stores its climber, and a climber change counts as an edit. With regression tests |
+
+## Simulator checks
+
+Do these with the Mac offline. **None have been done.**
+
+- [ ] The app and the 3D view load.
+- [ ] Import a photo from the simulator's library.
+- [ ] Add, move, resize, outline and delete a hold. Pinch with Option-drag.
+- [ ] Save, quit, relaunch, and reopen the climb from Climbs. The photo and holds match.
+- [ ] Find beta on both samples, then play, pause, step and scrub.
+- [ ] Export with a photo. The share sheet opens with a `.crux.json` file that imports again.
+
+## Physical iPhone checks
+
+**Not done.** These need a signed build, which is outside this work. Record the iPhone model, iOS version and commit. Include the smallest and oldest iPhone available.
+
+**Photos and permissions**
+- [ ] A HEIC photo from the camera roll opens, the right way up.
+- [ ] 12 MP, 48 MP and panorama photos open without the app restarting. A file over 40 MB gives a clear message.
+- [ ] Take Photo works.
+- [ ] With camera access denied, the app stays usable, and works again after access is allowed in Settings.
+- [ ] With photo access denied, the same. The iOS picker may never ask; note what happens.
+
+**Layout and touch**
+- [ ] Nothing sits under the notch, Dynamic Island or home indicator, in portrait and both landscape directions.
+- [ ] Rotating during editing, playback and an open dialog loses nothing.
+- [ ] Pinch and two-finger pan feel right on a crowded wall.
+- [ ] A second finger during a hold drag puts the hold back and leaves no undo step.
+- [ ] Focusing a text field does not leave the page zoomed or controls hidden by the keyboard.
+
+**Saving**
+- [ ] Edit, wait 2 seconds, force quit, reopen: the edit is there.
+- [ ] Edit, then go home and force quit at once. Note what is lost.
+- [ ] Saved climbs survive a phone restart and an app update.
+- [ ] With storage nearly full, a failed save shows a warning and existing climbs still open.
+- [ ] Delete a climb that is not open, then relaunch: it stays deleted. Repeat with the open climb.
+
+**Offline and export**
+- [ ] First launch and the whole flow work in airplane mode, including the 3D view.
+- [ ] Export with and without a photo to Files, then import both. Cancelling the share sheet is harmless.
+
+**Beta**
+- [ ] Record planning time on both samples and on a climb with 30 or more holds. The app is not closed by iOS during a long run.
+- [ ] Lock the phone or switch apps while planning, then return.
+- [ ] Playback is smooth, and the climber and controls are visible together.
+- [ ] Note heat and battery use after 15 minutes.
+
+## Remaining App Store work
+
+None of this is started. Check Apple's current rules when submitting.
+
+- [ ] **Signing:** a developer account, team and distribution profile.
+- [ ] **Bundle ID:** replace the placeholder `com.example.crux` before anyone saves climbs they want to keep.
+- [ ] **Icons:** there is no asset catalog or app icon. The launch screen is blank.
+- [ ] **Privacy manifest:** there is no `PrivacyInfo.xcprivacy`. Decide what it must declare.
+- [ ] **Privacy labels:** the code sends no data to a server and has no analytics, which points to "Data Not Collected". Confirm against the final build.
+- [ ] **Privacy policy URL:** it must cover photos, body measurements, exports, backups and deletion.
+- [ ] **Support URL** and contact details.
+- [ ] **Review details:** description, screenshots, category, age rating, export compliance answer, and review notes. Say that beta is an estimate and not safety advice.
+- [ ] **Review risk:** Apple can reject apps that are little more than a website. Point to offline use, the camera and on-device planning.
+- [ ] **Release build:** archive, then test through TestFlight before submitting.

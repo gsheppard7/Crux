@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
@@ -6,6 +6,7 @@ import { sampleRoutes } from './samples/sampleRoutes'
 import { parseRouteJson } from './model/serialize'
 import { DRAFT_STORAGE_KEY } from './state/useRouteEditor'
 import { fitView, normalizedToScreen, viewTransform } from './model/coords'
+import { stubMediaQueries } from './test/media'
 
 const sample = () => sampleRoutes[0].load()
 
@@ -151,5 +152,60 @@ describe('App', () => {
     unmount()
     render(<App />)
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
+  })
+
+  it('shows no phone controls on desktop', () => {
+    render(<App initialRoute={sample} />)
+    expect(screen.queryByRole('navigation', { name: 'Steps' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import JSON' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Run detection' })).toBeVisible()
+  })
+})
+
+describe('App on a phone', () => {
+  beforeEach(() => stubMediaQueries(['max-width', 'coarse']))
+  afterEach(() => stubMediaQueries(null))
+
+  const goTo = (step: RegExp) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Steps' })).getByRole('button', { name: step }))
+
+  it('shows one step at a time', () => {
+    render(<App initialRoute={sample} />)
+    expect(screen.getByRole('button', { name: 'Choose another photo' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Find beta/ })).not.toBeInTheDocument()
+
+    goTo(/Holds/)
+    expect(screen.getByRole('list', { name: 'Hold list' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Choose another photo' })).not.toBeInTheDocument()
+
+    goTo(/Beta/)
+    expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
+    // Touches during playback must not edit the route.
+    expect(screen.queryByRole('toolbar', { name: 'Photo tools' })).not.toBeInTheDocument()
+  })
+
+  it('keeps secondary actions in the overflow menu', () => {
+    render(<App initialRoute={sample} />)
+    expect(screen.queryByRole('button', { name: /Import JSON/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    const menu = screen.getByRole('group', { name: 'More actions' })
+    for (const name of [/^Import JSON/, /^Export with photo/, /^Export without photo/, /^Open climbs/]) {
+      expect(within(menu).getByRole('button', { name })).toBeVisible()
+    }
+    expect(within(menu).getByRole('radio', { name: '2D + 3D' })).toBeVisible()
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: 'More actions' })).not.toBeInTheDocument()
+  })
+
+  it('selects a hold, deletes it on the photo, and undoes', () => {
+    const route = sample()
+    render(<App initialRoute={() => route} />)
+    goTo(/Holds/)
+    fireEvent.click(holdRows()[0])
+    fireEvent.click(screen.getByRole('button', { name: /^Delete hold/ }))
+    expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
   })
 })
