@@ -29,6 +29,27 @@ beforeEach(() => {
     .mockImplementation((file) => new Promise((resolve) => reads.set(file.name, () => resolve(photo(file.name)))))
 })
 
+describe('dropping a file', () => {
+  const drop = (file: File) =>
+    fireEvent.drop(screen.getByRole('application', { name: 'Hold annotation canvas' }), { dataTransfer: { files: [file] } })
+
+  it('reads a photo that has no type, as the file picker does', async () => {
+    render(<App initialRoute={emptyClimb} />)
+    drop(new File(['x'], 'IMG_1.HEIC'))
+    await finishRead('IMG_1.HEIC')
+    expect(shownPhoto()).toBe(photo('IMG_1.HEIC').dataUrl)
+  })
+
+  it('treats a .json file without a type as a route, and refuses other types', async () => {
+    render(<App initialRoute={emptyClimb} />)
+    drop(new File(['{}'], 'route.JSON'))
+    expect(await screen.findByRole('dialog', { name: "Couldn't import route" })).toBeInTheDocument()
+    drop(new File(['x'], 'notes.txt', { type: 'text/plain' }))
+    expect(screen.getByText(/Unsupported file “notes.txt”/)).toBeInTheDocument()
+    expect(readImageFile).not.toHaveBeenCalled()
+  })
+})
+
 describe('changing the climb while a photo is being read', () => {
   it('leaves a climb opened meanwhile as it was', async () => {
     render(<App initialRoute={emptyClimb} />)

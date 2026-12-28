@@ -19,11 +19,12 @@ import {
   setSession,
 } from './model/route'
 import { sessionFromParts } from './model/session'
+import { copyAsNewClimb } from './planner/stamp'
 import type { PlanResult } from './planner/types'
 import { parseRouteJson, routeFileName, serializeRoute } from './model/serialize'
 import { openSample, sampleRoutes } from './samples/sampleRoutes'
 import { onAppHide, useRouteEditor, type RouteVersion } from './state/useRouteEditor'
-import { downloadText, readImageFile } from './lib/imageFile'
+import { downloadText, mayBeImage, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
 import { deleteClimb, loadClimb, nextEditStamp, saveClimb, type SaveOptions } from './lib/library'
 import type { Rgb } from './integration/holdColor'
@@ -252,7 +253,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       if (blockedByDraftCheck()) return
       // Replacing the route cancels its autosave timer, so save the outgoing climb first.
       flushClimbs()
-      // Importing or loading a deleted climb again is a deliberate choice to keep it.
+      // Opening a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
       replace(next)
       setSelectedId(null)
@@ -357,7 +358,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       }
       const warnings = result.issues.filter((i) => i.level === 'warning').length
       loadRoute(
-        result.route,
+        // Always a new climb. The file may share its ID with a saved climb that has other edits.
+        copyAsNewClimb(result.route),
         `Imported “${result.route.name}” (${result.route.holds.length} holds)${warnings ? ` — ${warnings} warning${warnings > 1 ? 's' : ''}` : ''}${
           result.route.image.dataUrl ? '' : ' — photo not embedded'
         }`,
@@ -368,8 +370,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
 
   const handleFile = useCallback(
     (file: File) => {
-      if (file.type.startsWith('image/')) void handleImageFile(file)
-      else if (file.name.endsWith('.json') || file.type === 'application/json') void handleJsonFile(file)
+      // JSON first, because a dropped file can have no type and would then count as a possible photo.
+      if (/\.json$/i.test(file.name) || file.type === 'application/json') void handleJsonFile(file)
+      else if (mayBeImage(file)) void handleImageFile(file)
       else setToast({ message: `Unsupported file “${file.name}”. Drop a photo or a .json route.`, tone: 'error' })
     },
     [handleImageFile, handleJsonFile],

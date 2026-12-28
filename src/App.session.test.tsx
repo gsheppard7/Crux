@@ -267,12 +267,40 @@ describe('relaunching when the draft and the saved climb differ', () => {
     expect(loadDraft()?.wall.angleDeg).toBe(6)
   })
 
-  it('saves nothing until both copies are compared, and keeps an edit made meanwhile in undo', async () => {
+  it('keeps an edit made during the comparison when the app closes before it finishes', async () => {
+    const id = 'pending-check'
+    const first = render(<App initialRoute={() => photoRoute(id)} />)
+    setAngle(5)
+    hideApp()
+    await waitFor(async () => expect(await savedAngle(id)).toBe(5))
+    first.unmount()
+
+    const stamp = () => (JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY)!) as { editedAt: number }).editedAt
+    const before = stamp()
+    // A request that never finishes.
+    const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => ({}) as IDBOpenDBRequest)
+    const second = render(<App />)
+    setAngle(9)
+    fireEvent(window, new Event('pagehide'))
+    expect(loadDraft()?.wall.angleDeg).toBe(9)
+    // Still the old stamp, so a newer saved climb would win on the next launch.
+    expect(stamp()).toBe(before)
+    second.unmount()
+    open.mockRestore()
+
+    render(<App />)
+    await pause(150)
+    expect(angleInput().value).toBe('9')
+    hideApp()
+    await waitFor(async () => expect(await savedAngle(id)).toBe(9))
+  })
+
+  it('leaves the library alone until both copies are compared, and keeps an edit made meanwhile in undo', async () => {
     await leaveOutdatedDraft('outdated-edited')
     render(<App />)
     setAngle(9)
     hideApp()
-    expect(loadDraft()?.wall.angleDeg).toBe(5)
+    expect(loadDraft()?.wall.angleDeg).toBe(9)
     await waitFor(() => expect(angleInput().value).toBe('6'))
     expect(await savedAngle('outdated-edited')).toBe(6)
     fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
@@ -383,6 +411,28 @@ describe('loading a sample again', () => {
     fireEvent.click(row.getByRole('button', { name: 'Open' }))
     expect(await screen.findByText(/Loaded “My ladder”/)).toBeInTheDocument()
     expect(angleInput().value).toBe('5')
+  })
+})
+
+describe('importing a file with the ID of a saved climb', () => {
+  it('adds a new climb and keeps the saved one with its latest edits', async () => {
+    const id = 'import-same-id'
+    render(<App initialRoute={() => ({ ...photoRoute(id), name: 'Mine' })} />)
+    setAngle(5)
+    const text = serializeRoute({ ...setWall(photoRoute(id), { angleDeg: 20 }), name: 'From file' })
+    fireEvent.change(screen.getByTestId('json-input'), {
+      target: { files: [new File([text], 'route.crux.json', { type: 'application/json' })] },
+    })
+    expect(await screen.findByText(/Imported “From file”/)).toBeInTheDocument()
+    expect(angleInput().value).toBe('20')
+
+    hideApp()
+    await waitFor(async () => {
+      const climbs = await listClimbs()
+      expect(climbs.find((c) => c.name === 'From file')?.angleDeg).toBe(20)
+      expect(climbs.find((c) => c.id === id)).toMatchObject({ name: 'Mine', angleDeg: 5 })
+    })
+    expect((await loadClimb(id)).name).toBe('Mine')
   })
 })
 

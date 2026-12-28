@@ -12,6 +12,9 @@ function decode(src: string): Promise<HTMLImageElement> {
   })
 }
 
+/** Some pickers and drags give no type. Decoding then decides whether the file is an image. */
+export const mayBeImage = (file: File) => !file.type || file.type.startsWith('image/')
+
 /**
  * Load a user photo, downscale it to at most MAX_IMAGE_EDGE px on the long
  * edge, and re-encode it. Re-encoding bakes in EXIF orientation and strips
@@ -19,8 +22,7 @@ function decode(src: string): Promise<HTMLImageElement> {
  * Hold coordinates are normalized, so the downscale never affects them.
  */
 export async function readImageFile(file: File): Promise<RouteImage> {
-  // Some pickers give no type. Decoding below then decides whether it is an image.
-  if (file.type && !file.type.startsWith('image/')) {
+  if (!mayBeImage(file)) {
     throw new Error(`"${file.name}" is not an image.`)
   }
   if (file.size > MAX_UPLOAD_BYTES) {

@@ -4,11 +4,11 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest web result is a **failure on the seventh repair**: 7 of 307 tests failed, 8 were skipped, and 3 test workers did not start. The part of the log available names two failures, both about time: planning the V4 sample took 231 s against a 60 s limit, and the detection harness passed its 20 s limit. An overloaded or sleeping machine is the likely cause, but this is not confirmed, and the other five failures are not identified. The eighth repair runs fewer test workers at once and **has not been run**. The last pass was on the sixth repair (commit `b5701cb`), as reported by QA, which could not confirm that the tested worktree matched the one it reviewed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest web result is a **pass on the eighth repair**, as reported by QA: `npm run check` succeeded on the combined work, including 24 motion and 14 detection measurement tests. QA reviewed branch `citadel/78dc6b628973/ae45f7ebe275-9`. Its report does not name the commit the check ran on; `29125c9` is the eighth repair in this branch. The ninth repair changes app code and **has not been run**. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | **Failed on the seventh repair.** Not run on the eighth. Last passed on the sixth, as reported by QA |
+| Web check | Types, lint, tests and web build pass | **Passed on the eighth repair**, as reported by QA. Not run on the ninth |
 | Compiled | Swift compiles and the web files are in the app | **Not recorded** |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
@@ -18,7 +18,7 @@ Each level needs its own evidence. A successful compile does not show that the a
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
 | 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on the seventh repair: 330 packages |
-| 2 | `npm run check` | Passes | **Latest:** failed on the seventh repair at the test step, so the build and measurements did not run (see above). Not run on the eighth. **Earlier:** passed on the sixth, as reported by QA, with 24 motion and 14 detection tests; passed on the fourth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 2 | `npm run check` | Passes | **Latest:** passed on the eighth repair, as reported by QA, with 24 motion and 14 detection tests (see above). Not run on the ninth. **Earlier:** failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
 | 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
@@ -76,9 +76,10 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
-- **Which copy opens:** the draft and the saved climb both store when they were last edited. If the saved climb is newer, because the draft could not be written, it opens instead of the draft. Nothing is saved until the two are compared.
+- **Which copy opens:** the draft and the saved climb both store when they were last edited. If the saved climb is newer, because the draft could not be written, it opens instead of the draft. Until the two are compared, the library is not written. Edits made in that time go to the draft, which keeps its old edit time.
 - **If they cannot be compared:** a warning offers Try again and Keep this version. Until one of them settles it, the library is not written and no other climb can be opened. Edits go to the draft only, and the draft still counts as the older copy, so if the next launch finds a newer saved climb, that climb opens and those edits are lost.
 - **Samples:** each time a sample is loaded it becomes a new climb in the library, so an edited copy is never replaced. Unwanted copies must be deleted by hand.
+- **Imports:** each JSON import also becomes a new climb, even if a saved climb has the same ID. Importing the same file twice makes two climbs. A file exported without its photo needs the photo attached again.
 - **Failed saves:** a warning names the climb and stays until that climb is saved. Its edits are kept in memory for retrying, so closing the app loses them unless they are also in the current draft.
 - **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
 - **Deleting everything:** delete the app. There is no "erase all data" control. Exported files and device backups are not affected.
@@ -102,7 +103,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. The changes for items 1 to 15 were in the sixth repair, whose check passed as reported by QA. Those for items 18 and 19 are newer and have not been part of a passing check. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. The changes for items 1 to 15, 18 and 19 were in the eighth repair, whose check passed as reported by QA. Those for items 16, 20 and 21 are from the ninth and have not been run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -121,10 +122,12 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 13 | If a draft could not be written, the next launch opened the older draft and saved it over the newer climb | Changed, with regression tests |
 | 14 | After the last start or finish was removed, detection chose another one | Changed, with regression tests |
 | 15 | A pending detection could bring back cleared holds, or use old wall settings | Changed, with regression tests |
-| 16 | Importing a JSON file replaces the saved climb with the same ID, without asking. Undo works only until the app closes | **Open** |
+| 16 | Importing a JSON file replaced the saved climb with the same ID, without asking | Changed: an import is always a new climb. With regression tests |
 | 17 | Exports work only if WebKit writes the page's blob URLs as `blob:crux://app/...` | **Not verified.** A simulator test now checks it |
 | 18 | If the saved climb could not be read at launch, an older draft could later be saved over it | Changed, with regression tests |
 | 19 | A photo still loading when another climb was opened could erase that climb's holds | Changed, with regression tests |
+| 20 | Edits made while the draft was being compared with the saved climb were lost if the app closed first | Changed, with a regression test |
+| 21 | Dropping a photo with no file type was refused, though the file picker accepted it | Changed, with a regression test |
 
 ## Simulator checks
 

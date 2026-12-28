@@ -54,7 +54,7 @@ Rules for changing the schema:
 | `format` | `"crux.route"` | |
 | `schemaVersion` | `2` | |
 | `session` | object or `null` | Optional saved climber profile, avatar color, and beta plan (`planBeta` output). |
-| `id` | string | Stable route id. |
+| `id` | string | Stable route id. Importing a file gives the route a new one, so it never replaces a saved climb. |
 | `name` | string ≤ 120 | |
 | `grade` | string ≤ 20 | Free text (`"V4"`, `"6B+"`). Defaults to `""`. |
 | `notes` | string ≤ 5000 | Defaults to `""`. |

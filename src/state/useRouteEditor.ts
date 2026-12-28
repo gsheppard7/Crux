@@ -305,10 +305,11 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
     setDraftStatus(status)
   }, [])
   useEffect(() => {
-    if (draftCheck === 'pending') return
-    // After a failed check, edits are kept in the draft under its old stamp. A
+    // The draft being compared is already stored, and rewriting it could lose its photo.
+    if (draftCheck === 'pending' && editedAt === opening.editedAt) return
+    // Until the check is done, edits are kept in the draft under its old stamp. A
     // new stamp would make the next launch take it for newer than the saved climb.
-    unsaved.current = { route, editedAt: draftCheck === 'failed' ? opening.editedAt : editedAt }
+    unsaved.current = { route, editedAt: draftCheck === 'done' ? editedAt : opening.editedAt }
     const timer = window.setTimeout(flushDraft, 400)
     return () => window.clearTimeout(timer)
   }, [route, editedAt, draftCheck, opening, flushDraft])
