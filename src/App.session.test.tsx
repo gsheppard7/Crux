@@ -240,7 +240,7 @@ describe('relaunching when the draft and the saved climb differ', () => {
 
   /** Leave a draft at 5° and a newer saved climb at 6°, as when localStorage fills up. */
   async function leaveOutdatedDraft(id: string) {
-    const first = render(<App initialRoute={() => photoRoute(id)} />)
+    const first = render(<App initialRoute={() => ({ ...photoRoute(id), name: id })} />)
     setAngle(5)
     hideApp()
     await waitFor(async () => expect(await savedAngle(id)).toBe(5))
@@ -295,6 +295,66 @@ describe('relaunching when the draft and the saved climb differ', () => {
     await waitFor(async () => expect(await savedAngle(id)).toBe(9))
   })
 
+  /** Climbs holding edits that were made to an outdated draft of `id`. */
+  const keptCopies = async (id: string) => (await listClimbs()).filter((c) => c.name === `${id} (unsaved edits)`)
+
+  /** Leave an outdated draft, then edit it to 9° and close the app before the comparison finishes. */
+  async function closeWhileComparing(id: string) {
+    await leaveOutdatedDraft(id)
+    limitLocalStorage() // The edited draft is stored without its photo.
+    const open = vi.spyOn(indexedDB, 'open').mockImplementation(() => ({}) as IDBOpenDBRequest)
+    const view = render(<App />)
+    setAngle(9)
+    fireEvent(window, new Event('pagehide'))
+    view.unmount()
+    open.mockRestore()
+    expect(loadDraft()).toMatchObject({ wall: { angleDeg: 9 }, image: { dataUrl: null } })
+  }
+
+  it('keeps edits made during an unfinished comparison as a separate climb when the saved one is newer', async () => {
+    const id = 'closed-while-comparing'
+    await closeWhileComparing(id)
+    const conflictDraft = localStorage.getItem(DRAFT_STORAGE_KEY)!
+
+    const second = render(<App />)
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(screen.getByText(/Your edits to the draft are in Climbs/)).toBeInTheDocument()
+    expect(await savedAngle(id)).toBe(6)
+    const copies = await keptCopies(id)
+    expect(copies).toHaveLength(1)
+    const copy = await loadClimb(copies[0].id)
+    expect(copy.wall.angleDeg).toBe(9)
+    expect(copy.holds).toEqual(photoRoute(id).holds)
+    expect(copy.image.dataUrl).toBe(PHOTO)
+    second.unmount()
+
+    // As if the app had closed after writing the copy but before replacing the draft.
+    await saveClimb(setWall(copy, { angleDeg: 12 }))
+    localStorage.setItem(DRAFT_STORAGE_KEY, conflictDraft)
+    render(<App />)
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    const after = await keptCopies(id)
+    expect(after).toHaveLength(1)
+    // Changes made to the copy since then are not overwritten.
+    expect(after[0].angleDeg).toBe(12)
+  })
+
+  it('keeps the edited draft open when the separate climb cannot be written, until a retry works', async () => {
+    const id = 'copy-not-written'
+    await closeWhileComparing(id)
+    failNextWrite('Storage is full')
+    render(<App />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not check Climbs/)
+    expect(angleInput().value).toBe('9')
+    expect(loadDraft()?.wall.angleDeg).toBe(9)
+    expect(await keptCopies(id)).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(await keptCopies(id)).toMatchObject([{ angleDeg: 9 }])
+    expect(await savedAngle(id)).toBe(6)
+  })
+
   it('leaves the library alone until both copies are compared, and keeps an edit made meanwhile in undo', async () => {
     await leaveOutdatedDraft('outdated-edited')
     render(<App />)
@@ -333,6 +393,7 @@ describe('relaunching when the draft and the saved climb differ', () => {
     render(<App />)
     await waitFor(() => expect(angleInput().value).toBe('6'))
     expect(await savedAngle('failed-check')).toBe(6)
+    expect(await keptCopies('failed-check')).toMatchObject([{ angleDeg: 9 }])
   })
 
   it('opens the newer climb when the comparison is retried, and keeps the edit in undo', async () => {

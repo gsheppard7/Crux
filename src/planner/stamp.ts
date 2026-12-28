@@ -62,8 +62,8 @@ export function planStamp(route: Route, profile: ClimberProfile): string {
  * has its ID. The stamp includes the ID, so a plan that was current is stamped
  * again. An outdated plan stays outdated.
  */
-export function copyAsNewClimb(route: Route): Route {
-  const copy = { ...route, id: createId('r') }
+export function copyAsNewClimb(route: Route, id = createId('r')): Route {
+  const copy = { ...route, id }
   const { session } = route
   if (!session?.plan || session.stamp !== planStamp(route, session.climber)) return copy
   return { ...copy, session: { ...session, stamp: planStamp(copy, session.climber) } }

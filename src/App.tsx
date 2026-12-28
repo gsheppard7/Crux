@@ -72,9 +72,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     saveAvatarColor(r.session.avatarColor)
   }, [])
   const onNewerCopy = useCallback(
-    (saved: Route) => {
+    (saved: Route, keptAs: string | null) => {
       adoptSession(saved)
-      setToast({ message: `Opened the copy of “${saved.name}” in Climbs, because it is newer than the draft`, tone: 'ok' })
+      const kept = keptAs ? `. Your edits to the draft are in Climbs as “${keptAs}”` : ''
+      setToast({ message: `Opened the copy of “${saved.name}” in Climbs, because it is newer than the draft${kept}`, tone: keptAs ? 'warn' : 'ok' })
     },
     [adoptSession],
   )
