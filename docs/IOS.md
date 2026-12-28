@@ -4,11 +4,11 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest web result is a **pass on the ninth repair**, as reported by QA: `npm run check` succeeded on the combined work, including 24 motion and 14 detection measurement tests. QA reviewed branch `citadel/78dc6b628973/ae45f7ebe275-10`. Its report does not name the commit the check ran on; `8306cab` is the latest ninth-repair commit in this branch. The tenth repair changes app code and **has not been run**. The eighth passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest recorded web result is a **pass on commit `ffa79d3`**, the end of the tenth repair: Citadel ran `npm run check` on 2026-12-27 and it exited with 0. QA reports that it included 24 motion and 14 detection measurement tests. Later commits have no recorded run. The ninth and eighth repairs also passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | **Passed on the ninth repair**, as reported by QA. Not run on the tenth |
+| Web check | Types, lint, tests and web build pass | **Passed on `ffa79d3`**, 2026-12-27 |
 | Compiled | Swift compiles and the web files are in the app | **Not recorded** |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
@@ -18,7 +18,7 @@ Each level needs its own evidence. A successful compile does not show that the a
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
 | 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on the seventh repair: 330 packages |
-| 2 | `npm run check` | Passes | **Latest:** passed on the ninth repair, as reported by QA, with 24 motion and 14 detection tests (see above). Not run on the tenth. **Earlier:** passed on the eighth; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 2 | `npm run check` | Passes | **Latest:** passed (exit 0) on `ffa79d3`, 2026-12-27. **Earlier:** passed on the ninth and eighth repairs; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
 | 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
@@ -103,7 +103,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. The changes for items 1 to 16 and 18 to 21 were in the ninth repair, whose check passed as reported by QA. The change for item 22 is from the tenth and has not been run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. All the changes listed are in `ffa79d3`, whose web check passed. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -113,7 +113,7 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 4 | Export data was discarded after 1 second | Now 60 seconds, with a test |
 | 5 | A photo with no file type was refused | Now decoded, with a test |
 | 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Photo step |
-| 7 | `src/detect/detector.ts:122` used `gB[i11]` instead of `gB[i01]`, which skewed the wall color estimate | Changed by Gemini, with a regression test. The effect on accuracy is not recorded |
+| 7 | `src/detect/detector.ts:122` used `gB[i11]` instead of `gB[i01]`, which skewed the wall color estimate | Changed by Gemini, with a regression test. The overall synthetic scores did not change; the effect on real photos is not measured |
 | 8 | `docs/ARCHITECTURE.md` still planned to use Capacitor | Corrected |
 | 9 | Opening the climb that was already open replaced unsaved edits with the older saved copy | Changed, with a regression test |
 | 10 | Saving one climb hid the warning that another had not been saved | Changed, with a regression test |
