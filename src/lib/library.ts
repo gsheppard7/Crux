@@ -1,3 +1,4 @@
+import { imageSignature, withStoredPhoto } from '../model/photo'
 import type { Route, RouteImage } from '../model/schema'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 
@@ -59,60 +60,6 @@ export interface SaveOptions {
   onlyExisting?: boolean
   /** The draft version this save keeps. See `ClimbMeta.draftRevision`. */
   draftRevision?: number
-}
-
-/** 53-bit content hash (cyrb53). Synchronous, because a draft is saved while the app is being hidden. */
-function contentHash(text: string): string {
-  let a = 0xdeadbeef
-  let b = 0x41c6ce57
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i)
-    a = Math.imul(a ^ c, 2654435761)
-    b = Math.imul(b ^ c, 1597334677)
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
-  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36)
-}
-
-/** The last photo hashed. Autosave asks about the same one after every edit. */
-let lastHashed = { dataUrl: '', hash: contentHash('') }
-
-/** Identifies a photo by its content. Name, size and encoded length can all match on different photos. */
-export function imageSignature(image: RouteImage): string {
-  const dataUrl = image.dataUrl ?? ''
-  if (lastHashed.dataUrl !== dataUrl) lastHashed = { dataUrl, hash: contentHash(dataUrl) }
-  return `${image.name}|${image.width}|${image.height}|${dataUrl.length}|${lastHashed.hash}`
-}
-
-/** Same file name and pixel size. Names repeat on phones, so this is necessary, not proof. */
-export function couldBeSamePhoto(a: RouteImage, b: RouteImage): boolean {
-  return a.name === b.name && a.width === b.width && a.height === b.height
-}
-
-/**
- * Signature of the photo each climb's draft left out, by climb. Kept across
- * reloads inside the draft itself, so the two are always written together.
- */
-const omittedPhotos = new Map<string, string>()
-
-export const omittedPhoto = (routeId: string): string | undefined => omittedPhotos.get(routeId)
-
-/** Note which photo a draft left out, so an older one is never put under newer holds. Null means none is known. */
-export function rememberOmittedPhoto(routeId: string, signature: string | null) {
-  if (signature === null) omittedPhotos.delete(routeId)
-  else omittedPhotos.set(routeId, signature)
-}
-
-/**
- * Whether a stored photo may fill in for a missing one. False when the name or
- * size differs, or when the draft is known to have been made on another photo.
- * Drafts from before signatures were stored only have the name and size.
- */
-export function canRestorePhoto(routeId: string, missing: RouteImage, stored: RouteImage): boolean {
-  if (!couldBeSamePhoto(missing, stored)) return false
-  const expected = omittedPhoto(routeId)
-  return expected === undefined || expected === imageSignature(stored)
 }
 
 function decodeImage(src: string): Promise<HTMLImageElement> {
@@ -250,7 +197,7 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
     let image = route.image
     if (prior && !image.dataUrl) {
       const stored = await getPhoto(db, route.id)
-      if (stored && canRestorePhoto(route.id, image, stored)) image = stored
+      if (stored) image = withStoredPhoto(image, stored)
     }
     const sig = imageSignature(image)
     let thumbDataUrl = prior?.imageSignature === sig ? prior.thumbDataUrl : null
@@ -306,6 +253,17 @@ export async function loadClimb(id: string): Promise<Route> {
     // Edits made from here on must count as newer than the saved copy, even if the clock was set back.
     readEditStamp((await getMeta(db, id))?.editedAt)
     return await getClimb(db, id)
+  } finally {
+    db.close()
+  }
+}
+
+/** When the saved copy of a climb was edited, or undefined if the climb is not in the library. */
+export async function savedEditStamp(id: string): Promise<number | undefined> {
+  const db = await openDb()
+  try {
+    const meta = await getMeta(db, id)
+    return meta && readEditStamp(meta.editedAt)
   } finally {
     db.close()
   }

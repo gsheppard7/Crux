@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { imageForSave } from './photo'
 import { ROUTE_FORMAT, ROUTE_SCHEMA_VERSION, RouteSchema, type Route } from './schema'
 import { validateRoute, type RouteIssue } from './route'
 
@@ -15,7 +16,7 @@ export function serializeRoute(route: Route, opts: SerializeOptions = {}): strin
   const out: Route = {
     ...rest,
     updatedAt: opts.now ?? new Date().toISOString(),
-    image: { ...route.image, dataUrl: opts.embedImage === false ? null : route.image.dataUrl },
+    image: imageForSave(route.image, opts.embedImage !== false),
     startEdited,
     finishEdited,
     session,

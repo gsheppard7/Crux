@@ -7,7 +7,8 @@ import { DEFAULT_AVATAR_COLOR } from '../ui/avatarTheme'
 import type { Hold, Route } from '../model/schema'
 import version1Climb from '../../fixtures/minimal-route.crux.json?raw'
 import { failNextWrite } from '../test/storage'
-import { deleteClimb, imageSignature, listClimbs, loadClimb, loadClimbPhoto, rememberOmittedPhoto, saveClimb } from './library'
+import { imageSignature } from '../model/photo'
+import { deleteClimb, listClimbs, loadClimb, loadClimbPhoto, saveClimb } from './library'
 
 /** Minimal valid 1×1 PNG as a data URL. */
 const TINY_PNG =
@@ -159,11 +160,13 @@ describe('climb library', () => {
   ])('does not restore a same-named photo when the holds were placed on one %s', async (_name, dataUrl) => {
     const route = minimalRoute('r_replaced')
     await saveClimb(route)
-    rememberOmittedPhoto(route.id, imageSignature({ ...route.image, dataUrl }))
-    await saveClimb({ ...route, name: 'Newer holds', image: { ...route.image, dataUrl: null } })
+    const signature = imageSignature({ ...route.image, dataUrl })
+    await saveClimb({ ...route, name: 'Newer holds', image: { ...route.image, dataUrl: null, signature } })
     const loaded = await loadClimb(route.id)
     expect(loaded.name).toBe('Newer holds')
     expect(loaded.image.dataUrl).toBeNull()
+    // Still known after reopening, so a photo saved later is not taken for it either.
+    expect(loaded.image.signature).toBe(signature)
   })
 
   it('opens a climb stored in the version 1 format with unchanged coordinates', async () => {

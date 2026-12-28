@@ -4,7 +4,7 @@ Updated 2026-12-27 for the user and Codex, by the author of the Claude-owned cha
 
 The author had file tools only and ran nothing. "QA" means results reported by the QA reviews. The latest recorded `npm run check` **passed (exit 0) on commit `ffa79d3`**, the end of the tenth repair, run by Citadel on 2026-12-27. QA reports that it included 24 motion and 14 detection measurement tests.
 
-Commits after `ffa79d3` have no recorded run. In the eleventh repair, Claude changed documents only. In the twelfth, Claude changed `src/App.tsx`, `src/state/useRouteEditor.ts` and `src/lib/library.ts`, with tests. In the thirteenth, Claude changed the last two again, with a test.
+Commits after `ffa79d3` have no recorded run. In the eleventh repair, Claude changed documents only. In the twelfth, Claude changed `src/App.tsx`, `src/state/useRouteEditor.ts` and `src/lib/library.ts`, with tests. In the thirteenth, Claude changed the last two again, with a test. In the fourteenth, Claude changed all three, added `src/model/photo.ts`, and changed `src/model/schema.ts` and `src/model/serialize.ts`, with tests.
 
 Earlier results: passed on the ninth and eighth; passed on the fourth repair (`23c8e4a`); failed on the fifth (1 of 316 tests), which the sixth fixed; passed on the sixth (`b5701cb`); failed on the seventh (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause of the last failure, but this was never confirmed.
 
@@ -15,7 +15,7 @@ Earlier results: passed on the ninth and eighth; passed on the fourth repair (`2
 | Web version still works | Check passed on `ffa79d3` | `npm run check`, exit 0. Not checked by hand in a browser |
 | Xcode project, shared scheme, bundled `dist` | Not tested | Files are in `ios/`; no `xcodebuild` result |
 | Photo import, touch editing, safe areas | Component tests passed on `ffa79d3` | `src/App.photo.test.tsx`, `src/components/EditorCanvas.test.tsx`. No screenshots, simulator or phone run |
-| Local save and reopen | Component tests passed on `ffa79d3`. **Three defects found since**; the fixes have no recorded run | `src/App.session.test.tsx`, `src/model/serialize.test.ts`; findings 1, 2 and 8 |
+| Local save and reopen | Component tests passed on `ffa79d3`. **Seven defects found since**; the fixes have no recorded run | `src/App.session.test.tsx`, `src/App.photo.test.tsx`, `src/model/serialize.test.ts`; findings 1, 2, 8, 9 and 10 |
 | Beta playback, reach limits, determinism | Tests passed on `ffa79d3` | QA: 24 motion tests; equal betas on repeat runs |
 | Manual corrections survive detection | Tests passed on `ffa79d3` | `src/model/route.test.ts`, `src/App.detection.test.tsx` |
 | One measured mapping improvement | Passed on synthetic images | [Detection baseline](#detection-baseline); QA: 14 detection tests |
@@ -28,6 +28,8 @@ Earlier results: passed on the ninth and eighth; passed on the fourth repair (`2
 |---|---|---|---|
 | 1 | High | Undo or redo back to another climb kept the wrong climber and avatar color, and autosave stored them in that climb. Fixed in the twelfth repair. To close: pass the check | Claude |
 | 8 | High | An edit made while the separate copy of an outdated draft was being written was lost if the app closed before the copy was updated. Fixed in the thirteenth repair. To close: pass the check | Claude |
+| 9 | High | Undo after a photo was replaced and saved could put the new photo under the original holds. Fixed in the fourteenth repair. To close: pass the check | Claude |
+| 10 | High | Found by the audit in the fourteenth repair, and fixed there: edits lost when a climb was left before it was saved and the app closed; a draft reopened with the wrong climber; an original photo lost if replaced while loading. To close: pass the check | Claude |
 | 2 | Medium | Removing the last hold of a saved climb that never had a photo was not saved. Fixed in the twelfth repair. To close: pass the check | Claude |
 | 3 | Medium | The fixed baseline scores added to `tools/cv/evalRunner.test.ts` in the eleventh repair have no recorded run. To close: pass the check | Gemini |
 | 4 | Medium | Exports need WebKit to write blob URLs as `blob:crux://app/...`. Unverified; `ios/CruxTests` checks it | Claude |
@@ -77,8 +79,8 @@ Overall scores on the five synthetic fixtures, from the check on `ffa79d3`. **Th
 
 | Check | Result from reading the code |
 |---|---|
-| File ownership | Claude's seventh to thirteenth repairs touch no Gemini-owned file. Earlier commits need checking with `git log --stat` |
-| Saved format | Still version 2, with coordinates unchanged. Two optional fields, `startEdited` and `finishEdited`, were added. Library entries and drafts also hold an edit time, and a draft edited before its comparison holds an ID and revision for the separate copy. The copy's library entry holds that revision too. All are outside the route format |
+| File ownership | Claude's seventh to fourteenth repairs touch no Gemini-owned file. Earlier commits need checking with `git log --stat` |
+| Saved format | Still version 2, with coordinates unchanged. Three optional fields, `startEdited`, `finishEdited` and `image.signature`, were added. Library entries and drafts also hold an edit time, a draft notes that its climber is its own, and a draft edited before its comparison holds an ID and revision for the separate copy. The copy's library entry holds that revision too. Apart from the three optional fields, all are outside the route format |
 | Remote requests | A search of `src/`, `index.html` and `ios/` found no network calls or remote assets. The built files still need checking |
 | Photos and build output | No photo files found in the worktree. `dist` and `ios/build` are ignored by Git |
 | Signing | No team or profile in the project. The bundle ID is a placeholder |

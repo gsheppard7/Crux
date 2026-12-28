@@ -1,11 +1,14 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 import { readImageFile } from './lib/imageFile'
-import { createEmptyRoute } from './model/route'
-import type { RouteImage } from './model/schema'
+import { loadClimbPhoto, saveClimb } from './lib/library'
+import { createEmptyRoute, createHold } from './model/route'
+import type { Route, RouteImage } from './model/schema'
+import { serializeRoute } from './model/serialize'
 import { sampleRoutes } from './samples/sampleRoutes'
+import { DRAFT_STORAGE_KEY } from './state/useRouteEditor'
 
 vi.mock('./lib/imageFile', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./lib/imageFile')>()),
@@ -47,6 +50,67 @@ describe('dropping a file', () => {
     drop(new File(['x'], 'notes.txt', { type: 'text/plain' }))
     expect(screen.getByText(/Unsupported file “notes.txt”/)).toBeInTheDocument()
     expect(readImageFile).not.toHaveBeenCalled()
+  })
+})
+
+describe('replacing the photo of a draft stored without it', () => {
+  const original = photo('wall.jpg')
+  /** Another photo with the same name, size and encoded length. */
+  const replacement: RouteImage = { ...original, dataUrl: `data:image/png;base64,${btoa('WALL.JPG')}` }
+  const climb = (id: string): Route => ({
+    ...createEmptyRoute({ id, image: original }),
+    holds: [createHold({ id: 'h', label: '1', u: 0.5, v: 0.5 })],
+  })
+  const storeDraft = (route: Route) => localStorage.setItem(DRAFT_STORAGE_KEY, serializeRoute(route, { embedImage: false }))
+  const attachReplacement = async () => {
+    vi.mocked(readImageFile).mockResolvedValueOnce(replacement)
+    choosePhoto('wall.jpg')
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep 1 holds' }))
+    expect(shownPhoto()).toBe(replacement.dataUrl)
+  }
+  const storedPhoto = async (id: string) => (await loadClimbPhoto(id))?.dataUrl
+  const pause = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+
+  it.each([
+    ['records which photo it is', true],
+    ['is from before that was recorded', false],
+  ])('keeps the replacement off the original holds after autosave, undo and reopening, when the draft %s', async (_name, signed) => {
+    const id = `replaced-then-undone-${signed}`
+    storeDraft(climb(id))
+    if (!signed) {
+      const draft = JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY)!) as { image: { signature?: string } }
+      delete draft.image.signature
+      localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft))
+    }
+    const first = render(<App />)
+    await attachReplacement()
+    await waitFor(async () => expect(await storedPhoto(id)).toBe(replacement.dataUrl), { timeout: 3000 })
+
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+    await pause(100) // Time to look for the photo again.
+    expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
+    fireEvent(window, new Event('pagehide'))
+    await waitFor(async () => expect(await storedPhoto(id)).toBeUndefined())
+    first.unmount()
+
+    render(<App />)
+    await pause(100)
+    expect(screen.getByText(/Holds \(1\)/)).toBeInTheDocument()
+    expect(screen.queryByAltText('Wall photo')).not.toBeInTheDocument()
+  })
+
+  it('still brings the original back on undo when it was replaced before it had loaded', async () => {
+    const id = 'replaced-while-loading'
+    await saveClimb(climb(id))
+    storeDraft(climb(id))
+    render(<App />)
+    await attachReplacement()
+    await waitFor(async () => expect(await storedPhoto(id)).toBe(replacement.dataUrl), { timeout: 3000 })
+
+    fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+    expect(shownPhoto()).toBe(original.dataUrl)
+    fireEvent.click(screen.getByRole('button', { name: /Redo/ }))
+    expect(shownPhoto()).toBe(replacement.dataUrl)
   })
 })
 

@@ -72,6 +72,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 |---|---|
 | Saved climbs: photo, holds, climber profile, last beta, thumbnail | IndexedDB database `crux` |
 | Current draft, with its photo if it fits, or a fingerprint of the photo if not | localStorage `crux:draft:v1` |
+| A climb that was left before its latest edits were saved, removed once they are | localStorage `crux:unsaved:v1:<climb ID>` |
 | Climber profile: name, height, wingspan, weight, age, strength | localStorage `crux:climber:v1` |
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
@@ -80,7 +81,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 - **If they cannot be compared:** a warning offers Try again and Keep this version. Until one of them settles it, the library is not written and no other climb can be opened. Edits go to the draft only. If localStorage is also full, they are not stored, and the app says that autosave failed.
 - **Samples:** each time a sample is loaded it becomes a new climb in the library, so an edited copy is never replaced. Unwanted copies must be deleted by hand.
 - **Imports:** each JSON import also becomes a new climb, even if a saved climb has the same ID. Importing the same file twice makes two climbs. A file exported without its photo needs the photo attached again.
-- **Failed saves:** a warning names the climb and stays until that climb is saved. Its edits are kept in memory for retrying, so closing the app loses them unless they are also in the current draft.
+- **Failed saves:** a warning names the climb and stays until that climb is saved. Opening another climb first copies the unsaved one to localStorage, and the next launch saves it to the library. If localStorage has no room for the photo, the copy has only its fingerprint, so a photo that never reached the library is lost when the app closes. If localStorage has no room at all, the edits are lost too.
 - **Deleting a climb:** Climbs > Delete removes it at once, with no confirmation. If that climb is open, its draft and undo history are removed too, and a blank route replaces it. This cannot be undone.
 - **Deleting everything:** delete the app. There is no "erase all data" control. Exported files and device backups are not affected.
 - **Backups:** the app does not exclude its storage from iPhone backups, so climbs and photos may be included in them. Not tested.
@@ -103,7 +104,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and change 25 from the thirteenth; they have no recorded run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and change 25 from the thirteenth, and changes 26 to 29 from the fourteenth; they have no recorded run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -132,6 +133,10 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 23 | Undo or redo back to another climb kept the wrong climber and avatar color, and autosave then stored them in that climb | Changed, with regression tests |
 | 24 | Removing the last hold of a saved climb that never had a photo was not saved, so the hold came back on reopening | Changed, with a regression test |
 | 25 | An edit made while the separate climb of change 22 was being written was lost if the app closed before that climb was written again | Changed: the draft and that climb store which edits they hold, and the next launch compares them. With a regression test |
+| 26 | After a photo was replaced and saved, undo could put the new photo under the original holds if both had the same name and size | Changed: each undo state, draft and saved climb records which photo it is missing. With regression tests |
+| 27 | Replacing a photo while the original was still loading meant undo could not bring the original back | Changed, with a regression test |
+| 28 | If a save failed or was cut off and another climb was opened, closing the app lost the first climb's edits | Changed: they are stored separately until the library has them. With regression tests |
+| 29 | After a relaunch, a draft could get the climber of another climb, or an older version of its own climber | Changed: the draft stores its climber, and a climber change counts as an edit. With regression tests |
 
 ## Simulator checks
 

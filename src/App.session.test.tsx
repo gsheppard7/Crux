@@ -10,7 +10,7 @@ import { serializeRoute } from './model/serialize'
 import { emptySession } from './model/session'
 import { sampleRoutes } from './samples/sampleRoutes'
 import { loadAvatarColor } from './ui/avatarTheme'
-import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
+import { DRAFT_STORAGE_KEY, loadDraft, PARKED_PREFIX } from './state/useRouteEditor'
 import { stubMediaQueries } from './test/media'
 import { beforeEachWrite, failNextWrite } from './test/storage'
 
@@ -254,13 +254,58 @@ describe('undo and redo across climbs', () => {
     const { session } = await loadClimb(id)
     return [session?.climber.name, session?.avatarColor]
   }
+  const withClimber = (id: string, name: string, climber: string, color: string): Route => ({
+    ...photoRoute(id),
+    name,
+    session: emptySession({ ...DEFAULT_CLIMBER, name: climber }, color),
+  })
+  const renameClimber = (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Climber' }))
+    const dialog = within(screen.getByRole('dialog'))
+    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: name } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  }
+
+  it('reopens a draft with its own climber when the app closed just after another climb was opened', async () => {
+    await saveClimb(withClimber('closed-a', 'Closed A', 'Ana', SKY))
+    await saveClimb(withClimber('closed-b', 'Closed B', 'Ben', VIOLET))
+    const first = render(<App initialRoute={() => photoRoute('closed-start')} />)
+    await openSaved('Closed A')
+    await pause(600)
+    const draft = localStorage.getItem(DRAFT_STORAGE_KEY)!
+    await openSaved('Closed B')
+    first.unmount()
+    // The second climb's climber is stored at once, but its draft was not written yet.
+    localStorage.setItem(DRAFT_STORAGE_KEY, draft)
+    expect(loadClimber().name).toBe('Ben')
+
+    render(<App />)
+    setAngle(5)
+    await waitFor(async () => expect((await loadClimb('closed-a')).wall.angleDeg).toBe(5), { timeout: 3000 })
+    expect(await stored('closed-a')).toEqual(['Ana', SKY])
+  })
+
+  it('keeps a climber change that reached the library but not the draft', async () => {
+    const id = 'climber-not-in-draft'
+    const first = render(<App initialRoute={() => photoRoute(id)} />)
+    renameClimber('Ana')
+    hideApp()
+    await waitFor(async () => expect((await stored(id))[0]).toBe('Ana'))
+    const full = vi.spyOn(Object.getPrototypeOf(localStorage) as Storage, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    renameClimber('Ana 2')
+    hideApp()
+    await waitFor(async () => expect((await stored(id))[0]).toBe('Ana 2'))
+    first.unmount()
+    full.mockRestore()
+
+    render(<App />)
+    await pause(1500) // Longer than both autosaves.
+    expect((await stored(id))[0]).toBe('Ana 2')
+  })
 
   it('keeps each climb its own climber and avatar color through autosave and reopening', async () => {
-    const withClimber = (id: string, name: string, climber: string, color: string): Route => ({
-      ...photoRoute(id),
-      name,
-      session: emptySession({ ...DEFAULT_CLIMBER, name: climber }, color),
-    })
     await saveClimb(withClimber('undo-a', 'Climb A', 'Ana', SKY))
     await saveClimb(withClimber('undo-b', 'Climb B', 'Ben', VIOLET))
     render(<App initialRoute={() => photoRoute('undo-start')} />)
@@ -268,10 +313,7 @@ describe('undo and redo across climbs', () => {
     expect(current()).toEqual(['Ana', SKY])
 
     // A profile change is not an undo step, so history must pick it up when the climb is left.
-    fireEvent.click(screen.getByRole('button', { name: 'Climber' }))
-    const dialog = within(screen.getByRole('dialog'))
-    fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Ana 2' } })
-    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    renameClimber('Ana 2')
     await openSaved('Climb B')
     expect(current()).toEqual(['Ben', VIOLET])
 
@@ -293,6 +335,100 @@ describe('undo and redo across climbs', () => {
     await openSaved('Climb B')
     expect(current()).toEqual(['Ben', VIOLET])
   }, 20_000)
+})
+
+describe('closing the app after leaving a climb the library has not saved', () => {
+  const angleOf = async (id: string) => (await loadClimb(id)).wall.angleDeg
+  const parkedText = (id: string) => localStorage.getItem(PARKED_PREFIX + id)
+  /** A route as stored in localStorage, last edited at `editedAt`. */
+  const storedText = (route: Route, editedAt: number, embedImage = true) => {
+    const version = { ...route, editedAt }
+    return serializeRoute(version, { embedImage })
+  }
+
+  it.each<[string, (name: string) => Promise<void>]>([
+    ['opening another climb', async () => {}],
+    [
+      'redoing into another climb',
+      async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Undo/ }))
+        expect(angleInput().value).toBe('5')
+        fireEvent.click(screen.getByRole('button', { name: /Redo/ }))
+      },
+    ],
+  ])('saves its edits on the next launch after %s', async (name, more) => {
+    const id = `parked ${name}`
+    const next = `next ${name}`
+    await saveClimb({ ...photoRoute(id), name: id })
+    await saveClimb({ ...photoRoute(next), name: next })
+    const first = render(<App initialRoute={() => ({ ...photoRoute(id), name: id })} />)
+    const row = await savedClimb(next)
+    setAngle(5)
+    const full = beforeEachWrite(() => {
+      throw new Error('Storage is full')
+    })
+    fireEvent.click(row.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByText(`Loaded “${next}”`)).toBeInTheDocument()
+    await more(name)
+    hideApp()
+    expect(loadDraft()?.id).toBe(next) // The only draft now belongs to the other climb.
+    await pause(200)
+    first.unmount()
+    full.mockRestore()
+    expect(await angleOf(id)).toBe(0)
+
+    render(<App />)
+    await waitFor(async () => expect(await angleOf(id)).toBe(5))
+    expect((await loadClimb(id)).image.dataUrl).toBe(PHOTO)
+    await waitFor(() => expect(parkedText(id)).toBeNull())
+  })
+
+  it('does not write an older version over a newer saved climb', async () => {
+    const id = 'parked-outdated'
+    await saveClimb(setWall(photoRoute(id), { angleDeg: 8 }), { editedAt: 10 })
+    localStorage.setItem(PARKED_PREFIX + id, storedText(setWall(photoRoute(id), { angleDeg: 5 }), 5))
+    render(<App initialRoute={() => photoRoute('parked-other')} />)
+    await waitFor(() => expect(parkedText(id)).toBeNull())
+    await pause(150)
+    expect(await angleOf(id)).toBe(8)
+  })
+
+  it('opens the later version when the draft of the same climb is older, with the photo from the draft', async () => {
+    const id = 'parked-newer-than-draft'
+    localStorage.setItem(DRAFT_STORAGE_KEY, storedText(setWall(photoRoute(id), { angleDeg: 5 }), 5))
+    localStorage.setItem(PARKED_PREFIX + id, storedText(setWall(photoRoute(id), { angleDeg: 6 }), 6, false))
+    render(<App />)
+    expect(angleInput().value).toBe('6')
+    expect(screen.getByAltText('Wall photo')).toHaveAttribute('src', PHOTO)
+    await waitFor(async () => expect(await angleOf(id)).toBe(6), { timeout: 3000 })
+    await waitFor(() => expect(parkedText(id)).toBeNull())
+  })
+
+  it('keeps the version and shows a warning when it cannot be saved, until a retry works', async () => {
+    const id = 'parked-retry'
+    localStorage.setItem(PARKED_PREFIX + id, storedText({ ...setWall(photoRoute(id), { angleDeg: 5 }), name: id }, 5))
+    const open = failLibrary('Storage is busy')
+    render(<App initialRoute={() => photoRoute('parked-retry-other')} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/“parked-retry”.*Storage is busy/)
+    expect(parkedText(id)).not.toBeNull()
+
+    open.mockRestore()
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Try again' }))
+    await waitFor(async () => expect(await angleOf(id)).toBe(5))
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
+    expect(parkedText(id)).toBeNull()
+  })
+
+  it('does not bring back a deleted climb', async () => {
+    const id = 'parked-deleted'
+    await saveClimb({ ...photoRoute(id), name: id })
+    render(<App initialRoute={() => photoRoute('parked-deleted-other')} />)
+    const row = await savedClimb(id)
+    localStorage.setItem(PARKED_PREFIX + id, storedText(photoRoute(id), Date.now() + 1000))
+    fireEvent.click(row.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/Climb removed/)).toBeInTheDocument()
+    expect(parkedText(id)).toBeNull()
+  })
 })
 
 describe('climbs without a photo or holds', () => {

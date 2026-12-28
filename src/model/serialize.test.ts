@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { imageSignature } from './photo'
 import { parseRouteJson, routeFileName, serializeRoute } from './serialize'
 import { addHold, createEmptyRoute, createHold, toggleFinish, toggleStart } from './route'
 import { RouteSchema, type Route } from './schema'
@@ -55,6 +56,16 @@ describe('JSON serialization', () => {
   it('can omit the embedded image', () => {
     const p = parseRouteJson(serializeRoute(makeRoute(), { embedImage: false }))
     expect(p.ok && p.route.image.dataUrl).toBe(null)
+  })
+
+  it('records which photo was left out, and keeps that when saved again', () => {
+    const route = makeRoute()
+    const p = parseRouteJson(serializeRoute(route, { embedImage: false }))
+    if (!p.ok) throw new Error(p.errors.join())
+    expect(p.route.image.signature).toBe(imageSignature(route.image))
+    const again = parseRouteJson(serializeRoute(p.route))
+    expect(again.ok && again.route.image).toEqual(p.route.image)
+    expect(serializeRoute(route)).not.toContain('signature')
   })
 
   it('every sample route is valid and round-trips', () => {

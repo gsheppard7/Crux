@@ -62,6 +62,7 @@ Rules for changing the schema:
 | `image.name` | string | Original file name. |
 | `image.width`, `image.height` | positive int | Pixel size that the normalized coordinates refer to. |
 | `image.dataUrl` | `data:image/…` or `null` | Embedded photo (JPEG, re-encoded with EXIF/GPS stripped). `null` means it was exported without the photo, and the user can re-attach it. |
+| `image.signature` | string, optional | Only when `dataUrl` is `null`: the name, size and content hash of the photo that was left out, so another photo with the same name is not put under its holds. Empty means that no stored photo is the right one. Missing means not known, so older files need no migration. |
 | `wall.angleDeg` | number in [−45, 90] | 0 = vertical, + = overhang, − = slab, 90 = roof. |
 | `wall.metersPerPixel` | number > 0 | Real-world scale. |
 | `wall.scaleSource` | `"default" \| "wall-width" \| "reference-hold" \| "floor-height"` | How the scale was obtained. |

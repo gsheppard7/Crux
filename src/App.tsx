@@ -23,10 +23,19 @@ import { copyAsNewClimb } from './planner/stamp'
 import type { PlanResult } from './planner/types'
 import { parseRouteJson, routeFileName, serializeRoute } from './model/serialize'
 import { openSample, sampleRoutes } from './samples/sampleRoutes'
-import { onAppHide, useRouteEditor, type RouteVersion } from './state/useRouteEditor'
+import {
+  loadDraftSession,
+  onAppHide,
+  parkClimb,
+  parkedClimb,
+  parkedClimbs,
+  unparkClimb,
+  useRouteEditor,
+  type RouteVersion,
+} from './state/useRouteEditor'
 import { downloadText, mayBeImage, readImageFile } from './lib/imageFile'
 import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
-import { deleteClimb, loadClimb, nextEditStamp, saveClimb, type SaveOptions } from './lib/library'
+import { deleteClimb, loadClimb, nextEditStamp, saveClimb, savedEditStamp, type SaveOptions } from './lib/library'
 import type { Rgb } from './integration/holdColor'
 import { EditorCanvas, type Tool } from './components/EditorCanvas'
 import { HoldInspector, Kbd } from './components/HoldInspector'
@@ -73,9 +82,25 @@ const looksUntouched = (r: Route) =>
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
 
+/** The route with this climber and avatar color, keeping its plan. */
+const sessionWith = (r: Route, climber: ClimberProfile, avatarColor: string): Route =>
+  setSession(
+    r,
+    sessionFromParts(climber, avatarColor, (r.session?.plan as PlanResult | null) ?? null, r.session?.betaIndex ?? 0, r.session?.stamp ?? ''),
+  )
+
+/** A climb from the library, or its parked version if the library does not have that yet. */
+async function loadLatestClimb(id: string): Promise<Route> {
+  const parked = parkedClimb(id)
+  if (parked && parked.editedAt > ((await savedEditStamp(id)) ?? -1)) return parked.route
+  return loadClimb(id)
+}
+
 export default function App({ initialRoute }: { initialRoute?: () => Route }) {
-  const [climber, setClimber] = useState<ClimberProfile>(() => loadClimber())
-  const [avatarColor, setAvatarColor] = useState(() => loadAvatarColor())
+  // The draft's own climber comes first. The stored one can belong to a climb that was opened just before the app closed.
+  const [draftSession] = useState(() => (initialRoute ? null : loadDraftSession()))
+  const [climber, setClimber] = useState<ClimberProfile>(() => draftSession?.climber ?? loadClimber())
+  const [avatarColor, setAvatarColor] = useState(() => draftSession?.avatarColor ?? loadAvatarColor())
   const [toast, setToast] = useState<Toast | null>(null)
   /** Use the climber and avatar color saved with a climb. */
   const adoptSession = useCallback((r: Route) => {
@@ -93,8 +118,9 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     },
     [adoptSession],
   )
-  const editor = useRouteEditor(initialRoute, onNewerCopy)
-  const { route, revision, editedAt, draftCheck, apply, amend, replace, forget } = editor
+  const withSession = useCallback((r: Route) => sessionWith(r, climber, avatarColor), [climber, avatarColor])
+  const editor = useRouteEditor(initialRoute, onNewerCopy, withSession)
+  const { route, routeForSave, revision, editedAt, draftCheck, apply, amend, replace, forget } = editor
   const reconciling = draftCheck !== 'done'
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('select')
@@ -126,26 +152,17 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
   /** Climbs deleted in this session. A pending autosave must not write them again. */
   const deletedClimbs = useRef(new Set<string>())
 
-  const routeForSave = useMemo(
-    () =>
-      setSession(
-        route,
-        sessionFromParts(
-          climber,
-          avatarColor,
-          (route.session?.plan as PlanResult | null) ?? null,
-          route.session?.betaIndex ?? 0,
-          route.session?.stamp ?? '',
-        ),
-      ),
-    [route, climber, avatarColor],
-  )
   const versionForSave = useMemo<RouteVersion>(() => ({ route: routeForSave, editedAt }), [routeForSave, editedAt])
   /** The open climb's session now, for loads that finish after it has changed. */
   const sessionNow = useRef(routeForSave.session)
   useEffect(() => {
     sessionNow.current = routeForSave.session
   }, [routeForSave])
+  /** What is open now, for work that finishes after the climb has changed. */
+  const openNow = useRef({ route, revision })
+  useEffect(() => {
+    openNow.current = { route, revision }
+  }, [route, revision])
 
   /** Saves can finish out of order, so each is numbered when it starts. */
   const saveAttempts = useRef(0)
@@ -170,7 +187,10 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       if (!(await saveClimb(r, { ...opts, editedAt: version.editedAt }))) return false
       lastSavedAttempt.current.set(r.id, Math.max(attempt, lastSavedAttempt.current.get(r.id) ?? 0))
       const isLatest = unsavedClimbs.current.get(r.id) === version
-      if (isLatest) unsavedClimbs.current.delete(r.id)
+      if (isLatest) {
+        unsavedClimbs.current.delete(r.id)
+        unparkClimb(r.id)
+      }
       if (isLatest || attempt > (lastFailedAttempt.current.get(r.id) ?? 0)) clearFailure(r.id)
       return true
     } catch (e) {
@@ -194,6 +214,49 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       void persistClimb(version, { thumbnail: false, onlyExisting: looksUntouched(version.route) }).then(() => flushingClimbs.current.delete(version))
     }
   }, [persistClimb])
+
+  /**
+   * Before another climb is opened: its draft will replace the open one's, so
+   * park the open climb if the library has not confirmed its latest version,
+   * then save it, because its autosave timer is about to be cancelled.
+   */
+  const leaveOpenClimb = useCallback(() => {
+    const version = unsavedClimbs.current.get(openNow.current.route.id)
+    if (version) parkClimb(version)
+    flushClimbs()
+  }, [flushClimbs])
+
+  /**
+   * Save climbs that an earlier launch left parked. The open climb is skipped,
+   * because opening its draft already compared the two.
+   */
+  const resumeParked = useCallback(() => {
+    for (const version of parkedClimbs()) {
+      const { id, name } = version.route
+      const handled = () => id === openNow.current.route.id || unsavedClimbs.current.has(id) || deletedClimbs.current.has(id)
+      if (handled()) continue
+      savedEditStamp(id)
+        .then((savedAt) => {
+          if (handled()) return
+          if (savedAt === undefined ? looksUntouched(version.route) : savedAt >= version.editedAt) {
+            unparkClimb(id)
+            clearFailure(id)
+          } else {
+            unsavedClimbs.current.set(id, version)
+            void persistClimb(version)
+          }
+        })
+        .catch((e: Error | null) => {
+          // It stays parked, so nothing is lost.
+          setSaveFailures((failures) => new Map(failures).set(id, { name, message: e?.message || 'Storage is unavailable.' }))
+        })
+    }
+  }, [persistClimb, clearFailure])
+  useEffect(() => resumeParked(), [resumeParked])
+  const retrySaves = () => {
+    flushClimbs()
+    resumeParked()
+  }
 
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
@@ -267,8 +330,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     (next: Route, message: string) => {
       // The open draft cannot be saved yet, and the next climb would replace it.
       if (blockedByDraftCheck()) return
-      // Replacing the route cancels its autosave timer, so save the outgoing climb first.
-      flushClimbs()
+      leaveOpenClimb()
       // Opening a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
       replace(next, sessionNow.current)
@@ -278,7 +340,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       setToast({ message, tone: 'ok' })
       void persistClimb({ route: next, editedAt: nextEditStamp() })
     },
-    [blockedByDraftCheck, replace, flushClimbs, persistClimb, adoptSession],
+    [blockedByDraftCheck, replace, leaveOpenClimb, persistClimb, adoptSession],
   )
 
   /**
@@ -292,14 +354,13 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
       const target = direction === 'undo' ? undoTarget : redoTarget
       if (!target) return
       if (target.id !== route.id) {
-        // As in `loadRoute`, the outgoing climb's autosave timer is about to be cancelled.
-        flushClimbs()
+        leaveOpenClimb()
         adoptSession(target)
       }
       if (direction === 'undo') undo(sessionNow.current)
       else redo(sessionNow.current)
     },
-    [undoTarget, redoTarget, undo, redo, route, flushClimbs, adoptSession],
+    [undoTarget, redoTarget, undo, redo, route, leaveOpenClimb, adoptSession],
   )
 
   /** Open a climb from the library, unless this session has edits to it that the library does not. */
@@ -314,7 +375,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         return
       }
       // Looked up before reading, because a save that finishes meanwhile removes the entry.
-      const next = unsavedClimbs.current.get(id)?.route ?? (await loadClimb(id))
+      const next = unsavedClimbs.current.get(id)?.route ?? (await loadLatestClimb(id))
       loadRoute(next, `Loaded “${next.name}”`)
     },
     [blockedByDraftCheck, openId, openName, loadRoute],
@@ -330,6 +391,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         throw e
       }
       unsavedClimbs.current.delete(id)
+      unparkClimb(id)
       clearFailure(id)
       forget(id, blankRoute())
       setToast({ message: 'Climb removed from library', tone: 'warn' })
@@ -349,11 +411,6 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
     [apply],
   )
 
-  /** What is open now, for photo reads that finish after the climb has changed. */
-  const openNow = useRef({ route, revision })
-  useEffect(() => {
-    openNow.current = { route, revision }
-  }, [route, revision])
   const photoReads = useRef(0)
   const handleImageFile = useCallback(
     async (file: File) => {
@@ -753,7 +810,7 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
               ? `Your latest changes are not saved in Climbs (${failure.message}). Use Export JSON to keep a copy.`
               : `Changes to “${failure.name}” are not saved in Climbs (${failure.message}). Try again, or open it to export a copy.`}
           </span>
-          <Button onClick={flushClimbs}>Try again</Button>
+          <Button onClick={retrySaves}>Try again</Button>
           {id !== route.id && (
             <Button onClick={() => void openClimb(id).catch((e: Error) => setToast({ message: e.message, tone: 'error' }))}>Open climb</Button>
           )}
@@ -831,7 +888,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
         >
           <div hidden={hiddenUnless('beta')}>
             <BetaPanel
-              key={`beta-${route.id}-${route.session?.stamp ?? 'new'}`}
+              // A session without a plan has an empty stamp. Gaining one must not reset the panel.
+              key={`beta-${route.id}-${route.session?.stamp || 'new'}`}
               route={route}
               profile={climber}
               sessionStamp={route.session?.stamp ?? ''}
@@ -986,6 +1044,8 @@ export default function App({ initialRoute }: { initialRoute?: () => Route }) {
             setAvatarColor(color)
             saveClimber(p)
             saveAvatarColor(color)
+            // Not an undo step, but it changes what is saved, so it needs its own edit stamp.
+            amend((r) => sessionWith(r, p, color))
           }}
           onClose={() => setClimberOpen(false)}
         />
