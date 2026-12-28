@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import type { Hold, Route } from '../model/schema'
 import {
   clamp,
@@ -19,9 +19,20 @@ import {
   type ViewState,
   type ViewTransform,
 } from '../model/coords'
-import { addHold, createHold, holdRole, MAX_HOLD_RADIUS, MIN_HOLD_RADIUS, moveHold, removeHold, setWall, updateHold } from '../model/route'
+import {
+  addHold,
+  createHold,
+  holdRole,
+  MAX_HOLD_RADIUS,
+  MIN_HOLD_RADIUS,
+  moveHold,
+  removeHold,
+  setWall,
+  updateHold,
+  type HoldRole,
+} from '../model/route'
 import type { CommitOptions } from '../state/useRouteEditor'
-import { ROLE_COLORS } from '../ui/theme'
+import { GLASS, MARKER_CASING, ROLE_COLORS } from '../ui/theme'
 import { TOUCH_QUERY, useMediaQuery } from '../ui/useMediaQuery'
 
 export type Tool = 'select' | 'add' | 'outline'
@@ -57,6 +68,8 @@ type Gesture =
   /** Touch only: acts when the finger lifts, so a second finger or a drag can still turn it into a pinch or pan. */
   | { kind: 'tap'; pointerId: number; start: Point; action: 'outline' | 'pick' }
   | { kind: 'pinch'; ids: [number, number]; startView: ViewState; startMid: Point; startDist: number }
+
+type HoldHandler = (e: ReactPointerEvent, hold: Hold) => void
 
 const DRAG_THRESHOLD_PX = 3
 /** A finger wobbles more than a mouse. */
@@ -124,10 +137,11 @@ export function EditorCanvas({
   compact = false,
   readOnly = false,
   overlay,
-  pickMode,
+  pickMode: pickRequested,
   onPickColor,
 }: Props) {
   const tool = readOnly ? 'select' : chosenTool
+  const pickMode = !!pickRequested && !readOnly
   const coarse = useMediaQuery(TOUCH_QUERY)
   const [containerRef, size] = useElementSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
@@ -141,6 +155,8 @@ export function EditorCanvas({
   const [draft, setDraft] = useState<{ u: number; v: number }[]>([])
   const image = route.image
   const t = viewTransform(size, image, view)
+  /** The coordinates under the mouse, for editing on a desktop only. */
+  const showReadout = !readOnly && !compact
 
   // Latest values for the native wheel listener.
   const latest = useRef({ view, size, image, onViewChange })
@@ -396,7 +412,7 @@ export function EditorCanvas({
 
   const onPointerMove = (e: ReactPointerEvent) => {
     const p = localPoint(e)
-    if (!isTouch(e)) setHover(p)
+    if (showReadout && !isTouch(e)) setHover(p)
     if (touches.current.has(e.pointerId)) touches.current.set(e.pointerId, p)
     const threshold = isTouch(e) ? TOUCH_DRAG_THRESHOLD_PX : DRAG_THRESHOLD_PX
     const g = gesture.current
@@ -412,6 +428,8 @@ export function EditorCanvas({
       return
     }
     if (g.pointerId !== e.pointerId) return
+    // The canvas can turn read-only while a finger is still down.
+    if (readOnly && g.kind !== 'pan') return
     if (g.kind === 'tap') {
       if (distance(p, g.start) < threshold) return
       gesture.current = { kind: 'pan', pointerId: e.pointerId, start: g.start, startView: view, moved: true, deselectOnClick: false }
@@ -482,7 +500,7 @@ export function EditorCanvas({
 
   const frame = wallFrame(image, route.wall)
   const hoverInfo = (() => {
-    if (!hover) return null
+    if (!hover || !showReadout) return null
     const ip = screenToImage(t, hover)
     if (!isInsideImage(image, ip)) return null
     const n = imageToNormalized(image, ip)
@@ -510,6 +528,14 @@ export function EditorCanvas({
     onPickColor({ r, g, b }, n)
   }
 
+  // Stable handlers, so moving the climber does not redraw every hold.
+  const holdHandlers = useRef<{ press: HoldHandler; pressHandle: HoldHandler } | null>(null)
+  useLayoutEffect(() => {
+    holdHandlers.current = { press: onHoldPointerDown, pressHandle: onHandlePointerDown }
+  })
+  const pressHold = useCallback<HoldHandler>((e, hold) => holdHandlers.current?.press(e, hold), [])
+  const pressHandle = useCallback<HoldHandler>((e, hold) => holdHandlers.current?.pressHandle(e, hold), [])
+
   // Draw the selected hold last so it sits on top.
   const ordered = [...route.holds].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
   // With an adding tool, keep hold targets tight so a new hold can go next to an old one.
@@ -529,17 +555,26 @@ export function EditorCanvas({
       </ToolButton>
     </>
   )
-  const fitButton = (
-    <ToolButton onClick={() => onViewChange(fitView(image))} title="Fit photo (0)">
-      Fit
-    </ToolButton>
+  const zoomButtons = (
+    <>
+      <ToolButton onClick={() => zoomBy(1 / 1.25)} title="Zoom out" label="Zoom out">
+        −
+      </ToolButton>
+      {!compact && (
+        <span className="w-12 text-center text-sm tabular-nums" data-testid="zoom-level">
+          {Math.round(view.zoom * 100)}%
+        </span>
+      )}
+      <ToolButton onClick={() => zoomBy(1.25)} title="Zoom in" label="Zoom in">
+        +
+      </ToolButton>
+      <ToolButton onClick={() => onViewChange(fitView(image))} title="Fit photo (0)">
+        Fit
+      </ToolButton>
+    </>
   )
   const outlineBar = tool === 'outline' && (
-    <div
-      role="group"
-      aria-label="Outline actions"
-      className="pointer-events-auto flex flex-wrap items-center gap-1 rounded-md border border-stone-700 bg-stone-900/90 px-2 py-1 text-[11px] text-stone-300"
-    >
+    <div role="group" aria-label="Outline actions" className={`${GLASS} pointer-events-auto flex flex-wrap items-center gap-1 px-3 py-1 text-xs`}>
       <span className="mr-auto pr-1">
         {compact
           ? draft.length === 0
@@ -562,12 +597,14 @@ export function EditorCanvas({
   return (
     <div className="flex h-full w-full flex-col">
     {compact && !readOnly && (
-      <div role="toolbar" aria-label="Photo tools" className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-stone-800 bg-stone-900 px-2 py-1">
+      <div
+        role="toolbar"
+        aria-label="Photo tools"
+        className="flex shrink-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-white/10 bg-stone-950/80 px-2 py-1 backdrop-blur-xl"
+      >
         {toolButtons}
         <span className="flex-1" />
-        <ToolButton onClick={() => zoomBy(1 / 1.25)} title="Zoom out">−</ToolButton>
-        {fitButton}
-        <ToolButton onClick={() => zoomBy(1.25)} title="Zoom in">+</ToolButton>
+        {zoomButtons}
       </div>
     )}
     <div
@@ -584,22 +621,25 @@ export function EditorCanvas({
           style={{ left: t.offsetX, top: t.offsetY, width: imgW, height: imgH }}
         />
       ) : (
-        <div
-          className="pointer-events-none absolute flex items-center justify-center border border-dashed border-stone-500 bg-stone-800 text-sm text-stone-400"
-          style={{
-            left: t.offsetX,
-            top: t.offsetY,
-            width: imgW,
-            height: imgH,
-            backgroundImage:
-              'linear-gradient(#44403c 1px, transparent 1px), linear-gradient(90deg, #44403c 1px, transparent 1px)',
-            backgroundSize: `${imgW / 10}px ${imgH / 10}px`,
-          }}
-        >
-          <span className="rounded bg-stone-900/80 px-3 py-1">
-            Photo not embedded ({image.width}×{image.height}) — {compact ? 'choose it in the Photo step' : 'attach it from the toolbar'}
-          </span>
-        </div>
+        <>
+          {/* Where the photo would be, so any holds keep their frame. */}
+          <div
+            className="pointer-events-none absolute rounded-3xl bg-linear-to-b from-white/10 to-white/[0.03]"
+            style={{ left: t.offsetX, top: t.offsetY, width: imgW, height: imgH }}
+          />
+          <div
+            data-testid="photo-empty"
+            className={`pointer-events-none absolute inset-0 grid justify-items-center p-6 text-center ${route.holds.length > 0 ? 'content-end pb-20' : 'content-center'}`}
+          >
+            <svg viewBox="0 0 48 48" className="mb-3 h-12 w-12 text-stone-400" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinejoin="round" aria-hidden="true">
+              <rect x="5" y="9" width="38" height="30" rx="7" />
+              <path d="m6 34 11-12 8 8 6-6 11 11" />
+              <circle cx="32" cy="18" r="3" />
+            </svg>
+            <p className="text-lg font-semibold text-white">{image.name ? 'Photo not embedded' : 'No wall photo yet'}</p>
+            <p className="mt-1 max-w-64 text-sm text-stone-400">{compact ? 'Choose one in the Photo step' : 'Attach one from the toolbar'}</p>
+          </div>
+        </>
       )}
 
       <svg
@@ -632,107 +672,26 @@ export function EditorCanvas({
             capture={capture}
           />
         )}
-        {ordered.map((hold) => {
-          const c = normalizedToScreen(t, image, hold)
-          const r = Math.max(3, radiusToScreen(t, image, hold.radius))
-          const role = holdRole(route, hold)
-          const color = ROLE_COLORS[role]
-          const selected = hold.id === selectedId
-          const footOnly = hold.allowFoot && !hold.allowHand
-          const dash = role === 'off-route' ? '4 4' : footOnly ? '2 3' : undefined
-          const facing = hold.facingDeg === null ? null : (hold.facingDeg * Math.PI) / 180
-          const handleReach = r + (coarse ? TOUCH_HANDLE_GAP_PX : 0)
-          // Flip the handle to the left when it would be cut off at the right edge.
-          const side = coarse && c.x + handleReach + 8 > size.width ? -1 : 1
-          return (
-            <g
-              key={hold.id}
-              data-testid={`hold-${hold.id}`}
-              onPointerDown={(e) => onHoldPointerDown(e, hold)}
-              style={{ cursor: spaceDown || readOnly ? undefined : 'move' }}
-              opacity={role === 'off-route' && !selected ? 0.7 : 1}
-            >
-              <circle cx={c.x} cy={c.y} r={Math.max(r, minHitRadius)} fill="transparent" />
-              {selected && <circle cx={c.x} cy={c.y} r={r + 5} fill="none" stroke="#fff" strokeOpacity={0.9} strokeWidth={2} />}
-              {hold.outline && hold.outline.length >= 3 ? (
-                <polygon
-                  points={hold.outline
-                    .map((p) => {
-                      const s = normalizedToScreen(t, image, p)
-                      return `${s.x},${s.y}`
-                    })
-                    .join(' ')}
-                  fill={color}
-                  fillOpacity={selected ? 0.28 : 0.16}
-                  stroke={color}
-                  strokeWidth={selected ? 3 : 2.25}
-                  strokeLinejoin="round"
-                  strokeDasharray={dash}
-                  style={{ filter: 'drop-shadow(0 0 2px rgba(0,0,0,.9))' }}
-                />
-              ) : (
-                <circle
-                  cx={c.x}
-                  cy={c.y}
-                  r={r}
-                  fill={color}
-                  fillOpacity={selected ? 0.22 : 0.08}
-                  stroke={color}
-                  strokeWidth={selected ? 3 : 2.25}
-                  strokeDasharray={dash}
-                  style={{ filter: 'drop-shadow(0 0 2px rgba(0,0,0,.9))' }}
-                />
-              )}
-              {role === 'start-finish' && (
-                <circle cx={c.x} cy={c.y} r={r + 3} fill="none" stroke={ROLE_COLORS.finish} strokeWidth={2} strokeDasharray="5 3" />
-              )}
-              {facing !== null && (
-                <line
-                  x1={c.x}
-                  y1={c.y}
-                  x2={c.x + Math.sin(facing) * r * 0.85}
-                  y2={c.y - Math.cos(facing) * r * 0.85}
-                  stroke={color}
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  style={{ filter: 'drop-shadow(0 0 1px rgba(0,0,0,.9))' }}
-                />
-              )}
-              <text
-                x={c.x + r * 0.72 + 3}
-                y={c.y - r * 0.72 - 3}
-                fontSize={12}
-                fontWeight={700}
-                fill="#fff"
-                stroke="#000"
-                strokeWidth={3}
-                paintOrder="stroke"
-                className="pointer-events-none"
-              >
-                {role === 'start' || role === 'start-finish' ? `S ${hold.label}` : role === 'finish' ? `F ${hold.label}` : hold.label}
-              </text>
-              {selected && !readOnly && tool !== 'outline' && !pickMode && (
-                <g style={{ cursor: 'ew-resize' }} onPointerDown={(e) => onHandlePointerDown(e, hold)}>
-                  {coarse && (
-                    <>
-                      <line x1={c.x + side * r} y1={c.y} x2={c.x + side * handleReach} y2={c.y} stroke="#fff" strokeWidth={2} className="pointer-events-none" />
-                      <circle data-testid="resize-touch-area" cx={c.x + side * handleReach} cy={c.y} r={TOUCH_RADIUS_PX} fill="transparent" />
-                    </>
-                  )}
-                  <circle
-                    data-testid="resize-handle"
-                    cx={c.x + side * handleReach}
-                    cy={c.y}
-                    r={coarse ? 8 : 6}
-                    fill="#fff"
-                    stroke="#0c0a09"
-                    strokeWidth={2}
-                  />
-                </g>
-              )}
-            </g>
-          )
-        })}
+        {ordered.map((hold) => (
+          <HoldMarker
+            key={hold.id}
+            hold={hold}
+            role={holdRole(route, hold)}
+            selected={hold.id === selectedId}
+            image={image}
+            scale={t.scale}
+            offsetX={t.offsetX}
+            offsetY={t.offsetY}
+            canvasWidth={size.width}
+            coarse={coarse}
+            minHitRadius={minHitRadius}
+            movable={!spaceDown && !readOnly}
+            resizable={!readOnly && tool !== 'outline' && !pickMode}
+            readOnly={readOnly}
+            onPress={pressHold}
+            onPressHandle={pressHandle}
+          />
+        ))}
         {draft.length > 0 && (
           <g data-testid="outline-draft">
             <polyline
@@ -756,44 +715,42 @@ export function EditorCanvas({
         {overlay?.(t, image)}
       </svg>
 
-      {compact ? (
-        readOnly && <div className="absolute top-2 right-2 rounded-lg border border-stone-700 bg-stone-900/90">{fitButton}</div>
-      ) : (
+      {/* Laid out with grid: src/social/social.css hides flex layers that sit directly in the canvas. */}
+      {(readOnly || !compact) && (
+        <div className="pointer-events-none absolute top-3 right-3 grid justify-items-end gap-2">
+          <div role="group" aria-label="Zoom" className={`${GLASS} pointer-events-auto flex items-center p-0.5`}>
+            {zoomButtons}
+          </div>
+          {hoverInfo && (
+            <div data-testid="coordinates" className={`${GLASS} px-3 py-1.5 font-mono text-xs tabular-nums`}>
+              u {hoverInfo.n.u.toFixed(3)} v {hoverInfo.n.v.toFixed(3)} · x {hoverInfo.w.x.toFixed(2)} m y {hoverInfo.w.y.toFixed(2)} m
+            </div>
+          )}
+        </div>
+      )}
+      {!compact && !readOnly && (
         <>
-          <div className="pointer-events-none absolute top-3 left-3 flex flex-col items-start gap-2">
-            <div className="pointer-events-auto flex gap-1 rounded-lg border border-stone-700 bg-stone-900/90 p-1 shadow-lg backdrop-blur">{toolButtons}</div>
+          <div className="pointer-events-none absolute top-3 left-3 grid justify-items-start gap-2">
+            <div role="toolbar" aria-label="Photo tools" className={`${GLASS} pointer-events-auto flex gap-0.5 p-0.5`}>
+              {toolButtons}
+            </div>
             {outlineBar}
           </div>
-
-          <div className="pointer-events-none absolute top-3 right-3 flex flex-col items-end gap-2">
-            <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-stone-700 bg-stone-900/90 p-1 text-sm shadow-lg backdrop-blur">
-              <ToolButton onClick={() => zoomBy(1 / 1.25)} title="Zoom out">−</ToolButton>
-              <span className="w-12 text-center tabular-nums text-stone-300" data-testid="zoom-level">
-                {Math.round(view.zoom * 100)}%
-              </span>
-              <ToolButton onClick={() => zoomBy(1.25)} title="Zoom in">+</ToolButton>
-              {fitButton}
+          <div data-testid="hold-legend" className="pointer-events-none absolute bottom-3 left-3">
+            <div className={`${GLASS} flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-xs`}>
+              <Legend color={ROLE_COLORS.start} label="Start" />
+              <Legend color={ROLE_COLORS.finish} label="Finish" />
+              <Legend color={ROLE_COLORS.route} label="Route" />
+              <Legend color={ROLE_COLORS['off-route']} label="Off route" dashed />
+              <span className="text-stone-400">dotted = feet only · tick = facing</span>
             </div>
-            {hoverInfo && (
-              <div className="rounded-lg bg-stone-900/85 px-3 py-1.5 font-mono text-xs text-stone-300 tabular-nums">
-                u {hoverInfo.n.u.toFixed(3)} v {hoverInfo.n.v.toFixed(3)} · x {hoverInfo.w.x.toFixed(2)} m y {hoverInfo.w.y.toFixed(2)} m
-              </div>
-            )}
-          </div>
-
-          <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-x-3 gap-y-1 rounded-lg bg-stone-900/85 px-3 py-1.5 text-xs text-stone-300">
-            <Legend color={ROLE_COLORS.start} label="Start" />
-            <Legend color={ROLE_COLORS.finish} label="Finish" />
-            <Legend color={ROLE_COLORS.route} label="Route" />
-            <Legend color={ROLE_COLORS['off-route']} label="Off route" dashed />
-            <span className="text-stone-500">dotted = feet only · tick = facing</span>
           </div>
         </>
       )}
 
       {compact && outlineBar && <div className="pointer-events-none absolute inset-x-2 bottom-2">{outlineBar}</div>}
       {(compact || coarse) && selectedHold && !readOnly && !pickMode && tool !== 'outline' && (
-        <div className="absolute right-2 bottom-2 rounded-lg border border-rose-800 bg-stone-900/90">
+        <div className={`${GLASS} absolute right-3 bottom-3 border-rose-400/50! bg-rose-950/75! p-0.5`}>
           <ToolButton
             onClick={() => {
               apply((r) => removeHold(r, selectedHold.id))
@@ -809,6 +766,165 @@ export function EditorCanvas({
     </div>
   )
 }
+
+/**
+ * One hold. Role shows in shape as well as color: a badge for start and finish,
+ * a second ring for finish, dashes for off-route. Each colored line sits on a
+ * dark one, which stays crisp and is cheaper to draw than a shadow filter.
+ */
+const HoldMarker = memo(function HoldMarker({
+  hold,
+  role,
+  selected,
+  image,
+  scale,
+  offsetX,
+  offsetY,
+  canvasWidth,
+  coarse,
+  minHitRadius,
+  movable,
+  resizable,
+  readOnly,
+  onPress,
+  onPressHandle,
+}: {
+  hold: Hold
+  role: HoldRole
+  selected: boolean
+  image: Size
+  /** The view transform, as plain numbers so that an unchanged view compares equal. */
+  scale: number
+  offsetX: number
+  offsetY: number
+  canvasWidth: number
+  coarse: boolean
+  minHitRadius: number
+  movable: boolean
+  resizable: boolean
+  readOnly: boolean
+  onPress: HoldHandler
+  onPressHandle: HoldHandler
+}) {
+  const t: ViewTransform = { scale, offsetX, offsetY }
+  const c = normalizedToScreen(t, image, hold)
+  const r = Math.max(3, radiusToScreen(t, image, hold.radius))
+  const color = ROLE_COLORS[role]
+  const offRoute = role === 'off-route'
+  const isStart = role === 'start' || role === 'start-finish'
+  const isFinish = role === 'finish' || role === 'start-finish'
+  const footOnly = hold.allowFoot && !hold.allowHand
+  const dash = offRoute ? '4 4' : footOnly ? '2 3.5' : undefined
+  const lineWidth = selected ? 3.5 : offRoute ? 1.75 : 2.75
+  const facing = hold.facingDeg === null ? null : (hold.facingDeg * Math.PI) / 180
+  const tick = facing === null ? null : { x: c.x + Math.sin(facing) * r * 0.85, y: c.y - Math.cos(facing) * r * 0.85 }
+  const outline =
+    hold.outline && hold.outline.length >= 3
+      ? hold.outline
+          .map((p) => {
+            const s = normalizedToScreen(t, image, p)
+            return `${s.x},${s.y}`
+          })
+          .join(' ')
+      : null
+  const shape = (props: React.SVGAttributes<SVGElement>) =>
+    outline ? <polygon points={outline} strokeLinejoin="round" {...props} /> : <circle cx={c.x} cy={c.y} r={r} {...props} />
+
+  const outerRing = r + (isFinish ? 5 : 0)
+  const handleReach = r + (coarse ? TOUCH_HANDLE_GAP_PX : 0)
+  // Flip the handle to the left when it would be cut off at the right edge.
+  const side = coarse && c.x + handleReach + 8 > canvasWidth ? -1 : 1
+  const labelX = c.x + r * 0.72 + 4
+  const labelY = c.y - r * 0.72 - 4
+  const badge = isStart ? `S ${hold.label}` : isFinish ? `F ${hold.label}` : null
+  // Off-route labels are only needed to match the hold list while editing.
+  const showLabel = !offRoute || selected || !readOnly
+
+  return (
+    <g
+      data-testid={`hold-${hold.id}`}
+      data-role={role}
+      onPointerDown={(e) => onPress(e, hold)}
+      style={{ cursor: movable ? 'move' : undefined }}
+      opacity={offRoute && !selected ? 0.75 : 1}
+    >
+      <circle cx={c.x} cy={c.y} r={Math.max(r, minHitRadius)} fill="transparent" />
+      {selected && (
+        <>
+          <circle cx={c.x} cy={c.y} r={outerRing + 6} fill="none" stroke={MARKER_CASING} strokeOpacity={0.8} strokeWidth={5.5} />
+          <circle data-testid="selected-ring" cx={c.x} cy={c.y} r={outerRing + 6} fill="none" stroke="#fff" strokeWidth={2.5} />
+        </>
+      )}
+      {isFinish && (
+        <>
+          <circle cx={c.x} cy={c.y} r={outerRing} fill="none" stroke={MARKER_CASING} strokeOpacity={0.8} strokeWidth={4.5} />
+          <circle cx={c.x} cy={c.y} r={outerRing} fill="none" stroke={ROLE_COLORS.finish} strokeWidth={2} />
+        </>
+      )}
+      {shape({ fill: 'none', stroke: MARKER_CASING, strokeOpacity: 0.8, strokeWidth: lineWidth + 2.5 })}
+      {shape({ fill: color, fillOpacity: selected ? 0.25 : offRoute ? 0 : 0.14, stroke: color, strokeWidth: lineWidth, strokeDasharray: dash })}
+      {tick && (
+        <>
+          <line x1={c.x} y1={c.y} x2={tick.x} y2={tick.y} stroke={MARKER_CASING} strokeOpacity={0.8} strokeWidth={4.5} strokeLinecap="round" />
+          <line x1={c.x} y1={c.y} x2={tick.x} y2={tick.y} stroke={color} strokeWidth={2} strokeLinecap="round" />
+        </>
+      )}
+      {badge ? (
+        <g className="pointer-events-none">
+          <rect
+            x={labelX - 2}
+            y={labelY - 14}
+            width={badge.length * 7.5 + 10}
+            height={19}
+            rx={9.5}
+            fill={color}
+            stroke={MARKER_CASING}
+            strokeWidth={1.5}
+          />
+          <text x={labelX + 3} y={labelY} fontSize={12.5} fontWeight={800} fill={MARKER_CASING}>
+            {badge}
+          </text>
+        </g>
+      ) : (
+        showLabel && (
+          <text
+            x={labelX}
+            y={labelY}
+            fontSize={13}
+            fontWeight={700}
+            fill="#fff"
+            stroke={MARKER_CASING}
+            strokeWidth={3.5}
+            strokeLinejoin="round"
+            paintOrder="stroke"
+            className="pointer-events-none"
+          >
+            {hold.label}
+          </text>
+        )
+      )}
+      {selected && resizable && (
+        <g style={{ cursor: 'ew-resize' }} onPointerDown={(e) => onPressHandle(e, hold)}>
+          {coarse && (
+            <>
+              <line x1={c.x + side * r} y1={c.y} x2={c.x + side * handleReach} y2={c.y} stroke="#fff" strokeWidth={2} className="pointer-events-none" />
+              <circle data-testid="resize-touch-area" cx={c.x + side * handleReach} cy={c.y} r={TOUCH_RADIUS_PX} fill="transparent" />
+            </>
+          )}
+          <circle
+            data-testid="resize-handle"
+            cx={c.x + side * handleReach}
+            cy={c.y}
+            r={coarse ? 9 : 6}
+            fill="#fff"
+            stroke={MARKER_CASING}
+            strokeWidth={2}
+          />
+        </g>
+      )}
+    </g>
+  )
+})
 
 function FloorLine({
   t,
@@ -845,8 +961,9 @@ function FloorLine({
           onDragStart(e.pointerId, `floor:${++sessionCounter}`)
           capture(e)
         }}
-        style={{ cursor: 'ns-resize' }}
+        style={{ cursor: disabled ? undefined : 'ns-resize' }}
       >
+        <line x1={x0} y1={y} x2={x0 + imgW} y2={y} stroke={MARKER_CASING} strokeOpacity={0.7} strokeWidth={4.5} />
         <line x1={x0} y1={y} x2={x0 + imgW} y2={y} stroke="#38bdf8" strokeWidth={2} strokeDasharray="6 4" />
         {wideTarget && <line x1={x0} y1={y} x2={x0 + imgW} y2={y} stroke="transparent" strokeWidth={TOUCH_RADIUS_PX * 2} />}
       </g>
@@ -858,12 +975,15 @@ function ToolButton({
   active,
   onClick,
   title,
+  label,
   disabled,
   children,
 }: {
   active?: boolean
   onClick: () => void
   title: string
+  /** Accessible name, for buttons that show only a symbol. */
+  label?: string
   disabled?: boolean
   children: React.ReactNode
 }) {
@@ -871,11 +991,12 @@ function ToolButton({
     <button
       type="button"
       title={title}
+      aria-label={label}
       aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`shrink-0 rounded-md px-2 py-1 text-sm font-medium whitespace-nowrap transition disabled:opacity-40 md:px-2.5 ${
-        active ? 'bg-amber-500 text-stone-950' : 'text-stone-200 hover:bg-stone-700'
+      className={`min-h-11 min-w-11 shrink-0 rounded-[14px] px-2 text-sm font-semibold whitespace-nowrap disabled:opacity-40 md:px-3 ${
+        active ? 'bg-amber-500 text-stone-950' : 'text-white hover:bg-white/10'
       }`}
     >
       {children}

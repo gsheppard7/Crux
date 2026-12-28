@@ -195,9 +195,9 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Acceptance:** one fixture per technique where it is the sensible choice, and one where it is not.
 - **Tests:** those fixtures; sample-route results unchanged by the split.
 
-## C-012: Climber in the 3D view
-- **Priority / complexity:** P2 / M. **Depends on:** C-005.
-- **Files:** `src/components/WallPreview3D.tsx`, `src/avatar/skeleton.ts`.
-- **Steps:** draw the existing 3D skeleton inside the wall group, driven by the same playback time.
-- **Acceptance:** 2D and 3D show the same pose at the same time.
-- **Tests:** joint positions agree through the shared wall frame.
+## C-012: Climber in the 3D view (retired)
+- **Retired (2026-12-28):** the user decided that the route and beta view is 2D only, so this will not be built. The status is `REVIEW` because the removal is written but not merged; there is no separate status for a retired task.
+- **What changed:** the unused 3D preview is gone from `src/components/WallPreview3D.tsx`. `EditorCanvas`, `AvatarOverlay` and `BetaPanel` were reworked as the only route and beta view.
+- **Tests:** `src/components/BetaPanel.test.tsx` checks that no app source uses 3D and that the 2D climber matches the playback time. No `npm run check` result is recorded yet.
+- **Left over:** `@react-three/drei` and `@react-three/fiber` are now unused. `three` is still used by `src/model/coords.test.ts`. Removing the first two is a separate dependency change.
+- **Original plan:** draw the 3D skeleton inside the wall group, driven by the same playback time.

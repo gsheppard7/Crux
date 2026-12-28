@@ -17,7 +17,7 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
 | C-010 | Claude | P2 | READY | C-004 | M | Every profile input matters; fatigue |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
-| C-012 | Claude | P2 | BLOCKED | C-005 | M | Climber in the 3D view |
+| C-012 | Claude | P2 | REVIEW | - | S | Climber in the 3D view. Retired, not built: the app is now 2D only |
 | G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |
 | G-002 | Gemini | P0 | DONE | - | S | Dataset, model, and license research |
 | G-003 | Gemini | P1 | REVIEW | G-001 | M | Better classical detector, route proposals |

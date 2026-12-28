@@ -10,7 +10,7 @@ photo ─► imageFile (resize, strip EXIF) ─► HoldDetector ─► Detection
                                                               │
 ClimberProfile ───────────────────────────────► buildContext ─┤
                                                               ▼
-          candidates ─► pose ─► loads ─► ranking ─► Beta[] ─► skeletonAt(time) ─► 2D / 3D view
+          candidates ─► pose ─► loads ─► ranking ─► Beta[] ─► skeletonAt(time) ─► 2D overlay on the photo
 ```
 
 ## Modules
@@ -40,6 +40,7 @@ ClimberProfile ─────────────────────�
 4. **Heavy work leaves the main thread.** Planner first (C-006), then the learned detector (G-004).
 5. **Phone web app first, then iPhone.** One web codebase serves both. The iPhone app is a small Swift host that bundles the web build; see [IOS.md](IOS.md).
 6. **Saved routes stay portable.** Format changes follow [route-schema.md](route-schema.md).
+7. **The route and beta view is 2D only.** The climber is drawn over the photo by `AvatarOverlay`. The skeleton keeps its depth values, which the planner and drawing need. The 3D wall preview is retired (C-012).
 
 ## Planner in brief
 

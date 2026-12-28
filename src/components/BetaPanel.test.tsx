@@ -1,0 +1,184 @@
+import { useState } from 'react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { skeletonAt, skeletonToNormalized } from '../avatar/skeleton'
+import { DEFAULT_CLIMBER } from '../climber/profile'
+import { normalizedToScreen } from '../model/coords'
+import { createEmptyRoute, createHold, setWall } from '../model/route'
+import type { Route } from '../model/schema'
+import { buildContext } from '../planner/context'
+import { planBeta } from '../planner/search'
+import { planStamp } from '../planner/stamp'
+import type { Beta, PlanResult } from '../planner/types'
+import { AvatarOverlay } from './AvatarOverlay'
+import { BetaPanel, type BetaPlayback } from './BetaPanel'
+
+const TRANSFORM = { scale: 0.5, offsetX: 10, offsetY: 20 }
+
+/** One reach from a start jug to a finish jug, so planning is quick. */
+function shortRoute(): Route {
+  const r = createEmptyRoute({ image: { name: 't', width: 1000, height: 1500, dataUrl: null }, id: 'short' })
+  const at = (id: string, x: number, y: number, foot = false) =>
+    createHold({ id, label: id, u: x / 3, v: 1 - y / 4.5, radius: foot ? 0.02 : 0.04, type: foot ? 'edge' : 'jug', facingDeg: 0, allowHand: !foot })
+  return {
+    ...setWall(r, { metersPerPixel: 0.003, scaleSource: 'wall-width' }),
+    holds: [at('s', 1.5, 1.7), at('fin', 1.5, 2.3), at('f1', 1.4, 0.5, true), at('f2', 1.6, 0.5, true), at('f3', 1.5, 0.95, true)],
+    startHoldIds: ['s'],
+    finishHoldIds: ['fin'],
+  }
+}
+
+const route = shortRoute()
+let plan: PlanResult
+let beta: Beta
+
+beforeAll(() => {
+  plan = planBeta(route, DEFAULT_CLIMBER)
+  if (!plan.ok) throw new Error(plan.reason)
+  beta = plan.betas[0]
+})
+afterEach(() => vi.unstubAllGlobals())
+
+function Harness({ current }: { current: Route }) {
+  const [playback, setPlayback] = useState<BetaPlayback>({ beta: null, time: 0, ctx: null })
+  return (
+    <>
+      <BetaPanel
+        route={current}
+        profile={DEFAULT_CLIMBER}
+        sessionStamp={planStamp(route, DEFAULT_CLIMBER)}
+        initialPlan={plan}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={setPlayback}
+        onPlanSaved={() => {}}
+      />
+      <svg>
+        {playback.beta && playback.ctx && (
+          <AvatarOverlay
+            beta={playback.beta}
+            ctx={playback.ctx}
+            time={playback.time}
+            transform={TRANSFORM}
+            image={current.image}
+            avatarColor="#fbbf24"
+          />
+        )}
+      </svg>
+    </>
+  )
+}
+
+const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Playback position' })
+const position = () => Number(slider().value)
+
+/** The drawn hands and feet are where the skeleton puts them at `time`. */
+function expectClimberAt(time: number) {
+  const ctx = buildContext(route, DEFAULT_CLIMBER)
+  const joints = skeletonToNormalized(skeletonAt(beta, ctx, time).skeleton, ctx)
+  for (const [limb, joint] of [
+    ['LH', 'L_hand'],
+    ['RH', 'R_hand'],
+    ['LF', 'L_foot'],
+    ['RF', 'R_foot'],
+  ] as const) {
+    const expected = normalizedToScreen(TRANSFORM, route.image, joints[joint])
+    const drawn = screen.getByTestId(`avatar-${limb}`).querySelector('circle')!
+    expect(Number(drawn.getAttribute('cx'))).toBeCloseTo(expected.x, 4)
+    expect(Number(drawn.getAttribute('cy'))).toBeCloseTo(expected.y, 4)
+  }
+}
+
+describe('beta player', () => {
+  it('draws the climber on the photo at the current playback time', () => {
+    render(<Harness current={route} />)
+    expectClimberAt(0)
+    click('Next')
+    expect(position()).toBe(1)
+    expectClimberAt(1)
+    fireEvent.change(slider(), { target: { value: '1.5' } })
+    expectClimberAt(1.5)
+    expect(screen.getByTestId('current-move')).toHaveTextContent(beta.steps[1].title)
+    click('Last')
+    expect(position()).toBe(beta.steps.length)
+    expectClimberAt(beta.steps.length)
+    click('Previous')
+    expect(position()).toBe(beta.steps.length - 1)
+    click('First')
+    expect(position()).toBe(0)
+  })
+
+  it('plays at the chosen speed, and scrubbing pauses it', () => {
+    let frame: FrameRequestCallback | null = null
+    const runFrame = (now: number) =>
+      act(() => {
+        const run = frame
+        frame = null
+        run?.(now)
+      })
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frame = cb
+      return 1
+    })
+    vi.stubGlobal('cancelAnimationFrame', () => {
+      frame = null
+    })
+    render(<Harness current={route} />)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Playback speed' }), { target: { value: '2' } })
+    click('Play')
+    runFrame(0)
+    runFrame(250)
+    expect(position()).toBeCloseTo(0.5, 6)
+    expectClimberAt(0.5)
+
+    fireEvent.change(slider(), { target: { value: '0.25' } })
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    runFrame(2000)
+    expect(position()).toBe(0.25)
+
+    click('Play')
+    click('Pause')
+    runFrame(3000)
+    expect(position()).toBe(0.25)
+  })
+
+  it('jumps to a move from the list, which has no scroll area of its own', () => {
+    render(<Harness current={route} />)
+    const list = screen.getByRole('list', { name: 'Moves' })
+    expect(list.className).not.toMatch(/overflow|max-h/)
+    const moves = within(list).getAllByRole('button')
+    expect(moves).toHaveLength(beta.steps.length)
+    fireEvent.click(moves[1])
+    expect(position()).toBe(1)
+    expect(moves[1]).toHaveAttribute('aria-current', 'step')
+    expect(moves[0]).not.toHaveAttribute('aria-current')
+  })
+
+  it('hides the climber and says so when the plan is outdated', () => {
+    const { rerender } = render(<Harness current={route} />)
+    expect(screen.getByTestId('avatar-overlay')).toBeInTheDocument()
+    expect(screen.queryByText(/re-run/)).not.toBeInTheDocument()
+    rerender(<Harness current={setWall(route, { angleDeg: 20 })} />)
+    expect(screen.queryByTestId('avatar-overlay')).not.toBeInTheDocument()
+    expect(screen.getByText(/re-run/)).toBeInTheDocument()
+  })
+
+  it('keeps warnings and estimates in view, and search figures out of it', () => {
+    render(<Harness current={route} />)
+    expect(within(screen.getByRole('list', { name: 'Warnings' })).getByText(/No floor line set/)).toBeVisible()
+    for (const caveat of beta.caveats) expect(screen.getByText(caveat)).toBeVisible()
+    expect(screen.getByText(/This beta is an estimate/)).toBeVisible()
+    expect(screen.getByText(/Searched/).closest('details')).not.toHaveAttribute('open')
+  })
+})
+
+describe('2D only', () => {
+  it('has no 3D view or 3D import in the app source', () => {
+    const sources = import.meta.glob<string>('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true })
+    const app = Object.entries(sources).filter(([path]) => !/\.test\.tsx?$/.test(path))
+    expect(app.length).toBeGreaterThan(30)
+    const uses3D = app.filter(([, text]) => /['"](three|@react-three)(\/[^'"]*)?['"]|WallPreview3D/.test(text)).map(([path]) => path)
+    expect(uses3D).toEqual([])
+  })
+})

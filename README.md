@@ -4,8 +4,7 @@ Crux turns a wall photo into an editable, versioned route, then finds a
 realistic beta for **your** body and strength and plays it back as a stick-figure
 avatar on the photo.
 
-> The physics and 3D view are **approximations**. The wall is treated as planar
-> and front-on; grip capacities are coarse priors, not lab measurements.
+> The physics are **approximations**. The wall is treated as planar and front-on; grip capacities are coarse priors, not lab measurements.
 
 ## Quick start
 
@@ -32,7 +31,7 @@ npm run dev          # http://localhost:5173
 3. **Auto-detect** (sidebar): run detection, choose a route if several are found, then adjust holds. Picking a color, or sampling one from the photo, is optional. Set a **floor line** (cyan dashed line) so heights are measured from the mat, not the photo bottom.
 4. Annotate / edit holds (A to add, drag to move, white handle to resize). Roles: **S** / **F** / **R**.
 5. **Climber**: default is 5′11″, ape index 0, V4–V5 athletic profile. Edit height, wingspan, weight, and strength sliders.
-6. **Find beta ▶**: beam-search planner with grip physics (no one-hand crimp hangs on overhangs without feet). Play / step / scrub the sequence; the avatar overlays the photo.
+6. **Find beta**: beam-search planner with grip physics (no one-hand crimp hangs on overhangs without feet). Play / step / scrub the sequence; the avatar overlays the photo.
 7. Routes **autosave** to IndexedDB (Climbs) and a draft to `localStorage`. Export/import `.crux.json` as before.
 
 Press **?** for shortcuts. On a phone, use the Photo, Holds and Beta steps at the bottom; other actions are in the ⋯ menu.
@@ -51,7 +50,7 @@ src/
   avatar/      two-bone IK skeleton + playback interpolation
   detect/      wall/mat/hold segmentation + type heuristics
   lib/         image ingest, climb library (IndexedDB)
-  components/  editor, beta player, detect panel, climber modal, 3D preview
+  components/  editor, beta player, detect panel, climber modal
   samples/     offline sample routes
 ios/           Swift host for the iPhone app
 docs/          IOS.md, TESTING.md, route-schema.md, architecture-next.md, ...
@@ -61,5 +60,5 @@ docs/          IOS.md, TESTING.md, route-schema.md, architecture-next.md, ...
 
 - Photos are treated as frontal and planar; no perspective correction.
 - Auto-detect is classical CV (color + morphology), not a trained detector — expect to nudge holds.
-- Avatar is 2D on the photo for now; the 3D view shows the wall without the skeleton yet.
+- The route and beta view is 2D only: the avatar is drawn flat on the photo, so depth is not shown.
 - Grip ratings are priors tuned so sample routes and unit tests stay realistic for the default climber.

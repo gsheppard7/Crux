@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
@@ -67,17 +67,19 @@ export function BetaPanel({
     <Section
       title="Beta"
       right={
-        <button type="button" className="text-[11px] text-amber-400 hover:underline" onClick={onEditClimber}>
+        <button type="button" className="min-h-11 px-2 text-sm font-medium text-amber-400 hover:underline" onClick={onEditClimber}>
           Edit climber
         </button>
       }
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" disabled={busy} onClick={() => run()}>
-          {busy ? 'Working…' : 'Find beta ▶'}
-        </Button>
-        {stale && <span className="text-[11px] text-amber-400">Route or climber changed — re-run or save to refresh</span>}
-      </div>
+      <Button variant="primary" className="min-h-12 w-full rounded-2xl! text-base! font-semibold!" disabled={busy} onClick={() => run()}>
+        {busy ? 'Working…' : 'Find beta'}
+      </Button>
+      {stale && (
+        <p className="rounded-2xl bg-orange-400/15 px-3.5 py-2.5 text-sm text-orange-200">
+          Route or climber changed — re-run to refresh. The climber is hidden until then.
+        </p>
+      )}
 
       {result && (
         <BetaResult
@@ -141,26 +143,106 @@ function BetaResult({
   // Without this, the climber stays drawn over the next route when that route has no beta.
   useEffect(() => () => onPlayback({ beta: null, time: 0, ctx: null }), [onPlayback])
 
-  const effort = (s: BetaStep) => Math.max(s.statics.uMax, s.uMid ?? 0)
+  return (
+    <div className="space-y-4 text-sm text-stone-300">
+      {!result.ok && <p className="rounded-2xl bg-rose-500/15 px-3.5 py-2.5 font-medium text-rose-100">{result.reason}</p>}
+      {result.warnings.length > 0 && (
+        <ul aria-label="Warnings" className="space-y-1 rounded-2xl bg-orange-400/10 px-3.5 py-2.5 text-orange-200">
+          {result.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+      {result.ok && betas.length > 1 && (
+        <div className="flex flex-wrap gap-2">
+          {betas.map((b, i) => (
+            <button
+              key={b.id}
+              type="button"
+              aria-pressed={i === betaIndex}
+              onClick={() => setBetaIndex(i)}
+              className={`min-h-11 rounded-full px-4 text-sm font-semibold ${i === betaIndex ? 'bg-amber-500 text-stone-950' : 'bg-white/10 text-stone-200 hover:bg-white/15'}`}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {beta && (
+        <>
+          {controlsSlot ? (
+            createPortal(<Player beta={beta} playback={playback} speed={speed} setSpeed={setSpeed} />, controlsSlot)
+          ) : (
+            <div className="sticky top-2 z-10 rounded-3xl border border-white/10 bg-stone-950/85 p-2 shadow-lg shadow-black/30 backdrop-blur-xl">
+              <Player beta={beta} playback={playback} speed={speed} setSpeed={setSpeed} />
+            </div>
+          )}
+          <BetaDetails beta={beta} />
+          <StepList steps={beta.steps} current={playback.stepIndex} onStep={playback.setStep} />
+        </>
+      )}
+      <PlanDetails result={result} />
+    </div>
+  )
+}
 
-  const controls = beta && (
-    <>
-      <div className="flex flex-wrap items-center gap-1">
-        <Button variant="ghost" onClick={playback.first} aria-label="First">
-          ⏮
-        </Button>
-        <Button variant="ghost" onClick={playback.prev} aria-label="Previous">
-          ◀
-        </Button>
-        <Button onClick={playback.toggle}>{playback.playing ? 'Pause' : 'Play'}</Button>
-        <Button variant="ghost" onClick={playback.next} aria-label="Next">
-          ▶
-        </Button>
-        <Button variant="ghost" onClick={playback.last} aria-label="Last">
-          ⏭
-        </Button>
+const stepName = (step: BetaStep, count: number) => (step.index === 0 ? 'Start' : `Step ${step.index} of ${count - 1}`)
+
+function Player({
+  beta,
+  playback,
+  speed,
+  setSpeed,
+}: {
+  beta: Beta
+  playback: ReturnType<typeof usePlayback>
+  speed: number
+  setSpeed: (s: number) => void
+}) {
+  const count = beta.steps.length
+  const step = beta.steps[playback.stepIndex]
+  const atStart = playback.time <= 0
+  const atEnd = playback.time >= count
+  return (
+    <div role="group" aria-label="Beta player">
+      <p className="flex items-baseline gap-2 text-sm" aria-live={playback.playing ? 'off' : 'polite'}>
+        {step && <span className="shrink-0 font-medium text-amber-400 tabular-nums">{stepName(step, count)}</span>}
+        <span className="min-w-0 truncate font-semibold text-white" data-testid="current-move" title={step?.title}>
+          {step?.title}
+        </span>
+      </p>
+      <input
+        type="range"
+        aria-label="Playback position"
+        aria-valuetext={step && `${stepName(step, count)}: ${step.title}`}
+        min={0}
+        max={count}
+        step={0.01}
+        value={playback.time}
+        onChange={(e) => {
+          playback.pause()
+          playback.setTime(Number(e.target.value))
+        }}
+        className="block h-11 w-full cursor-pointer accent-amber-500"
+      />
+      <div className="flex flex-wrap items-center justify-between gap-0.5">
+        <PlayerButton label="First" disabled={atStart} onClick={playback.first}>
+          <path d="M6 5v14M19 5.5v13L9 12z" />
+        </PlayerButton>
+        <PlayerButton label="Previous" disabled={atStart} onClick={playback.prev}>
+          <path d="M17 5.5v13L7 12z" />
+        </PlayerButton>
+        <PlayerButton label={playback.playing ? 'Pause' : 'Play'} primary onClick={playback.toggle}>
+          {playback.playing ? <path d="M8 5.5v13M16 5.5v13" strokeWidth={4} /> : <path d="M8 5.5v13L18.5 12z" />}
+        </PlayerButton>
+        <PlayerButton label="Next" disabled={atEnd} onClick={playback.next}>
+          <path d="M7 5.5v13L17 12z" />
+        </PlayerButton>
+        <PlayerButton label="Last" disabled={atEnd} onClick={playback.last}>
+          <path d="M18 5v14M5 5.5v13L15 12z" />
+        </PlayerButton>
         <select
-          className="ml-auto rounded border border-stone-700 bg-stone-950 px-1.5 py-1 text-[11px]"
+          className="h-11 rounded-full border-0 bg-white/10 px-1.5 text-sm font-semibold text-white"
           value={speed}
           onChange={(e) => setSpeed(Number(e.target.value))}
           aria-label="Playback speed"
@@ -172,107 +254,116 @@ function BetaResult({
           ))}
         </select>
       </div>
-      <input
-        type="range"
-        aria-label="Playback position"
-        min={0}
-        max={beta.steps.length}
-        step={0.01}
-        value={playback.time}
-        onChange={(e) => {
-          playback.pause()
-          playback.setTime(Number(e.target.value))
-        }}
-        className="block w-full accent-amber-500"
-      />
-    </>
-  )
-
-  return (
-    <div className="space-y-2 text-xs text-stone-300">
-      {result.warnings.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-4 text-amber-300/90">
-          {result.warnings.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      )}
-      {!result.ok && (
-        <div className="rounded-md border border-rose-900/60 bg-rose-950/40 p-2 text-rose-200">
-          <div className="font-medium">{result.reason}</div>
-          {result.diagnostics.length > 0 && (
-            <ul className="mt-1 list-disc pl-4 text-[11px] text-rose-300/90">
-              {result.diagnostics.map((d) => (
-                <li key={d}>{d}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {result.ok && betas.length > 1 && (
-        <div className="flex gap-1">
-          {betas.map((b, i) => (
-            <button
-              key={b.id}
-              type="button"
-              onClick={() => setBetaIndex(i)}
-              className={`rounded px-2 py-0.5 text-[11px] font-medium ${i === betaIndex ? 'bg-amber-500 text-stone-950' : 'bg-stone-800 text-stone-300 hover:bg-stone-700'}`}
-            >
-              {b.label}
-            </button>
-          ))}
-        </div>
-      )}
-      {beta && (
-        <>
-          <p className="text-stone-200">{beta.summary}</p>
-          <p className="text-[11px] text-stone-500">
-            Verdict: <span className="text-stone-300">{beta.verdict}</span>
-            {beta.caveats.length > 0 ? ` · ${beta.caveats.join(' · ')}` : ''}
-          </p>
-          {controlsSlot
-            ? createPortal(
-                <>
-                  <p className="truncate text-xs text-stone-300" data-testid="current-move">
-                    {beta.steps[playback.stepIndex]?.title}
-                  </p>
-                  {controls}
-                </>,
-                controlsSlot,
-              )
-            : controls}
-          <ol className="max-h-64 space-y-1 overflow-y-auto pr-1">
-            {beta.steps.map((s) => {
-              const active = s.index === playback.stepIndex
-              const e = effort(s)
-              return (
-                <li key={s.index}>
-                  <button
-                    type="button"
-                    onClick={() => playback.setStep(s.index)}
-                    className={`flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left ${active ? 'bg-amber-500/15 ring-1 ring-amber-500/40' : 'hover:bg-stone-800/80'}`}
-                  >
-                    <span className="w-5 shrink-0 text-[10px] text-stone-500">{s.index}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[12px] text-stone-100">{s.title}</span>
-                      {s.detail[0] && <span className="block text-[10px] text-stone-500">{s.detail[0]}</span>}
-                    </span>
-                    <span className="mt-1 h-1.5 w-12 shrink-0 overflow-hidden rounded-full bg-stone-800">
-                      <span
-                        className={`block h-full ${e > 1 ? 'bg-rose-500' : e > 0.75 ? 'bg-amber-400' : 'bg-emerald-400'}`}
-                        style={{ width: `${Math.min(100, e * 100)}%` }}
-                      />
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-          </ol>
-          <p className="text-[10px] text-stone-600">
-            Searched {result.stats.expanded} positions in {result.stats.ms} ms
-          </p>
-        </>
-      )}
     </div>
   )
 }
+
+function PlayerButton({
+  label,
+  primary,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string
+  primary?: boolean
+  disabled?: boolean
+  onClick: () => void
+  /** Icon paths on a 24 × 24 grid. */
+  children: ReactNode
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`grid h-11 shrink-0 place-items-center rounded-full disabled:opacity-35 ${
+        primary ? 'w-12 bg-amber-500 text-stone-950 hover:bg-amber-400' : 'w-9 text-white hover:bg-white/10 max-md:w-11'
+      }`}
+    >
+      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+        {children}
+      </svg>
+    </button>
+  )
+}
+
+const BetaDetails = memo(function BetaDetails({ beta }: { beta: Beta }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-stone-200">{beta.summary}</p>
+      <p className="font-semibold text-white">Verdict: {beta.verdict}</p>
+      {beta.caveats.length > 0 && (
+        <ul aria-label="Caveats" className="list-disc space-y-1 pl-4 text-stone-400">
+          {beta.caveats.map((c) => (
+            <li key={c}>{c}</li>
+          ))}
+        </ul>
+      )}
+      <p className="text-stone-400">This beta is an estimate. It does not show that a move is possible or safe.</p>
+    </div>
+  )
+})
+
+/** The clock changes every frame, but this renders again only when the current step does. */
+const StepList = memo(function StepList({ steps, current, onStep }: { steps: BetaStep[]; current: number; onStep: (i: number) => void }) {
+  return (
+    // No height limit: the panel scrolls, and a second scroll area inside it would trap touches.
+    <ol aria-label="Moves" className="space-y-1">
+      {steps.map((s) => {
+        const active = s.index === current
+        const effort = Math.max(s.statics.uMax, s.uMid ?? 0)
+        return (
+          <li key={s.index}>
+            <button
+              type="button"
+              aria-current={active ? 'step' : undefined}
+              onClick={() => onStep(s.index)}
+              className={`flex min-h-11 w-full items-start gap-3 rounded-2xl px-3 py-2.5 text-left ${active ? 'bg-amber-500/15 ring-1 ring-amber-500/50' : 'hover:bg-white/5'}`}
+            >
+              <span
+                className={`grid h-6 min-w-6 shrink-0 place-items-center rounded-full text-xs font-bold tabular-nums ${active ? 'bg-amber-500 text-stone-950' : 'bg-white/10 text-stone-300'}`}
+              >
+                {s.index}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-white">{s.title}</span>
+                {s.detail[0] && <span className="mt-0.5 block text-xs text-stone-400">{s.detail[0]}</span>}
+              </span>
+              <span
+                title={`Estimated effort: ${Math.round(effort * 100)}% of grip capacity`}
+                className="mt-2 h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-white/10"
+              >
+                <span
+                  className={`block h-full ${effort > 1 ? 'bg-rose-500' : effort > 0.75 ? 'bg-orange-400' : 'bg-emerald-400'}`}
+                  style={{ width: `${Math.min(100, effort * 100)}%` }}
+                />
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ol>
+  )
+})
+
+const PlanDetails = memo(function PlanDetails({ result }: { result: PlanResult }) {
+  const diagnostics = result.ok ? [] : result.diagnostics
+  return (
+    <details className="text-xs text-stone-400">
+      <summary className="flex min-h-11 cursor-pointer items-center font-medium">{diagnostics.length > 0 ? 'Why it stopped' : 'Planning details'}</summary>
+      {diagnostics.length > 0 && (
+        <ul className="mb-2 list-disc space-y-1 pl-4">
+          {diagnostics.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
+      )}
+      <p>
+        Searched {result.stats.expanded} positions in {result.stats.ms} ms
+      </p>
+    </details>
+  )
+})
