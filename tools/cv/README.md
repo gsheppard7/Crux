@@ -52,16 +52,17 @@ All 5 fixtures are generated purely mathematically with zero randomness and zero
 
 ## Baseline status (before and after G-005)
 
-> **Not rerun after Repair 5:** shell command execution (`vitest`, `npm run measure`, `npm run check`) is denied by environment policy in this agent run. After fixing `src/detect/detector.ts:122` (`gB[i11]` -> `gB[i01]`) and `tools/cv/evalRunner.test.ts` (target-color label filtering + `enableOverlapSplit: false` pre-G-005 baseline on identical detected holds), the orchestrator must run `npm run measure` (or `npx vitest run --disable-console-intercept --silent=false tools/cv/evalRunner.test.ts`) and fill in the fresh printed figures below.
+> **Not rerun after Repair 10:** `npm run measure:harness` is denied by a user-configured deny rule in this agent environment. Repair 10 added `createClassicalDetector` (`src/detect/detector.ts`) with `legacyBgInterpTypo` so `tools/cv/evalRunner.test.ts` preserves the exact pre-Repair-5 detector (`gB[i11]` + `enableOverlapSplit: false`) alongside the post-bg-fix `pre-G-005` baseline and current `G-005` detector. The orchestrator must run `npm run measure:harness` (or copy the harness section from `npm run check`) to fill in the table below and pin fixed expected snapshots in `tools/cv/evalRunner.test.ts`.
 
 ### Synthetic baseline (`npm run measure:harness`)
 
-`classical-v0 (route color, filtered)` filters ground-truth holds to `photo.targetColor` (`filterPhotoToTargetColor`) across 5 fixtures (30 labeled target-color holds, 6 routes, 6 start-labeled routes, 6 finish-labeled routes). `classical-v1 (pre-G-005)` runs `groupHoldsIntoRoutes(..., { enableOverlapSplit: false })` on the exact same detected holds as `classical-v1 (G-005)`.
+`classical-v0 (route color, filtered)` filters ground-truth holds to `photo.targetColor` (`filterPhotoToTargetColor`) across 5 fixtures (30 labeled target-color holds, 6 routes, 6 start-labeled routes, 6 finish-labeled routes). `classical-v1 (pre-bg-fix, pre-G-005, color: null)` runs `createClassicalDetector({ legacyBgInterpTypo: true, enableOverlapSplit: false })` to preserve the original detector before both the `gB[i11]` -> `gB[i01]` fix and G-005. `classical-v1 (pre-G-005, color: null)` runs `groupHoldsIntoRoutes(..., { enableOverlapSplit: false })` on the exact same detected holds as `classical-v1 (G-005, color: null)` to isolate the G-005 overlap split.
 
 | Dataset | Detector | Hold P | Hold R | Hold F1 | RouteF1 | Start (c/n) | Finish (c/n) |
 |---|---|---:|---:|---:|---:|---:|---:|
 | Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v0 (all holds)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
 | Synthetic (5 fixtures, 30 target holds, 6 routes) | `classical-v0 (route color, filtered)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-bg-fix, pre-G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
 | Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
 | Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
 

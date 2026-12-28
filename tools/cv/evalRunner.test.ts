@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { type DetectionResult } from '../../src/contracts/detection'
 import { hexToRgb, matchesNamedColor, matchesSample } from '../../src/detect/color'
-import { classicalDetector } from '../../src/detect/detector'
+import { classicalDetector, createClassicalDetector } from '../../src/detect/detector'
 import { buildSyntheticFixtures } from '../../src/detect/fixtures/synthetic'
 import { legacyClassicalDetector } from '../../src/detect/legacyDetector'
 import {
@@ -79,7 +79,7 @@ function accuracySnapshot(m: AggregateMetrics) {
   }
 }
 
-function formatGroupingComparison(
+function formatComparison(
   pre: DatasetEvaluationReport,
   post: DatasetEvaluationReport,
 ): string {
@@ -97,11 +97,18 @@ function formatGroupingComparison(
   return lines.join('\n')
 }
 
+const preBgAndG005Detector = createClassicalDetector({
+  detectorId: 'classical-v1 (pre-bg-fix, pre-G-005)',
+  legacyBgInterpTypo: true,
+  enableOverlapSplit: false,
+})
+
 async function runSuite(
   items: readonly { photo: PhotoLabel; image: ImageData }[],
 ): Promise<{
   legacyAll: DatasetEvaluationReport
   legacyRoute: DatasetEvaluationReport
+  classicalV1PreBgAndG005: DatasetEvaluationReport
   classicalV1Pre: DatasetEvaluationReport
   classicalV1: DatasetEvaluationReport
 }> {
@@ -132,9 +139,18 @@ async function runSuite(
     routeEntries.push({ photo: filteredPhoto, result })
   }
 
+  const v1PreBgAndG005Entries: { photo: PhotoLabel; result: DetectionResult }[] = []
   const v1PreEntries: { photo: PhotoLabel; result: DetectionResult }[] = []
   const v1Entries: { photo: PhotoLabel; result: DetectionResult }[] = []
   for (const { photo, image } of items) {
+    const preBgResult = await preBgAndG005Detector.detect(image, {
+      color: null,
+      sensitivity: 0.55,
+      metersPerPixel: photo.knownMeasurement?.metersPerPixel ?? null,
+      wallAngleDeg: photo.wallAngleDeg ?? undefined,
+    })
+    v1PreBgAndG005Entries.push({ photo, result: preBgResult })
+
     const result = await classicalDetector.detect(image, {
       color: null,
       sensitivity: 0.55,
@@ -157,6 +173,10 @@ async function runSuite(
   return {
     legacyAll: evaluateDataset('classical-v0 (all holds)', allEntries),
     legacyRoute: evaluateDataset('classical-v0 (route color, filtered)', routeEntries),
+    classicalV1PreBgAndG005: evaluateDataset(
+      'classical-v1 (pre-bg-fix, pre-G-005, color: null)',
+      v1PreBgAndG005Entries,
+    ),
     classicalV1Pre: evaluateDataset('classical-v1 (pre-G-005, color: null)', v1PreEntries),
     classicalV1: evaluateDataset('classical-v1 (G-005, color: null)', v1Entries),
   }
@@ -252,17 +272,24 @@ describe('G-001 synthetic baseline runner', () => {
     console.log('\n=== SYNTHETIC BASELINE: classical-v0 (ROUTE COLOR, ground-truth route color, filtered labels) ===')
     console.log(formatEvaluationTable(run1.legacyRoute))
 
+    console.log('\n=== SYNTHETIC BASELINE: classical-v1 (PRE-BG-FIX, PRE-G-005, NO COLOR INPUT, gB[i11] + enableOverlapSplit: false) ===')
+    console.log(formatEvaluationTable(run1.classicalV1PreBgAndG005))
+
     console.log('\n=== SYNTHETIC BASELINE: classical-v1 (PRE-G-005, NO COLOR INPUT, enableOverlapSplit: false) ===')
     console.log(formatEvaluationTable(run1.classicalV1Pre))
 
     console.log('\n=== SYNTHETIC BASELINE: classical-v1 (G-005, NO COLOR INPUT) ===')
     console.log(formatEvaluationTable(run1.classicalV1))
 
+    console.log('\n=== SYNTHETIC BG-FIX COMPARISON: pre-bg-fix -> post-bg-fix (both enableOverlapSplit: false) ===')
+    console.log(formatComparison(run1.classicalV1PreBgAndG005, run1.classicalV1Pre))
+
     console.log('\n=== SYNTHETIC GROUPING COMPARISON: pre-G-005 -> G-005 (identical detected holds) ===')
-    console.log(formatGroupingComparison(run1.classicalV1Pre, run1.classicalV1))
+    console.log(formatComparison(run1.classicalV1Pre, run1.classicalV1))
 
     expect(run1.legacyAll.splitLeaks).toEqual([])
     expect(run1.legacyRoute.splitLeaks).toEqual([])
+    expect(run1.classicalV1PreBgAndG005.splitLeaks).toEqual([])
     expect(run1.classicalV1Pre.splitLeaks).toEqual([])
     expect(run1.classicalV1.splitLeaks).toEqual([])
 
@@ -272,6 +299,7 @@ describe('G-001 synthetic baseline runner', () => {
     expect(run1.legacyRoute.overall.startEvaluated).toBe(6)
     expect(run1.legacyRoute.overall.finishEvaluated).toBe(6)
 
+    expect(run1.classicalV1PreBgAndG005.overall.photos).toBe(fixtures.length)
     expect(run1.classicalV1Pre.overall.photos).toBe(fixtures.length)
     expect(run1.classicalV1.overall.photos).toBe(fixtures.length)
 
@@ -289,8 +317,15 @@ describe('G-001 synthetic baseline runner', () => {
     }
 
     // Determinism check: two runs produce identical accuracy metrics.
+    // NOTE: Fixed expected accuracy snapshot assertions (tp/fp/fn, P, R, F1,
+    // routeF1, start/finish counts and denominators for all five configurations)
+    // are still pending real `npm run measure:harness` output from the
+    // orchestrator; `npm run measure:harness` is denied by environment policy here.
     expect(accuracySnapshot(run1.legacyAll.overall)).toEqual(accuracySnapshot(run2.legacyAll.overall))
     expect(accuracySnapshot(run1.legacyRoute.overall)).toEqual(accuracySnapshot(run2.legacyRoute.overall))
+    expect(accuracySnapshot(run1.classicalV1PreBgAndG005.overall)).toEqual(
+      accuracySnapshot(run2.classicalV1PreBgAndG005.overall),
+    )
     expect(accuracySnapshot(run1.classicalV1Pre.overall)).toEqual(accuracySnapshot(run2.classicalV1Pre.overall))
     expect(accuracySnapshot(run1.classicalV1.overall)).toEqual(accuracySnapshot(run2.classicalV1.overall))
   })
@@ -324,14 +359,20 @@ describe('G-001 real-photo evaluation runner', () => {
     console.log('\n=== REAL-PHOTO: classical-v0 (ROUTE COLOR, ground-truth route color, filtered labels) ===')
     console.log(formatEvaluationTable(reports.legacyRoute))
 
+    console.log('\n=== REAL-PHOTO: classical-v1 (PRE-BG-FIX, PRE-G-005, NO COLOR INPUT) ===')
+    console.log(formatEvaluationTable(reports.classicalV1PreBgAndG005))
+
     console.log('\n=== REAL-PHOTO: classical-v1 (PRE-G-005, NO COLOR INPUT, enableOverlapSplit: false) ===')
     console.log(formatEvaluationTable(reports.classicalV1Pre))
 
     console.log('\n=== REAL-PHOTO: classical-v1 (G-005, NO COLOR INPUT) ===')
     console.log(formatEvaluationTable(reports.classicalV1))
 
+    console.log('\n=== REAL-PHOTO BG-FIX COMPARISON: pre-bg-fix -> post-bg-fix (both enableOverlapSplit: false) ===')
+    console.log(formatComparison(reports.classicalV1PreBgAndG005, reports.classicalV1Pre))
+
     console.log('\n=== REAL-PHOTO GROUPING COMPARISON: pre-G-005 -> G-005 (identical detected holds) ===')
-    console.log(formatGroupingComparison(reports.classicalV1Pre, reports.classicalV1))
+    console.log(formatComparison(reports.classicalV1Pre, reports.classicalV1))
 
     expect(reports.legacyAll.splitLeaks).toEqual([])
     expect(reports.classicalV1.overall.photos).toBe(manifest.photos.length)

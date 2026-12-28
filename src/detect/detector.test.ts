@@ -74,6 +74,10 @@ describe('classicalDetector (G-003)', () => {
     expect(bgB[2 * W + 1]).toBeCloseTo(35, 5)
     // Bottom-left pixel (0,3): fx=-0.25 (tx=0), fy=1.25 (y0=1,y1=1) => 30 (using gB[i11] gave 42.5).
     expect(bgB[3 * W + 0]).toBeCloseTo(30, 5)
+    // Opt-in legacy flag reproduces the pre-Repair-5 typo for reproducible baseline comparison.
+    const preFix = buildLocalBackgroundLab(L, A, B, W, H, 2, 2, true)
+    expect(preFix.bgB[2 * W + 1]).toBeCloseTo(63.125, 5)
+    expect(preFix.bgB[3 * W + 0]).toBeCloseTo(42.5, 5)
   })
 
   it('finds holds of multiple colors with NO color input and returns valid RouteProposals', async () => {

@@ -47,6 +47,7 @@ export function buildLocalBackgroundLab(
   H: number,
   gridCols: number,
   gridRows: number,
+  legacyBgInterpTypo = false,
 ): { bgL: Float32Array; bgA: Float32Array; bgB: Float32Array; globalWallLab: Lab } {
   const cellW = W / gridCols
   const cellH = H / gridRows
@@ -119,7 +120,7 @@ export function buildLocalBackgroundLab(
       const idx = rowOff + x
       bgL[idx] = w00 * gL[i00]! + w10 * gL[i10]! + w01 * gL[i01]! + w11 * gL[i11]!
       bgA[idx] = w00 * gA[i00]! + w10 * gA[i10]! + w01 * gA[i01]! + w11 * gA[i11]!
-      bgB[idx] = w00 * gB[i00]! + w10 * gB[i10]! + w01 * gB[i01]! + w11 * gB[i11]!
+      bgB[idx] = w00 * gB[i00]! + w10 * gB[i10]! + w01 * gB[legacyBgInterpTypo ? i11 : i01]! + w11 * gB[i11]!
     }
   }
 
@@ -249,36 +250,63 @@ function emptyResult(detectorId: string, warning: string, ms: number): Detection
   }
 }
 
+export interface ClassicalDetectorOptions {
+  /** Override detectorId on returned DetectionResults (default: 'classical-v1'). */
+  detectorId?: string
+  /**
+   * Reproduce the pre-Repair-5 bilinear interpolation typo (`gB[i11]` instead of
+   * `gB[i01]` on the `w01` term) for baseline comparison only. Defaults to false.
+   */
+  legacyBgInterpTypo?: boolean
+  /**
+   * Enable G-005 2-line decomposition for overlapping same-color routes.
+   * Defaults to true; set to false to run the pre-G-005 grouping baseline.
+   */
+  enableOverlapSplit?: boolean
+}
+
 /**
- * Multi-color lighting-compensated classical hold detector (G-003).
- * Finds holds of every color without requiring request.color, using local
- * cell-median Lab background subtraction and deterministic color-based route
- * grouping (src/detect/routes.ts).
+ * Create a classical-v1 detector instance. Use default options for production;
+ * override flags only to reproduce pre-change baselines in the eval harness.
  */
-export const classicalDetector: HoldDetector = {
-  id: 'classical-v1',
-  async detect(image: ImageData, request: DetectRequest): Promise<DetectionResult> {
-    const t0 = performance.now()
-    try {
-      const { data: scaled } = downscaleToImageData(image, MAX_DIM)
-      const { width: W, height: H, data: buf } = scaled
-      const n = W * H
-      if (n === 0) return emptyResult(this.id, 'Empty image.', performance.now() - t0)
+export function createClassicalDetector(options: ClassicalDetectorOptions = {}): HoldDetector {
+  const detectorId = options.detectorId ?? 'classical-v1'
+  const legacyBgInterpTypo = options.legacyBgInterpTypo ?? false
+  const enableOverlapSplit = options.enableOverlapSplit ?? true
 
-      const sensitivity = Math.max(0, Math.min(1, request.sensitivity ?? 0.55))
-      const L = new Float32Array(n)
-      const A = new Float32Array(n)
-      const B = new Float32Array(n)
-      for (let i = 0; i < n; i++) {
-        const lab = rgbToLab(samplePixelRgb(buf, i * 4))
-        L[i] = lab.L
-        A[i] = lab.a
-        B[i] = lab.b
-      }
+  return {
+    id: detectorId,
+    async detect(image: ImageData, request: DetectRequest): Promise<DetectionResult> {
+      const t0 = performance.now()
+      try {
+        const { data: scaled } = downscaleToImageData(image, MAX_DIM)
+        const { width: W, height: H, data: buf } = scaled
+        const n = W * H
+        if (n === 0) return emptyResult(detectorId, 'Empty image.', performance.now() - t0)
 
-      const gridCols = Math.max(6, Math.min(12, Math.round(W / 60)))
-      const gridRows = Math.max(6, Math.min(12, Math.round(H / 60)))
-      const { bgL, bgA, bgB, globalWallLab } = buildLocalBackgroundLab(L, A, B, W, H, gridCols, gridRows)
+        const sensitivity = Math.max(0, Math.min(1, request.sensitivity ?? 0.55))
+        const L = new Float32Array(n)
+        const A = new Float32Array(n)
+        const B = new Float32Array(n)
+        for (let i = 0; i < n; i++) {
+          const lab = rgbToLab(samplePixelRgb(buf, i * 4))
+          L[i] = lab.L
+          A[i] = lab.a
+          B[i] = lab.b
+        }
+
+        const gridCols = Math.max(6, Math.min(12, Math.round(W / 60)))
+        const gridRows = Math.max(6, Math.min(12, Math.round(H / 60)))
+        const { bgL, bgA, bgB, globalWallLab } = buildLocalBackgroundLab(
+          L,
+          A,
+          B,
+          W,
+          H,
+          gridCols,
+          gridRows,
+          legacyBgInterpTypo,
+        )
 
       const floorV = detectFloorV(scaled, globalWallLab)
       const floorRow = floorV != null ? Math.floor(floorV * H) : H
@@ -483,10 +511,11 @@ export const classicalDetector: HoldDetector = {
         floorV,
         imageHeight: image.height,
         metersPerPixel: request.metersPerPixel ?? null,
+        enableOverlapSplit,
       })
 
       const result: DetectionResult = {
-        detectorId: this.id,
+        detectorId,
         holds: outputHolds,
         routes,
         wall: { floorV, angleDeg: null, metersPerPixel: null, homography: null },
@@ -497,7 +526,7 @@ export const classicalDetector: HoldDetector = {
       const parsed = DetectionResultSchema.safeParse(result)
       if (!parsed.success) {
         return emptyResult(
-          this.id,
+          detectorId,
           `classical-v1 output failed contract validation: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
           performance.now() - t0,
         )
@@ -505,13 +534,22 @@ export const classicalDetector: HoldDetector = {
       return parsed.data
     } catch (err) {
       return emptyResult(
-        this.id,
+        detectorId,
         `classical-v1 failed: ${err instanceof Error ? err.message : String(err)}`,
         performance.now() - t0,
       )
     }
   },
+  }
 }
+
+/**
+ * Multi-color lighting-compensated classical hold detector (G-003).
+ * Finds holds of every color without requiring request.color, using local
+ * cell-median Lab background subtraction and deterministic color-based route
+ * grouping (src/detect/routes.ts).
+ */
+export const classicalDetector: HoldDetector = createClassicalDetector()
 
 function sampleHexRgb(hex: string): Rgb {
   const s = hex.replace('#', '')
