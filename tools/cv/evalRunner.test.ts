@@ -312,15 +312,104 @@ describe('G-001 synthetic baseline runner', () => {
       expect(post.startCorrect).toBeGreaterThanOrEqual(pre.startCorrect)
       expect(post.finishCorrect).toBeGreaterThanOrEqual(pre.finishCorrect)
       if (pre.photoId === 'syn-overlap-same-color') {
-        expect(post.routeF1 ?? 0).toBeGreaterThan(pre.routeF1 ?? 0)
+        expect(pre.routeF1).not.toBeNull()
+        expect(post.routeF1).not.toBeNull()
+        expect(pre.routeF1!).toBeCloseTo(0.667, 3)
+        expect(post.routeF1!).toBeCloseTo(1.0, 3)
+        expect(pre.finishCorrect).toBe(1)
+        expect(pre.finishEvaluated).toBe(2)
+        expect(post.finishCorrect).toBe(2)
+        expect(post.finishEvaluated).toBe(2)
+        expect(post.routeF1!).toBeGreaterThan(pre.routeF1!)
       }
     }
 
+    // Fixed synthetic accuracy assertions from Citadel's `npm run check` (exit 0,
+    // 2026-12-27) on commit ffa79d3. These are synthetic, not real-photo, results;
+    // starts remain weak (1/11 unfiltered, 1/6 color-filtered). Timings are not
+    // asserted.
+    const expectedOverall: Record<
+      keyof typeof run1,
+      {
+        tp: number
+        fp: number
+        fn: number
+        routeF1: number
+        startCorrect: number
+        startEvaluated: number
+        finishCorrect: number
+        finishEvaluated: number
+      }
+    > = {
+      legacyAll: {
+        tp: 39,
+        fp: 0,
+        fn: 13,
+        routeF1: 0.364,
+        startCorrect: 1,
+        startEvaluated: 11,
+        finishCorrect: 3,
+        finishEvaluated: 11,
+      },
+      legacyRoute: {
+        tp: 30,
+        fp: 0,
+        fn: 0,
+        routeF1: 0.889,
+        startCorrect: 1,
+        startEvaluated: 6,
+        finishCorrect: 5,
+        finishEvaluated: 6,
+      },
+      classicalV1PreBgAndG005: {
+        tp: 52,
+        fp: 4,
+        fn: 0,
+        routeF1: 0.939,
+        startCorrect: 1,
+        startEvaluated: 11,
+        finishCorrect: 10,
+        finishEvaluated: 11,
+      },
+      classicalV1Pre: {
+        tp: 52,
+        fp: 4,
+        fn: 0,
+        routeF1: 0.939,
+        startCorrect: 1,
+        startEvaluated: 11,
+        finishCorrect: 10,
+        finishEvaluated: 11,
+      },
+      classicalV1: {
+        tp: 52,
+        fp: 4,
+        fn: 0,
+        routeF1: 1.0,
+        startCorrect: 1,
+        startEvaluated: 11,
+        finishCorrect: 11,
+        finishEvaluated: 11,
+      },
+    }
+
+    for (const [key, expected] of Object.entries(expectedOverall) as [
+      keyof typeof run1,
+      (typeof expectedOverall)[keyof typeof run1],
+    ][]) {
+      const actual = run1[key].overall
+      expect(actual.tp, `${key}.tp`).toBe(expected.tp)
+      expect(actual.fp, `${key}.fp`).toBe(expected.fp)
+      expect(actual.fn, `${key}.fn`).toBe(expected.fn)
+      expect(actual.routeF1, `${key}.routeF1`).not.toBeNull()
+      expect(actual.routeF1!, `${key}.routeF1`).toBeCloseTo(expected.routeF1, 3)
+      expect(actual.startCorrect, `${key}.startCorrect`).toBe(expected.startCorrect)
+      expect(actual.startEvaluated, `${key}.startEvaluated`).toBe(expected.startEvaluated)
+      expect(actual.finishCorrect, `${key}.finishCorrect`).toBe(expected.finishCorrect)
+      expect(actual.finishEvaluated, `${key}.finishEvaluated`).toBe(expected.finishEvaluated)
+    }
+
     // Determinism check: two runs produce identical accuracy metrics.
-    // NOTE: Fixed expected accuracy snapshot assertions (tp/fp/fn, P, R, F1,
-    // routeF1, start/finish counts and denominators for all five configurations)
-    // are still pending real `npm run measure:harness` output from the
-    // orchestrator; `npm run measure:harness` is denied by environment policy here.
     expect(accuracySnapshot(run1.legacyAll.overall)).toEqual(accuracySnapshot(run2.legacyAll.overall))
     expect(accuracySnapshot(run1.legacyRoute.overall)).toEqual(accuracySnapshot(run2.legacyRoute.overall))
     expect(accuracySnapshot(run1.classicalV1PreBgAndG005.overall)).toEqual(

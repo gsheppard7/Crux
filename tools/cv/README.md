@@ -16,7 +16,7 @@ Run the metrics unit tests (including endpoint denominator regression tests):
 npx vitest run src/detect/metrics.test.ts src/detect/detect.test.ts src/detect/detector.test.ts src/detect/wall.test.ts
 ```
 
-Reproduce the **synthetic** before-change baseline table (`classical-v0` all-holds, `classical-v0` route-color, and `classical-v1` no-color) without private photos:
+Reproduce the **synthetic** baseline tables across all five configurations (`classical-v0` all-holds, `classical-v0` route-color filtered, `classical-v1` pre-bg-fix/pre-G-005, `classical-v1` pre-G-005, and `classical-v1` G-005) without private photos:
 
 ```bash
 npx vitest run tools/cv/evalRunner.test.ts
@@ -52,23 +52,26 @@ All 5 fixtures are generated purely mathematically with zero randomness and zero
 
 ## Baseline status (before and after G-005)
 
-> **Not rerun after Repair 10:** `npm run measure:harness` is denied by a user-configured deny rule in this agent environment. Repair 10 added `createClassicalDetector` (`src/detect/detector.ts`) with `legacyBgInterpTypo` so `tools/cv/evalRunner.test.ts` preserves the exact pre-Repair-5 detector (`gB[i11]` + `enableOverlapSplit: false`) alongside the post-bg-fix `pre-G-005` baseline and current `G-005` detector. The orchestrator must run `npm run measure:harness` (or copy the harness section from `npm run check`) to fill in the table below and pin fixed expected snapshots in `tools/cv/evalRunner.test.ts`.
+> **Recorded baseline (`ffa79d3`):** Measured by Citadel running `npm run check` (exit 0, 2026-12-27) on commit `ffa79d3`. No `npm run check` run is recorded after `ffa79d3` (Repair 11 records these figures here and pins fixed assertions in [evalRunner.test.ts](evalRunner.test.ts)). **All figures below are synthetic, not real-photo, results.** Starts remain weak (`1/11` unfiltered; `1/6` color-filtered).
 
-### Synthetic baseline (`npm run measure:harness`)
+### Synthetic baseline (`npm run measure:harness`, commit `ffa79d3`)
 
 `classical-v0 (route color, filtered)` filters ground-truth holds to `photo.targetColor` (`filterPhotoToTargetColor`) across 5 fixtures (30 labeled target-color holds, 6 routes, 6 start-labeled routes, 6 finish-labeled routes). `classical-v1 (pre-bg-fix, pre-G-005, color: null)` runs `createClassicalDetector({ legacyBgInterpTypo: true, enableOverlapSplit: false })` to preserve the original detector before both the `gB[i11]` -> `gB[i01]` fix and G-005. `classical-v1 (pre-G-005, color: null)` runs `groupHoldsIntoRoutes(..., { enableOverlapSplit: false })` on the exact same detected holds as `classical-v1 (G-005, color: null)` to isolate the G-005 overlap split.
 
-| Dataset | Detector | Hold P | Hold R | Hold F1 | RouteF1 | Start (c/n) | Finish (c/n) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v0 (all holds)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
-| Synthetic (5 fixtures, 30 target holds, 6 routes) | `classical-v0 (route color, filtered)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-bg-fix, pre-G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
-| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (G-005, color: null)` | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun | pending rerun |
+| Dataset | Detector | TP/FP/FN | Hold P | Hold R | Hold F1 | RouteF1 | Start (c/n) | Finish (c/n) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v0 (all holds)` | 39/0/13 | 100.0% | 75.0% | 85.7% | 36.4% | 1/11 | 3/11 |
+| Synthetic (5 fixtures, 30 target holds, 6 routes) | `classical-v0 (route color, filtered)` | 30/0/0 | 100.0% | 100.0% | 100.0% | 88.9% | 1/6 | 5/6 |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-bg-fix, pre-G-005, color: null)` | 52/4/0 | 92.9% | 100.0% | 96.3% | 93.9% | 1/11 | 10/11 |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (pre-G-005, color: null)` | 52/4/0 | 92.9% | 100.0% | 96.3% | 93.9% | 1/11 | 10/11 |
+| Synthetic (5 fixtures, 52 holds, 11 routes) | `classical-v1 (G-005, color: null)` | 52/4/0 | 92.9% | 100.0% | 96.3% | 100.0% | 1/11 | 11/11 |
 
-### Prior QA-reported synthetic grouping note (pre-Repair 5, not rerun here)
+### Synthetic comparison notes (`ffa79d3`)
 
-Prior QA output reported `syn-overlap-same-color` improving from Route F1 `0.667` to `1.000` and finishes from `1/2` to `2/2` with no regressions on the other fixtures, while unfiltered starts remained `0/2` on four fixtures. Those numbers must be replaced by the orchestrator's fresh `npm run measure` output after the `detector.ts:122` and `evalRunner.test.ts` repairs.
+- **G-005 overlap split (`pre-G-005` -> `G-005`):** Changes only `syn-overlap-same-color` (RouteF1 `0.667` -> `1.000`, finish `1/2` -> `2/2`). Overall synthetic RouteF1 improves from `93.9%` to `100.0%` and finishes from `10/11` to `11/11`, with unchanged hold counts (`52/4/0`) and no regressions on the other four fixtures.
+- **Background-interpolation fix (`gB[i11]` -> `gB[i01]`):** Overall synthetic scores are identical between `pre-bg-fix, pre-G-005` and `pre-G-005` (`52/4/0`, P `92.9%`, R `100.0%`, F1 `96.3%`, RouteF1 `93.9%`, start `1/11`, finish `10/11`).
+- **Starts remain weak:** Unfiltered start accuracy is `1/11` across `classical-v0 (all holds)` and all three `classical-v1` configurations, and `1/6` for `classical-v0 (route color, filtered)`.
+- **Synthetic only:** These numbers measure the five mathematical fixtures above, not real gym photos. They do not establish real-world accuracy.
 
 ### Real-photo evaluation
 
