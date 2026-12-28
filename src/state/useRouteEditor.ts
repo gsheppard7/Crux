@@ -217,6 +217,12 @@ interface DraftVersion extends RouteVersion {
    * the comparison does not make a second copy.
    */
   conflictId?: string
+  /**
+   * Edit stamp of those edits, set with `conflictId`. A stored draft's `editedAt`
+   * is still the stamp from before them. The separate climb records the revision
+   * it was written from, which shows whether it has the latest edits.
+   */
+  conflictRevision?: number
 }
 
 function readDraft(): DraftVersion | null {
@@ -226,13 +232,16 @@ function readDraft(): DraftVersion | null {
     const raw: unknown = JSON.parse(text)
     const parsed = parseRouteObject(raw)
     if (!parsed.ok) return null
-    const { omittedPhoto: signature, editedAt, conflictId } = raw as { omittedPhoto?: unknown; editedAt?: unknown; conflictId?: unknown }
+    const { omittedPhoto: signature, editedAt, conflictId, conflictRevision } = raw as Partial<
+      Record<'omittedPhoto' | 'editedAt' | 'conflictId' | 'conflictRevision', unknown>
+    >
     rememberOmittedPhoto(parsed.route.id, typeof signature === 'string' ? signature : null)
-    return {
-      route: parsed.route,
-      editedAt: readEditStamp(editedAt),
-      conflictId: typeof conflictId === 'string' && conflictId ? conflictId : undefined,
-    }
+    const version: DraftVersion = { route: parsed.route, editedAt: readEditStamp(editedAt) }
+    if (typeof conflictId !== 'string' || !conflictId) return version
+    const revision = readEditStamp(conflictRevision)
+    // Without a revision, a climb with this ID may lack some of the edits or have
+    // later changes. A new ID keeps both.
+    return { ...version, conflictId: revision ? conflictId : createId('r'), conflictRevision: revision }
   } catch {
     return null
   }
@@ -250,13 +259,13 @@ function clearDraft(routeId: string) {
 }
 
 /**
- * A draft also holds its edit stamp, its conflict ID if it has one and, without
- * its photo, the signature of the photo it was made on. All are part of the same
- * write as the route, so none can be stored without the others. They are not
- * part of the route format, and `parseRouteObject` drops them.
+ * A draft also holds its edit stamp, its conflict ID and revision if it has them
+ * and, without its photo, the signature of the photo it was made on. All are part
+ * of the same write as the route, so none can be stored without the others. They
+ * are not part of the route format, and `parseRouteObject` drops them.
  */
-function draftText({ route, editedAt, conflictId }: DraftVersion, embedImage: boolean): string {
-  const draft = { ...route, editedAt, conflictId, omittedPhoto: embedImage ? undefined : omittedPhoto(route.id) }
+function draftText({ route, editedAt, conflictId, conflictRevision }: DraftVersion, embedImage: boolean): string {
+  const draft = { ...route, editedAt, conflictId, conflictRevision, omittedPhoto: embedImage ? undefined : omittedPhoto(route.id) }
   return serializeRoute(draft, { embedImage })
 }
 
@@ -264,21 +273,23 @@ function draftText({ route, editedAt, conflictId }: DraftVersion, embedImage: bo
  * Before a newer saved climb replaces the draft, save the draft's unchecked
  * edits as a separate climb. Returns its name, or null if there were none.
  * Rejects if it cannot be written, and then the draft must stay as it is.
- * `storedId` is the conflict ID the draft was opened with: a climb with that ID
- * already holds these edits, and the user may have changed it since.
+ * A climb written from this revision or a later one already holds the edits, and
+ * is left alone because the user may have changed it since. One written from an
+ * earlier revision lacks the latest edits, so it is written again.
  */
-async function keepConflictCopy(open: { current: DraftVersion }, saved: Route, storedId: string | undefined): Promise<string | null> {
+async function keepConflictCopy(open: { current: DraftVersion }, saved: Route): Promise<string | null> {
   for (;;) {
-    const { route, conflictId } = open.current
+    const { route, conflictId, conflictRevision = 0 } = open.current
     if (!conflictId) return null
     const name = `${route.name.slice(0, 100)} (unsaved edits)`
-    const alreadyKept = conflictId === storedId && (await listClimbs()).some((c) => c.id === conflictId)
-    if (!alreadyKept) {
+    const existing = (await listClimbs()).find((c) => c.id === conflictId)
+    if (existing?.draftRevision === undefined || existing.draftRevision < conflictRevision) {
       // A draft can lack its photo. The saved climb has it, unless the draft was made on another one.
       const image = !route.image.dataUrl && saved.image.dataUrl && canRestorePhoto(route.id, route.image, saved.image) ? saved.image : route.image
       const copy = { ...copyAsNewClimb({ ...route, image }, conflictId), name }
       // No thumbnail, because the app may be closed at any moment.
-      if (!(await saveClimb(copy, { editedAt: nextEditStamp(), thumbnail: false }))) throw new Error('The copy was not saved.')
+      const written = await saveClimb(copy, { editedAt: nextEditStamp(), thumbnail: false, draftRevision: conflictRevision })
+      if (!written) throw new Error('The copy was not saved.')
     }
     // Repeat if there was another edit while this one was being written.
     if (open.current.route === route) return name
@@ -331,11 +342,13 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
   const reconciling = draftCheck !== 'done'
   // Edits made now are not in a copy kept by an earlier launch, so they get their own ID.
   const [newConflictId] = useState(() => createId('r'))
-  const conflictId = editedAt === opening.editedAt ? opening.conflictId : newConflictId
-  const open = useRef<DraftVersion>({ route, editedAt, conflictId })
+  const unedited = editedAt === opening.editedAt
+  const conflictId = unedited ? opening.conflictId : newConflictId
+  const conflictRevision = unedited ? opening.conflictRevision : editedAt
+  const open = useRef<DraftVersion>({ route, editedAt, conflictId, conflictRevision })
   useEffect(() => {
-    open.current = { route, editedAt, conflictId }
-  }, [route, editedAt, conflictId])
+    open.current = { route, editedAt, conflictId, conflictRevision }
+  }, [route, editedAt, conflictId, conflictRevision])
   useEffect(() => {
     if (!reconciling) return
     let cancelled = false
@@ -349,7 +362,7 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
         if (cancelled) return
         if (saved && open.current.route.id === saved.id) {
           // Written before the draft is replaced. If this fails, the draft and the warning stay.
-          const keptAs = await keepConflictCopy(open, saved, opening.conflictId)
+          const keptAs = await keepConflictCopy(open, saved)
           if (cancelled) return
           dispatch({ type: 'reconcile', route: saved })
           onNewerCopy?.(saved, keptAs)
@@ -386,11 +399,11 @@ export function useRouteEditor(initial?: () => Route, onNewerCopy?: (saved: Rout
     if (draftCheck === 'pending' && editedAt === opening.editedAt) return
     // Until the check is done, edits are kept in the draft under its old stamp. A
     // new stamp would make the next launch take it for newer than the saved climb.
-    // The conflict ID tells that launch to keep the edits if the saved climb wins.
-    unsaved.current = draftCheck === 'done' ? { route, editedAt } : { route, editedAt: opening.editedAt, conflictId }
+    // The conflict ID and revision tell that launch to keep the edits if the saved climb wins.
+    unsaved.current = draftCheck === 'done' ? { route, editedAt } : { route, editedAt: opening.editedAt, conflictId, conflictRevision }
     const timer = window.setTimeout(flushDraft, 400)
     return () => window.clearTimeout(timer)
-  }, [route, editedAt, conflictId, draftCheck, opening, flushDraft])
+  }, [route, editedAt, conflictId, conflictRevision, draftCheck, opening, flushDraft])
   useEffect(() => onAppHide(flushDraft), [flushDraft])
 
   // A draft too large for localStorage is stored without its photo. The library may still have it.

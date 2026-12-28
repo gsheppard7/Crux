@@ -20,6 +20,12 @@ export interface ClimbMeta {
   imageSignature: string
   /** Edit stamp of the saved version. Missing on climbs saved before stamps existed. */
   editedAt?: number
+  /**
+   * On a climb made to keep a draft's edits: the edit stamp of the newest draft
+   * version written to it. Later saves keep it, so it still shows which edits
+   * the climb started from after the user has changed it.
+   */
+  draftRevision?: number
 }
 
 let lastEditStamp = 0
@@ -51,6 +57,8 @@ export interface SaveOptions {
   thumbnail?: boolean
   /** Update a climb that is already saved, but do not add a new one. */
   onlyExisting?: boolean
+  /** The draft version this save keeps. See `ClimbMeta.draftRevision`. */
+  draftRevision?: number
 }
 
 /** 53-bit content hash (cyrb53). Synchronous, because a draft is saved while the app is being hidden. */
@@ -262,6 +270,7 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
       thumbDataUrl,
       imageSignature: sig,
       editedAt: opts.editedAt,
+      draftRevision: opts.draftRevision ?? prior?.draftRevision,
     }
 
     if ((lastWrite.get(route.id) ?? 0) > order) return null

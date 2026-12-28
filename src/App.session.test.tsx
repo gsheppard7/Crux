@@ -12,7 +12,7 @@ import { sampleRoutes } from './samples/sampleRoutes'
 import { loadAvatarColor } from './ui/avatarTheme'
 import { DRAFT_STORAGE_KEY, loadDraft } from './state/useRouteEditor'
 import { stubMediaQueries } from './test/media'
-import { failNextWrite } from './test/storage'
+import { beforeEachWrite, failNextWrite } from './test/storage'
 
 /** One reach from a start jug to a finish jug, so planning is quick. */
 function shortRoute(): Route {
@@ -457,6 +457,35 @@ describe('relaunching when the draft and the saved climb differ', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(angleInput().value).toBe('6'))
     expect(await keptCopies(id)).toMatchObject([{ angleDeg: 9 }])
+    expect(await savedAngle(id)).toBe(6)
+  })
+
+  it('keeps an edit made while the separate climb was being written when the app closes before it is written again', async () => {
+    const id = 'copy-interrupted'
+    await leaveOutdatedDraft(id)
+    let writes = 0
+    const spy = beforeEachWrite((count) => {
+      writes = count
+      if (count === 1) setAngle(10)
+      if (count === 2) {
+        fireEvent(window, new Event('pagehide'))
+        view.unmount()
+        throw new Error('The app was closed')
+      }
+    })
+    const view = render(<App />)
+    setAngle(9)
+    await waitFor(() => expect(writes).toBe(2))
+    spy.mockRestore()
+    // The separate climb exists, but without the last edit. Only the draft has that.
+    const [stale] = await keptCopies(id)
+    expect(stale.angleDeg).toBe(9)
+    expect(loadDraft()?.wall.angleDeg).toBe(10)
+
+    render(<App />)
+    await waitFor(() => expect(angleInput().value).toBe('6'))
+    expect(await keptCopies(id)).toMatchObject([{ id: stale.id, angleDeg: 10 }])
+    expect(await savedAngle(stale.id)).toBe(10)
     expect(await savedAngle(id)).toBe(6)
   })
 
