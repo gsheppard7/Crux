@@ -241,6 +241,42 @@ describe.each<[string, string[] | null]>([
     expect(runDetector).toHaveBeenCalledTimes(1)
   })
 
+  it('discards a scan when the wall settings change, and does not restart it when that is undone', async () => {
+    let finish: (r: DetectionResult) => void = () => {}
+    vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    render(<App initialRoute={emptyClimb} />)
+    await choosePhoto()
+    expect(runDetector).toHaveBeenCalledTimes(1)
+    openEdit()
+    const angle = () => screen.getByLabelText<HTMLInputElement>('Wall angle degrees').value
+    const original = angle()
+    fireEvent.change(screen.getByLabelText('Wall angle degrees'), { target: { value: '20' } })
+    expect(angle()).toBe('20')
+    await settle()
+    expect(screen.queryByTestId('scan-veil')).not.toBeInTheDocument()
+    undo()
+    expect(angle()).toBe(original)
+    await settle()
+    await act(async () => finish(detection(1)))
+    expect(shownPhoto()).toBe(photo('new.jpg').dataUrl)
+    expect(holdCount()).toBe(0)
+    expect(screen.queryByText(/^Detected/)).not.toBeInTheDocument()
+    expect(runDetector).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a running scan through a wall edit that changes nothing', async () => {
+    let finish: (r: DetectionResult) => void = () => {}
+    vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    render(<App initialRoute={emptyClimb} />)
+    await choosePhoto()
+    openEdit()
+    fireEvent.click(screen.getByRole('radio', { name: 'Vertical' }))
+    await settle()
+    await act(async () => finish(detection(1)))
+    expect(holdCount()).toBe(2)
+    expect(runDetector).toHaveBeenCalledTimes(1)
+  })
+
   it('discards a scan that finishes after another climb was opened', async () => {
     let finish: (r: DetectionResult) => void = () => {}
     vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))

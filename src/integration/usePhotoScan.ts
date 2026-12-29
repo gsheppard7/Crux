@@ -21,16 +21,25 @@ type Commit = (
  * never bring back holds the user discarded.
  */
 export function usePhotoScan(route: Route, revision: number, commit: Commit) {
-  const [request, setRequest] = useState<{ image: RouteImage; routeId: string } | null>(null)
+  /** `revision` is null until the photo is on the climb, because putting it there can change the revision. */
+  const [request, setRequest] = useState<{ image: RouteImage; routeId: string; revision: number | null } | null>(null)
   const [outcome, setOutcome] = useState<{ routeId: string; photo: string; status: ScanStatus } | null>(null)
   const photo = route.image.dataUrl
   const id = route.id
-  const wall = route.wall
+  // Values, not the wall object, so an edit that leaves them the same does not restart the scan.
+  const { metersPerPixel, angleDeg } = route.wall
   const empty = route.holds.length === 0
 
-  const scanning = request !== null && photo !== null && request.routeId === id && request.image.dataUrl === photo && empty
-  // Drop a request as soon as it no longer fits, so that undo and redo cannot start it again.
+  const scanning =
+    request !== null &&
+    photo !== null &&
+    request.routeId === id &&
+    request.image.dataUrl === photo &&
+    (request.revision === null || request.revision === revision) &&
+    empty
+  // Drop a request as soon as it no longer fits, so that undo, redo and later edits cannot start it again.
   if (request && !scanning) setRequest(null)
+  else if (request && request.revision === null) setRequest({ ...request, revision })
 
   useEffect(() => {
     if (!scanning || !request || !photo) return
@@ -47,8 +56,8 @@ export function usePhotoScan(route: Route, revision: number, commit: Commit) {
           color: null,
           sensitivity: 0.55,
           includeOtherColors: false,
-          metersPerPixel: wall.metersPerPixel,
-          wallAngleDeg: wall.angleDeg,
+          metersPerPixel,
+          wallAngleDeg: angleDeg,
         })
         if (cancelled) return
         const best = result.routes.reduce((top, r, i) => (r.confidence > result.routes[top].confidence ? i : top), 0)
@@ -69,12 +78,12 @@ export function usePhotoScan(route: Route, revision: number, commit: Commit) {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [scanning, request, photo, id, revision, wall, commit])
+  }, [scanning, request, photo, id, revision, metersPerPixel, angleDeg, commit])
 
   /** Call this together with the edit that puts `image` on the climb `routeId`. */
   const scan = useCallback((image: RouteImage, routeId: string) => {
     setOutcome(null)
-    setRequest({ image, routeId })
+    setRequest({ image, routeId, revision: null })
   }, [])
 
   let status: ScanStatus = 'idle'
