@@ -64,7 +64,7 @@ export function LibraryModal({
       {error && <p className="rounded-md border border-rose-900 bg-rose-950/60 px-3 py-2 text-rose-200">{error}</p>}
 
       <section className="space-y-2">
-        <h3 className="text-xs font-semibold tracking-wider text-stone-400 uppercase">Saved climbs</h3>
+        <h3 className="text-base font-semibold text-white">Saved climbs</h3>
         {climbs.length === 0 ? (
           <p className="text-sm text-stone-500">No saved climbs yet. Export or save a route to keep it here.</p>
         ) : (
@@ -72,16 +72,16 @@ export function LibraryModal({
             {climbs.map((c) => (
               <li
                 key={c.id}
-                className="flex items-center gap-3 rounded-lg border border-stone-800 bg-stone-950/50 px-3 py-2"
+                className="flex items-center gap-3 rounded-3xl bg-white/5 p-3"
               >
                 {c.thumbDataUrl ? (
                   <img
                     src={c.thumbDataUrl}
                     alt=""
-                    className="h-12 w-9 shrink-0 rounded object-cover ring-1 ring-stone-700"
+                    className="h-20 w-15 shrink-0 rounded-2xl object-cover"
                   />
                 ) : (
-                  <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded bg-stone-800 text-[10px] text-stone-500 ring-1 ring-stone-700">
+                  <div className="flex h-20 w-15 shrink-0 items-center justify-center rounded-2xl bg-white/5 text-stone-500">
                     —
                   </div>
                 )}
@@ -90,7 +90,7 @@ export function LibraryModal({
                     {c.name || 'Untitled route'}
                     {c.grade ? <span className="ml-2 text-amber-400/90">{c.grade}</span> : null}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-stone-500">
+                  <div className="mt-0.5 text-xs text-stone-400">
                     {c.holdCount} hold{c.holdCount === 1 ? '' : 's'} · {formatAngle(c.angleDeg)} ·{' '}
                     {formatRelativeDate(c.updatedAt)}
                   </div>
@@ -137,13 +137,13 @@ export function LibraryModal({
         )}
       </section>
 
-      <section className="space-y-2 border-t border-stone-800 pt-3">
-        <h3 className="text-xs font-semibold tracking-wider text-stone-400 uppercase">Samples</h3>
+      <section className="space-y-2 border-t border-white/10 pt-4">
+        <h3 className="text-base font-semibold text-white">Samples</h3>
         <ul className="space-y-1" aria-label="Sample routes">
           {sampleRoutes.map((s) => (
             <li
               key={s.id}
-              className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-stone-800/70"
+              className="flex items-center justify-between gap-3 rounded-3xl bg-white/5 py-2 pr-2 pl-4"
             >
               <div className="min-w-0">
                 <span className="font-medium text-stone-100">{s.name}</span>

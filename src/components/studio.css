@@ -1,0 +1,227 @@
+/*
+ * The climb studio: photo stage, inspector panel and the controls below them.
+ * Colors come from the tokens in src/social/social.css, with fallbacks.
+ */
+.studio {
+  position: relative;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ink, #090c11);
+}
+.studio > header {
+  flex: none;
+  background: linear-gradient(180deg, #ffffff0d, transparent), var(--ink, #090c11);
+}
+.studio-body {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.studio-stage {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* The panel sizes the scroller. Only .inspector scrolls, so the controls below it stay in reach. */
+.studio-panel {
+  display: flex;
+  width: 22.5rem;
+  min-height: 0;
+  flex: none;
+  flex-direction: column;
+  border-left: 1px solid var(--edge, #ffffff18);
+  background: linear-gradient(180deg, #ffffff0a, transparent 12rem), var(--surface, #151a22);
+}
+.inspector {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pinch-zoom;
+  scroll-padding: 12px;
+  padding-bottom: 16px;
+}
+/* Lists inside the panel use its scroller instead of adding a second one. */
+.inspector :is(ol, ul) {
+  max-height: none;
+  overflow: visible;
+}
+
+.studio-phone .studio-body {
+  flex-direction: column;
+}
+.studio-phone .studio-panel {
+  width: auto;
+  max-height: 44%;
+  border-top: 1px solid var(--edge, #ffffff18);
+  border-left: 0;
+  border-radius: 26px 26px 0 0;
+  box-shadow: 0 -12px 40px #0006;
+}
+.studio-phone .studio-panel[data-mode='edit'] {
+  height: 50%;
+  max-height: 50%;
+}
+@media (orientation: landscape) {
+  .studio-phone .studio-body {
+    flex-direction: row;
+  }
+  .studio-phone .studio-panel,
+  .studio-phone .studio-panel[data-mode='edit'] {
+    width: 20rem;
+    height: auto;
+    max-height: none;
+    border-top: 0;
+    border-left: 1px solid var(--edge, #ffffff18);
+    border-radius: 22px 0 0 0;
+  }
+}
+
+/* The clean view: hold count, a short status and photo actions. */
+.review {
+  padding: 18px 18px 14px;
+}
+.review strong {
+  display: block;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 780;
+  letter-spacing: -0.04em;
+  line-height: 1.15;
+}
+.review p {
+  margin: 5px 0 0;
+  color: var(--muted, #a4acb9);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.review > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.review > div:empty {
+  display: none;
+}
+.review button {
+  flex: auto;
+}
+.review[data-status='none'] strong,
+.review[data-status='failed'] strong {
+  color: #ffc46b;
+}
+
+.studio-playback {
+  flex: none;
+  padding: 6px 14px;
+  border-top: 1px solid var(--edge, #ffffff18);
+  background: var(--surface, #151a22);
+}
+.studio-playback:empty {
+  display: none;
+}
+
+.studio-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--edge, #ffffff18);
+  background: var(--surface, #151a22);
+}
+.studio-controls nav {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  gap: 8px;
+}
+.studio-controls button {
+  min-width: 44px;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid var(--edge, #ffffff18);
+  border-radius: 24px;
+  background: #ffffff14;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 680;
+}
+.studio-controls button:hover:enabled {
+  background: #ffffff22;
+}
+.studio-controls button:disabled {
+  opacity: 0.4;
+}
+.studio-controls .studio-mode {
+  flex: 1;
+}
+/* Leaving Edit, and opening it when the scan needs help, are the main actions then. */
+.studio-controls .studio-mode[data-strong='true'] {
+  border-color: transparent;
+  background: var(--accent, #c0fc57);
+  color: var(--ink, #090c11);
+}
+.studio-controls .studio-post {
+  flex: 1;
+  border-color: color-mix(in srgb, var(--accent, #c0fc57) 55%, transparent);
+  color: var(--accent, #c0fc57);
+}
+
+/* Shown over the stage until there is a photo or a hold. */
+.studio-empty {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, #090c1130, #090c1199),
+    url(/ascent.jpg) center 36% / cover;
+}
+
+.studio-scan {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #090c1140;
+}
+.studio-scan::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 55%, color-mix(in srgb, var(--accent, #c0fc57) 28%, transparent) 99%, var(--accent, #c0fc57));
+  content: '';
+  opacity: 0.35;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .studio-scan::after {
+    animation: studio-sweep 1.8s ease-in-out infinite;
+    opacity: 1;
+  }
+  @keyframes studio-sweep {
+    from {
+      transform: translateY(-100%);
+    }
+    to {
+      transform: translateY(100%);
+    }
+  }
+  .studio-controls button {
+    transition:
+      background-color 0.18s,
+      transform 0.18s;
+  }
+  .studio-controls button:active:enabled {
+    transform: scale(0.97);
+  }
+}
