@@ -52,6 +52,8 @@ interface Props {
   compact?: boolean
   /** Pan and zoom only, so touches during playback cannot move holds. */
   readOnly?: boolean
+  /** False while the studio is hidden. Keys are then ignored, and an unfinished outline is kept. */
+  active?: boolean
   /** Optional SVG overlay drawn above holds (e.g. avatar). */
   overlay?: (t: ViewTransform, image: Size) => ReactNode
   /** Eyedropper: click samples image color instead of selecting holds. */
@@ -136,6 +138,7 @@ export function EditorCanvas({
   cancelEdit,
   compact = false,
   readOnly = false,
+  active = true,
   overlay,
   pickMode: pickRequested,
   onPickColor,
@@ -183,11 +186,12 @@ export function EditorCanvas({
     const isTyping = (e: KeyboardEvent) =>
       e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && !isTyping(e)) {
+      if (active && e.code === 'Space' && !isTyping(e)) {
         e.preventDefault()
         setSpaceDown(true)
       }
     }
+    // Not limited to the active studio, so releasing Space after leaving it still ends panning.
     const up = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpaceDown(false)
     }
@@ -197,7 +201,7 @@ export function EditorCanvas({
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [])
+  }, [active])
 
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
     const rect = containerRef.current!.getBoundingClientRect()
@@ -266,7 +270,7 @@ export function EditorCanvas({
   )
 
   useEffect(() => {
-    if (tool !== 'outline') return
+    if (!active || tool !== 'outline') return
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return
       if (e.key === 'Enter') {
@@ -279,7 +283,7 @@ export function EditorCanvas({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [closeOutline, draft.length, tool])
+  }, [active, closeOutline, draft.length, tool])
 
   const addAt = useCallback(
     (p: Point, opts?: CommitOptions): string | null => {

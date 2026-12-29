@@ -857,6 +857,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                 cancelEdit={editor.cancelEdit}
                 compact={phone || !editing}
                 readOnly={!editing}
+                active={active}
                 pickMode={pickMode}
                 onPickColor={(rgb) => {
                   setSampledColor(rgb)

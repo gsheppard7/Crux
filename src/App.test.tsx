@@ -74,6 +74,40 @@ describe('App', () => {
     expect(screen.queryByTestId('outline-draft')).not.toBeInTheDocument()
   })
 
+  it('ignores canvas keys while its tab is hidden, and keeps the unfinished outline', () => {
+    const { rerender } = render(<App initialRoute={sample} active />)
+    openEdit()
+    fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
+    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
+    const addPoint = (clientX: number, clientY: number) => {
+      fireEvent.pointerDown(canvas, { clientX, clientY, button: 0, pointerId: 1 })
+      fireEvent.pointerUp(canvas, { clientX, clientY, button: 0, pointerId: 1 })
+    }
+    const points = () => screen.getByTestId('outline-draft').querySelectorAll('circle')
+    addPoint(400, 300)
+    addPoint(440, 300)
+    addPoint(440, 340)
+    expect(points()).toHaveLength(3)
+
+    rerender(<App initialRoute={sample} active={false} />)
+    // fireEvent returns false when a handler claimed the key, which would break buttons on the visible tab.
+    for (const init of [{ key: 'Enter' }, { key: 'Backspace' }, { key: ' ', code: 'Space' }]) {
+      expect(fireEvent.keyDown(window, init)).toBe(true)
+    }
+    expect(points()).toHaveLength(3)
+    expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
+
+    // Back on the tab, the same keys work on the same outline.
+    rerender(<App initialRoute={sample} active />)
+    expect(points()).toHaveLength(3)
+    fireEvent.keyDown(window, { key: 'Backspace' })
+    expect(points()).toHaveLength(2)
+    addPoint(440, 340)
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(screen.queryByTestId('outline-draft')).not.toBeInTheDocument()
+    expect(screen.getByText(/Holds \(13\)/)).toBeInTheDocument()
+  })
+
   it('drags a hold (one undo step) and resizes it with the handle', async () => {
     const route = sample()
     const hold = route.holds[2]
