@@ -846,6 +846,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         <main className="studio-stage">
             <div className="relative min-h-0 min-w-0 flex-1">
               <EditorCanvas
+                active={active}
                 route={route}
                 selectedId={selected?.id ?? null}
                 onSelect={setSelectedId}

@@ -50,6 +50,8 @@ interface Props {
   cancelEdit: (key: string) => void
   /** Phone layout: tools in a row above the photo instead of over it. */
   compact?: boolean
+  /** Hidden tabs stay mounted to preserve unfinished outlines. */
+  active?: boolean
   /** Pan and zoom only, so touches during playback cannot move holds. */
   readOnly?: boolean
   /** Optional SVG overlay drawn above holds (e.g. avatar). */
@@ -135,6 +137,7 @@ export function EditorCanvas({
   apply,
   cancelEdit,
   compact = false,
+  active = true,
   readOnly = false,
   overlay,
   pickMode: pickRequested,
@@ -180,6 +183,7 @@ export function EditorCanvas({
   }, [containerRef])
 
   useEffect(() => {
+    if (!active) return
     const isTyping = (e: KeyboardEvent) =>
       e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))
     const down = (e: KeyboardEvent) => {
@@ -196,8 +200,9 @@ export function EditorCanvas({
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
+      setSpaceDown(false)
     }
-  }, [])
+  }, [active])
 
   const localPoint = (e: { clientX: number; clientY: number }): Point => {
     const rect = containerRef.current!.getBoundingClientRect()
@@ -266,7 +271,7 @@ export function EditorCanvas({
   )
 
   useEffect(() => {
-    if (tool !== 'outline') return
+    if (!active || tool !== 'outline') return
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return
       if (e.key === 'Enter') {
@@ -279,7 +284,7 @@ export function EditorCanvas({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [closeOutline, draft.length, tool])
+  }, [active, closeOutline, draft.length, tool])
 
   const addAt = useCallback(
     (p: Point, opts?: CommitOptions): string | null => {
