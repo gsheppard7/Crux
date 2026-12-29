@@ -637,7 +637,9 @@ export function EditorCanvas({
               <circle cx="32" cy="18" r="3" />
             </svg>
             <p className="text-lg font-semibold text-white">{image.name ? 'Photo not embedded' : 'No wall photo yet'}</p>
-            <p className="mt-1 max-w-64 text-sm text-stone-400">{compact ? 'Choose one in the Photo step' : 'Attach one from the toolbar'}</p>
+            <p className="mt-1 max-w-64 text-sm text-stone-400">
+              {readOnly ? 'Tap Choose photo to add one' : compact ? 'Tap Done, then Choose photo' : 'Attach one from the toolbar'}
+</p>
           </div>
         </>
       )}

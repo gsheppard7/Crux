@@ -27,14 +27,14 @@ npm run dev          # http://localhost:5173
 ## Using it
 
 1. Open a **sample** (toolbar) or **Climbs** for saved routes / samples.
-2. **Upload photo** (or drop an image). Photos are downscaled to 2400 px and re-encoded (EXIF rotation applied, GPS stripped).
-3. **Auto-detect** (sidebar): run detection, choose a route if several are found, then adjust holds. Picking a color, or sampling one from the photo, is optional. Set a **floor line** (cyan dashed line) so heights are measured from the mat, not the photo bottom.
+2. **Upload photo** (or drop an image). Photos are downscaled to 2400 px and re-encoded (EXIF rotation applied, GPS stripped). Hold detection starts by itself.
+3. **Edit** opens the manual tools, and **Done** closes them. Use them to fix holds, or to run detection again for another route or color. Set a **floor line** (cyan dashed line) so heights are measured from the mat, not the photo bottom.
 4. Annotate / edit holds (A to add, drag to move, white handle to resize). Roles: **S** / **F** / **R**.
 5. **Climber**: default is 5′11″, ape index 0, V4–V5 athletic profile. Edit height, wingspan, weight, and strength sliders.
 6. **Find beta**: beam-search planner with grip physics (no one-hand crimp hangs on overhangs without feet). Play / step / scrub the sequence; the avatar overlays the photo.
 7. Routes **autosave** to IndexedDB (Climbs) and a draft to `localStorage`. Export/import `.crux.json` as before.
 
-Press **?** for shortcuts. On a phone, use the Photo, Holds and Beta steps at the bottom; other actions are in the ⋯ menu.
+While editing, press **?** for shortcuts. On a phone, Edit is at the bottom and other actions are in the ⋯ menu.
 
 ## iPhone app
 

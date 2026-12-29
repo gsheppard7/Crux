@@ -27,7 +27,7 @@ Rules for changing the schema:
    │                         │                      screen = image·scale + offset
    ▼ v       (1,1)           ▼ y      (W,H)
 
- wall-local (meters)                   world (three.js preview)
+ wall-local (meters)                   world (meters)
    ▲ y (up the wall surface)            y up, +z toward the viewer,
    │                                    x centred on the wall,
    └──► x      z = out of the wall      wall pivots about its base line
@@ -86,7 +86,7 @@ Rules for changing the schema:
 | `inRoute` | boolean | Whether the hold is part of this problem. Other wall holds can be annotated as `false`. |
 | `allowHand`, `allowFoot` | boolean | Which limbs the planner may place on the hold. |
 | `difficulty` | int 1–5 or `null` | Subjective grip quality, from 1 (good) to 5 (poor). |
-| `depthCm` | number in [0,200] or `null` | Estimated protrusion. The 3D preview falls back to `0.45 · radius` when this is `null`. |
+| `depthCm` | number in [0,200] or `null` | Estimated protrusion. `null` means unknown. |
 | `confidence` | number in [0,1] | Confidence in the annotation. Manual annotations default to 1. |
 | `source` | `manual \| sample \| model` | `model` = auto-detect suggestions (low confidence; replaceable). |
 | `color` | `#rrggbb` or `null` | Dominant hold color from the photo / detector. |

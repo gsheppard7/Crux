@@ -326,4 +326,13 @@ describe('without a photo', () => {
     // social.css hides direct children of the canvas that have all three classes.
     expect(screen.getByTestId('editor-canvas').querySelector(':scope > div.pointer-events-none.absolute.flex')).toBeNull()
   })
+
+  it.each<[string, { readOnly?: boolean; compact?: boolean }, string]>([
+    ['the clean view', { readOnly: true, compact: true }, 'Tap Choose photo'],
+    ['the phone editor', { compact: true }, 'Tap Done, then Choose photo'],
+    ['the desktop editor', {}, 'Attach one from the toolbar'],
+  ])('names a control that exists in %s', (_name, layout, hint) => {
+    setup({ ...layout, route: { ...twoHolds(), image: { ...IMAGE, dataUrl: null } } })
+    expect(screen.getByTestId('photo-empty')).toHaveTextContent(hint)
+  })
 })

@@ -115,8 +115,16 @@ describe('editing the route while a detection is pending', () => {
   })
 })
 
-/** Longer than the short delay before a scan. */
-const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)))
+const pause = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+/**
+ * Let a chosen photo appear, then wait longer than the short delay before a
+ * scan. These are two steps because `act` only renders when it ends, and the
+ * delay starts once the photo has rendered.
+ */
+const settle = async () => {
+  await pause(0)
+  await pause(120)
+}
 const jpeg = (name: string) => new File(['x'], name, { type: 'image/jpeg' })
 const choosePhoto = async (name = 'new.jpg') => {
   fireEvent.change(screen.getByTestId('image-input'), { target: { files: [jpeg(name)] } })

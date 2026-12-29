@@ -113,7 +113,7 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 3 | The app said "Exported" before the share sheet opened | Now says "Export started" |
 | 4 | Export data was discarded after 1 second | Now 60 seconds, with a test |
 | 5 | A photo with no file type was refused | Now decoded, with a test |
-| 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Photo step |
+| 6 | Phone users were told to attach a photo "from the toolbar" | Now points to the Choose photo button |
 | 7 | `src/detect/detector.ts:122` used `gB[i11]` instead of `gB[i01]`, which skewed the wall color estimate | Changed by Gemini, with a regression test. The overall synthetic scores did not change; the effect on real photos is not measured |
 | 8 | `docs/ARCHITECTURE.md` still planned to use Capacitor | Corrected |
 | 9 | Opening the climb that was already open replaced unsaved edits with the older saved copy | Changed, with a regression test |
