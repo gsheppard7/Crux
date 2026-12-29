@@ -1,0 +1,147 @@
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_CLIMBER } from '../climber/profile'
+import { downloadText } from '../lib/imageFile'
+import { createEmptyRoute, createHold, setSession } from '../model/route'
+import type { Route } from '../model/schema'
+import { planStamp } from '../planner/stamp'
+import { emptyBoard, share, shareSchema, snapshot, toggle, type Post, type Profile } from './posts'
+import { localBoard } from './store'
+
+vi.mock('../lib/imageFile', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/imageFile')>()),
+  downloadText: vi.fn(),
+}))
+
+const ada: Profile = { id: 'user_ada', name: 'Ada', bio: '' }
+const post: Post = {
+  id: 'post_1',
+  author: ada,
+  created: 5,
+  title: 'Blue arete',
+  grade: 'V4',
+  place: 'North Gym',
+  caption: 'Third try',
+  beta: 'Stay low',
+  moves: [{ title: 'Right hand to 2', target: 'b' }],
+  photo: 'data:image/png;base64,eA==',
+  holds: [{ id: 'b', label: '2', u: 0.25, v: 0.75 }],
+}
+
+const stubNavigator = (name: 'share' | 'canShare' | 'clipboard', value: unknown) => Object.defineProperty(navigator, name, { configurable: true, value })
+
+beforeEach(async () => {
+  vi.mocked(downloadText).mockReset()
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase('crux-community')
+    request.onsuccess = () => resolve()
+    request.onerror = () => reject(request.error)
+  })
+})
+afterEach(() => {
+  for (const name of ['share', 'canShare', 'clipboard']) Reflect.deleteProperty(navigator, name)
+})
+
+describe('snapshot', () => {
+  const planned = (): Route => {
+    const route: Route = {
+      ...createEmptyRoute({ image: { name: 'wall.jpg', width: 1000, height: 1000, dataUrl: post.photo }, name: 'Blue arete' }),
+      holds: [createHold({ id: 'a', label: '1', u: 0.1, v: 0.9 }), createHold({ id: 'b', label: '2', u: 0.25, v: 0.75 }), createHold({ id: 'x', u: 0.5, v: 0.5, inRoute: false })],
+    }
+    const contacts = { LH: 'a', RH: 'b', LF: { kind: 'hold', id: 'a' }, RF: { kind: 'smear', x: 0, y: 0 } }
+    const steps = [
+      { title: 'Start', limb: null, contacts },
+      { title: 'Right hand to 2', limb: 'RH', contacts },
+      { title: 'Left foot to 1', limb: 'LF', contacts },
+      { title: 'Smear right foot', limb: 'RF', contacts },
+    ]
+    return setSession(route, {
+      climber: DEFAULT_CLIMBER,
+      avatarColor: '#ffffff',
+      plan: { ok: true, warnings: [], betas: [{ steps }] },
+      betaIndex: 0,
+      stamp: planStamp(route, DEFAULT_CLIMBER),
+    })
+  }
+
+  it('keeps the photo, normalized route holds and current planned steps', () => {
+    const result = snapshot(planned(), ada)
+    expect(result.photo).toBe(post.photo)
+    expect(result.holds).toEqual([
+      { id: 'a', label: '1', u: 0.1, v: 0.9 },
+      { id: 'b', label: '2', u: 0.25, v: 0.75 },
+    ])
+    expect(result.moves.map((m) => m.target)).toEqual([null, 'b', 'a', null])
+  })
+
+  it('leaves out a plan made before the holds changed', () => {
+    const route = planned()
+    expect(snapshot({ ...route, holds: route.holds.slice(1) }, ada).moves).toEqual([])
+  })
+})
+
+describe('local board', () => {
+  it('stores records, orders posts newest first, and removes them', async () => {
+    await localBoard([
+      { table: 'profiles', value: ada },
+      { table: 'posts', value: post },
+      { table: 'posts', value: { ...post, id: 'post_2', created: 9 } },
+    ])
+    expect((await localBoard()).posts.map((p) => p.id)).toEqual(['post_2', 'post_1'])
+    const board = await localBoard([{ table: 'posts', value: post, remove: true }])
+    expect(board.posts.map((p) => p.id)).toEqual(['post_2'])
+    expect(board.profiles).toEqual([ada])
+  })
+
+  it('adds a reaction once on a fast double tap, and undoes it', async () => {
+    const like = () => toggle(emptyBoard, ada.id, 'like', post.id)
+    await localBoard([like()])
+    const board = await localBoard([like()])
+    expect(board.activity).toHaveLength(1)
+    expect((await localBoard([toggle(board, ada.id, 'like', post.id)])).activity).toEqual([])
+  })
+
+  it('undoes a reaction stored with a random ID by an earlier release', async () => {
+    const board = await localBoard([{ table: 'activity', value: { id: 'like_abc', user: ada.id, kind: 'like', target: post.id, text: '', created: 1 } }])
+    expect((await localBoard([toggle(board, ada.id, 'like', post.id)])).activity).toEqual([])
+  })
+})
+
+describe('share', () => {
+  it('sends a post file through the share sheet', async () => {
+    const send = vi.fn().mockResolvedValue(undefined)
+    stubNavigator('share', send)
+    stubNavigator('canShare', () => true)
+    expect(await share(post)).toBe('shared')
+    const [{ files }] = send.mock.calls[0] as [{ files: File[] }]
+    expect(shareSchema.parse(JSON.parse(await files[0].text())).post).toEqual(post)
+    expect(downloadText).not.toHaveBeenCalled()
+  })
+
+  it('does nothing more when the share sheet is cancelled', async () => {
+    stubNavigator('share', vi.fn().mockRejectedValue(new DOMException('Cancelled', 'AbortError')))
+    stubNavigator('canShare', () => true)
+    expect(await share(post)).toBe('cancelled')
+    expect(downloadText).not.toHaveBeenCalled()
+  })
+
+  it('downloads the file when there is no share sheet or it fails', async () => {
+    expect(await share(post)).toBe('downloaded')
+    stubNavigator('share', vi.fn().mockRejectedValue(new DOMException('Blocked', 'NotAllowedError')))
+    stubNavigator('canShare', () => true)
+    expect(await share(post)).toBe('downloaded')
+    expect(downloadText).toHaveBeenCalledTimes(2)
+  })
+
+  it('copies the details when the download fails, and reports when that fails too', async () => {
+    vi.mocked(downloadText).mockImplementation(() => {
+      throw new Error('Blocked')
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    stubNavigator('clipboard', { writeText })
+    expect(await share(post)).toBe('copied')
+    expect(writeText.mock.calls[0][0]).toContain('1. Right hand to 2')
+    stubNavigator('clipboard', undefined)
+    expect(await share(post)).toBe('failed')
+  })
+})
