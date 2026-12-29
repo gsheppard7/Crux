@@ -99,7 +99,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 - Planning freezes the screen for up to about 8 seconds, its time limit (C-006). It ran for 1.7 s on the samples on the development Mac; there is no iPhone figure. If a slower phone reaches the limit, it can return a different beta from the Mac.
 - Beta is an estimate. It does not show that a move is safe or possible.
 - Detection has no new real-photo measurements since the route grouping change. Expect to correct holds.
-- The 3D view does not show the climber.
+- The route and beta view is 2D only, so depth is not shown.
 - Photos are treated as flat and front-on.
 
 ## Defects found while writing this
@@ -142,7 +142,7 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 
 Do these with the Mac offline. **None have been done.**
 
-- [ ] The app and the 3D view load.
+- [ ] The app loads, and a sample shows its photo and holds.
 - [ ] Import a photo from the simulator's library.
 - [ ] Add, move, resize, outline and delete a hold. Pinch with Option-drag.
 - [ ] Save, quit, relaunch, and reopen the climb from Climbs. The photo and holds match.
@@ -175,7 +175,7 @@ Do these with the Mac offline. **None have been done.**
 - [ ] Delete a climb that is not open, then relaunch: it stays deleted. Repeat with the open climb.
 
 **Offline and export**
-- [ ] First launch and the whole flow work in airplane mode, including the 3D view.
+- [ ] First launch and the whole flow work in airplane mode, including beta playback.
 - [ ] Export with and without a photo to Files, then import both. Cancelling the share sheet is harmless.
 
 **Beta**

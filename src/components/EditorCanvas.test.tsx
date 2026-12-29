@@ -28,7 +28,7 @@ interface Snapshot {
   canUndo: boolean
 }
 
-function Harness({ route, initialTool, readOnly }: { route: Route; initialTool: Tool; readOnly: boolean }) {
+function Harness({ route, initialTool, readOnly, compact }: { route: Route; initialTool: Tool; readOnly: boolean; compact: boolean }) {
   const editor = useRouteEditor(() => route)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>(initialTool)
@@ -47,14 +47,15 @@ function Harness({ route, initialTool, readOnly }: { route: Route; initialTool: 
         apply={editor.apply}
         cancelEdit={editor.cancelEdit}
         readOnly={readOnly}
+        compact={compact}
       />
       <output data-testid="snapshot">{JSON.stringify(snapshot)}</output>
     </>
   )
 }
 
-const setup = ({ route = twoHolds(), tool = 'select' as Tool, readOnly = false } = {}) =>
-  render(<Harness route={route} initialTool={tool} readOnly={readOnly} />)
+const setup = ({ route = twoHolds(), tool = 'select' as Tool, readOnly = false, compact = false } = {}) =>
+  render(<Harness route={route} initialTool={tool} readOnly={readOnly} compact={compact} />)
 const state = () => JSON.parse(screen.getByTestId('snapshot').textContent!) as Snapshot
 const canvas = () => screen.getByRole('application', { name: 'Hold annotation canvas' })
 const holdTarget = (id: string) => screen.getByTestId(`hold-${id}`).querySelector('circle')!
@@ -247,5 +248,82 @@ describe('touch targets', () => {
     touch('pointerUp', 1, 460, 300)
     expect(state().holds).toEqual(before.holds)
     expect(state().view.center.x).toBeLessThan(before.view.center.x)
+  })
+})
+
+describe('read-only canvas', () => {
+  describe.each([
+    ['desktop', false],
+    ['compact', true],
+  ])('%s layout', (_name, compact) => {
+    it('shows no editing tools, but still zooms and fits', () => {
+      stubMediaQueries(['coarse'])
+      setup({ readOnly: true, compact, tool: 'outline', route: { ...twoHolds(), wall: { ...twoHolds().wall, floorV: 0.9 } } })
+      fireEvent.pointerMove(canvas(), { pointerId: 9, pointerType: 'mouse', clientX: 400, clientY: 300 })
+      expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+      expect(screen.queryByRole('group', { name: 'Outline actions' })).not.toBeInTheDocument()
+      expect(screen.queryByTestId('hold-legend')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('coordinates')).not.toBeInTheDocument()
+      expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Zoom out', 'Zoom in', 'Fit'])
+
+      const { view } = state()
+      fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+      expect(state().view.zoom).toBeCloseTo(1.25, 6)
+      fireEvent.click(screen.getByRole('button', { name: 'Fit' }))
+      expect(state().view).toEqual(view)
+      touch('pointerDown', 1, 300, 100)
+      touch('pointerDown', 2, 500, 100)
+      touch('pointerMove', 2, 700, 100)
+      expect(state().view.zoom).toBeCloseTo(2, 6)
+    })
+
+    it('ignores every way of changing holds', () => {
+      setup({ readOnly: true, compact, tool: 'add' })
+      const { holds } = state()
+      fireEvent.pointerDown(canvas(), { pointerId: 1, button: 0, clientX: 300, clientY: 200 })
+      fireEvent.pointerUp(canvas(), { pointerId: 1, button: 0, clientX: 300, clientY: 200 })
+      fireEvent.doubleClick(canvas(), { clientX: 300, clientY: 200 })
+      tap(400, 300, holdTarget('a'))
+      expect(screen.queryByTestId('resize-handle')).not.toBeInTheDocument()
+      expect(state()).toMatchObject({ holds, selectedId: null, canUndo: false })
+    })
+  })
+
+  it('shows the tools, legend and coordinates while editing on a desktop', () => {
+    setup()
+    fireEvent.pointerMove(canvas(), { pointerId: 9, pointerType: 'mouse', clientX: 400, clientY: 300 })
+    expect(screen.getByRole('toolbar', { name: 'Photo tools' })).toBeInTheDocument()
+    expect(screen.getByTestId('hold-legend')).toBeInTheDocument()
+    expect(screen.getByTestId('coordinates')).toBeInTheDocument()
+  })
+})
+
+describe('hold markers', () => {
+  it('marks start, finish, off-route and selected holds', () => {
+    const base = twoHolds()
+    const route: Route = {
+      ...base,
+      holds: [...base.holds, createHold({ id: 'c', label: '3', u: 0.8, v: 0.8, inRoute: false })],
+      startHoldIds: ['a'],
+      finishHoldIds: ['b'],
+    }
+    setup({ route })
+    expect(screen.getByTestId('hold-a')).toHaveAttribute('data-role', 'start')
+    expect(screen.getByTestId('hold-a')).toHaveTextContent('S 1')
+    expect(screen.getByTestId('hold-b')).toHaveTextContent('F 2')
+    expect(screen.getByTestId('hold-c')).toHaveAttribute('data-role', 'off-route')
+    expect(screen.queryByTestId('selected-ring')).not.toBeInTheDocument()
+    tap(400, 300, holdTarget('a'))
+    expect(screen.getByTestId('hold-a')).toContainElement(screen.getByTestId('selected-ring'))
+  })
+})
+
+describe('without a photo', () => {
+  it('shows an empty state that the social stylesheet does not hide', () => {
+    setup({ route: { ...twoHolds(), image: { ...IMAGE, dataUrl: null } } })
+    const empty = screen.getByTestId('photo-empty')
+    expect(empty).toHaveTextContent('Photo not embedded')
+    // social.css hides direct children of the canvas that have all three classes.
+    expect(screen.getByTestId('editor-canvas').querySelector(':scope > div.pointer-events-none.absolute.flex')).toBeNull()
   })
 })

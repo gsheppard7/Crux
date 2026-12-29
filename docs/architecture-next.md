@@ -26,7 +26,8 @@ The pieces sketched here originally as M2/M3 now live in the app:
 
 ## Still open
 
-- 3D skeleton on the R3F wall (2D overlay works today).
 - Optional Web Worker for `planBeta` on large routes.
 - Trained hold detector (current path is classical Lab/HSV + morphology).
 - LLM rewrite of move explanations on top of the same Beta features.
+
+A 3D skeleton was once planned here. It was dropped when the app became 2D only (C-012).

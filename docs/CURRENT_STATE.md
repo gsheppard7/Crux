@@ -11,6 +11,7 @@ Added 2026-12-26 from reading the code at `cd3bebe`. The rest of this page is th
 | Animation (C-005) | Limbs move continuously; depth matches the planner | Measured before and after figures |
 | Phone UI (C-007) | Photo, Holds and Beta steps, pinch zoom, larger touch areas, safe areas | Screenshots and a real phone test |
 | Detection (C-008, G-005) | Color is optional; the user chooses between routes | Stepping through uncertain holds; real-photo measurements |
+| 3D view (C-012) | Retired on 2026-12-28. The route and beta view is 2D only | The unused `@react-three/drei` and `@react-three/fiber` packages are still installed. `three` is used by one test |
 | iPhone app | Unsigned Swift host with bundled web files | Build evidence, device tests, App Store work. See [IOS.md](IOS.md) |
 
 Planning still freezes the page (problem 8, C-006).
@@ -21,7 +22,7 @@ Crux is a sound prototype of about 10,000 lines. It needs no rewrite. It is not 
 
 ## Stack
 
-React 19, TypeScript 6, Vite 8, Tailwind 4, Three.js with React Three Fiber, Zod 4, Vitest 5. Client-only. Climbs are stored in IndexedDB, drafts in `localStorage`. There are no computer vision models or datasets.
+React 19, TypeScript 6, Vite 8, Tailwind 4, Three.js with React Three Fiber (for the 3D view, since retired), Zod 4, Vitest 5. Client-only. Climbs are stored in IndexedDB, drafts in `localStorage`. There are no computer vision models or datasets.
 
 ## Features
 
@@ -31,7 +32,7 @@ React 19, TypeScript 6, Vite 8, Tailwind 4, Three.js with React Three Fiber, Zod
 | Climber profile | Working UI; weight and age have no effect |
 | Beta planner | Partial: beam search over hand and foot contacts, 7 stances, deadpoints, 3 strategies. Results unreliable |
 | Biomechanics | Partial: pelvis position and lean, reach, high-step limit, heuristic loads, barn-door check. No fatigue or inside flags |
-| Animation | Partial: 2D stick figure on the photo. The 3D view shows no climber |
+| Animation | Partial: 2D stick figure on the photo. The 3D view of the time, since retired, showed no climber |
 | Hold detection | Partial: classical color segmentation. The user must pick the color |
 | Hold classification | Weak: shape rules with fixed confidence |
 | Route identification | Color match only. Start and finish guessed by height |
@@ -65,7 +66,7 @@ React 19, TypeScript 6, Vite 8, Tailwind 4, Three.js with React Three Fiber, Zod
 
 ## Bundle
 
-Main script 460 kB (147 kB gzipped). The 3D view is a separate 948 kB chunk (252 kB gzipped), loaded on demand.
+Main script 460 kB (147 kB gzipped). At the audit, the 3D view was a separate 948 kB chunk (252 kB gzipped), loaded on demand. That view is now retired.
 
 ## Reusable as is
 
