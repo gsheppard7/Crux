@@ -1192,7 +1192,7 @@ export default function App({
         </div>
         {step === 'size' && (
           <div className="studio-step">
-            <SizeStep route={route} climber={climber} disabled={!hasWall} apply={apply} onEditClimber={openClimber} onDone={() => goTo('beta')} />
+            <SizeStep climber={climber} disabled={!hasWall} apply={apply} onEditClimber={openClimber} onDone={() => goTo('beta')} />
           </div>
         )}
         <div className="studio-step" hidden={step !== 'beta'}>

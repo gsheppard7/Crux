@@ -9,14 +9,12 @@ const STEP = 1.05
 
 /** Size: match the figure to how tall the climber would be at the wall. Dragging and pinching it is handled by the canvas. */
 export function SizeStep({
-  route,
   climber,
   disabled,
   apply,
   onEditClimber,
   onDone,
 }: {
-  route: Route
   climber: ClimberProfile
   /** There is no wall yet to compare the climber with. */
   disabled: boolean
