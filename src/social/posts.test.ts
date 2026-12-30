@@ -5,7 +5,8 @@ import { downloadText } from '../lib/imageFile'
 import { createEmptyRoute, createHold, setSession } from '../model/route'
 import type { Route } from '../model/schema'
 import { planStamp } from '../planner/stamp'
-import { emptyBoard, share, shareSchema, snapshot, toggle, type Post, type Profile } from './posts'
+import type { VideoRef } from '../media/videoRef'
+import { emptyBoard, postSchema, share, shareSchema, snapshot, toggle, type Post, type Profile } from './posts'
 import { localBoard } from './store'
 
 vi.mock('../lib/imageFile', async (importOriginal) => ({
@@ -27,6 +28,7 @@ const post: Post = {
   photo: 'data:image/png;base64,eA==',
   holds: [{ id: 'b', label: '2', u: 0.25, v: 0.75 }],
 }
+const video: VideoRef = { id: 'video_1', name: 'send.mov', type: 'video/quicktime', size: 5, durationS: null, width: null, height: null }
 
 const stubNavigator = (name: 'share' | 'canShare' | 'clipboard', value: unknown) => Object.defineProperty(navigator, name, { configurable: true, value })
 
@@ -77,6 +79,22 @@ describe('snapshot', () => {
   it('leaves out a plan made before the holds changed', () => {
     const route = planned()
     expect(snapshot({ ...route, holds: route.holds.slice(1) }, ada).moves).toEqual([])
+  })
+
+  it('takes an optional video', () => {
+    expect(snapshot(planned(), ada, video).video).toEqual(video)
+    expect(snapshot(planned(), ada).video).toBeNull()
+  })
+})
+
+describe('post format', () => {
+  it('opens posts from before videos, and posts with or without one', () => {
+    for (const value of [post, { ...post, video: null }, { ...post, video }]) expect(postSchema.parse(value)).toEqual(value)
+    expect(shareSchema.parse({ format: 'crux-post-1', post }).post).toEqual(post)
+  })
+
+  it('leaves the video out of post files', () => {
+    expect(shareSchema.parse({ format: 'crux-post-1', post: { ...post, video } }).post).toEqual(post)
   })
 })
 

@@ -13,6 +13,11 @@ const paths = {
   arrow: 'M4 12h16m-7-7 7 7-7 7',
   back: 'm15 4-8 8 8 8',
   next: 'm9 4 8 8-8 8',
+  Video: 'M3 6h12v12H3zM15 11l6-4v10l-6-4z',
+  play: 'M7 4v16l13-8z',
+  pause: 'M8 5v14M16 5v14',
+  sound: 'M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12',
+  muted: 'M4 9v6h4l5 4V5L8 9zM17 9.5l5 5M22 9.5l-5 5',
 }
 
 export function Icon({ name, filled = false }: { name: keyof typeof paths; filled?: boolean }) {

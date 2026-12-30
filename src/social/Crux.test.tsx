@@ -5,10 +5,21 @@ import { DEFAULT_CLIMBER } from '../climber/profile'
 import { downloadText } from '../lib/imageFile'
 import { createEmptyRoute, createHold, setSession } from '../model/route'
 import type { Route } from '../model/schema'
+import type { VideoRef } from '../media/videoRef'
+import { deleteVideo, loadVideo, saveVideo, VideoError } from '../media/videoStore'
 import { planStamp } from '../planner/stamp'
+import { failNextWrite } from '../test/storage'
 import { Crux } from './Crux'
 import { localBoard } from './store'
 import type { Activity, Post, Profile } from './posts'
+
+/** Has its own tests. */
+vi.mock('../media/videoStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../media/videoStore')>()),
+  saveVideo: vi.fn(),
+  loadVideo: vi.fn(),
+  deleteVideo: vi.fn(),
+}))
 
 vi.mock('../lib/imageFile', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/imageFile')>()),
@@ -269,6 +280,7 @@ describe('posts', () => {
     const card = screen.getByRole('article', { name: 'Roof line' })
     expect(within(card).getByAltText('Wall photo of Roof line')).toHaveAttribute('src', PHOTO)
     for (const text of ['V6', 'South Gym', 'Finally']) expect(within(card).getByText(text)).toBeInTheDocument()
+    expect(card.querySelector('.carousel')).toBeNull()
 
     const markers = () => [...card.querySelectorAll<HTMLElement>('.marker')]
     expect(markers().map((m) => [m.style.left, m.style.top])).toEqual([
@@ -358,6 +370,150 @@ describe('posts', () => {
     expect(await screen.findByText('Climb shared.')).toBeInTheDocument()
     expect(send).toHaveBeenCalledTimes(1)
     expect(downloadText).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('climb videos', () => {
+  const video: VideoRef = { id: 'video_1', name: 'send.mov', type: 'video/quicktime', size: 5, durationS: 12, width: 1080, height: 1920 }
+  const other: VideoRef = { ...video, id: 'video_2', name: 'better.mov' }
+  const seedVideo = () => localBoard([{ table: 'posts', value: { ...arete, video } }])
+  const choose = () => fireEvent.change(screen.getByLabelText('Video file'), { target: { files: [new File(['x'], 'send.mov', { type: 'video/quicktime' })] } })
+  const openComposer = async () => {
+    await enter(/^Bo/)
+    click('Climb')
+    click('Post')
+    return screen.getByRole('dialog', { name: 'New post' })
+  }
+
+  beforeEach(async () => {
+    vi.mocked(saveVideo).mockReset().mockResolvedValue(video)
+    vi.mocked(loadVideo).mockReset().mockResolvedValue({ blob: new Blob(['v']), poster: new Blob(['p']) })
+    vi.mocked(deleteVideo).mockReset().mockResolvedValue(undefined)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    await seed()
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('previews and posts a video as the second page, and keeps text typed while it was saving', async () => {
+    let finish = (_video: VideoRef) => {}
+    vi.mocked(saveVideo).mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const first = render(<Crux />)
+    const dialog = await openComposer()
+    expect(dialog.querySelector('.carousel')).toBeNull()
+    choose()
+    expect(screen.getByRole('button', { name: 'Post climb' })).toBeDisabled()
+    type('Climb name', 'Roof line')
+    finish(video)
+    expect(await within(dialog).findByRole('button', { name: 'Climb video' })).toBeInTheDocument()
+    expect(within(dialog).getByText(/left out of shared post files/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Post climb' })).toBeEnabled())
+    click('Post climb')
+    await screen.findByRole('article', { name: 'Roof line' })
+    expect(deleteVideo).not.toHaveBeenCalled()
+    first.unmount()
+
+    render(<Crux />)
+    await enter(/^Bo/)
+    const card = screen.getByRole('article', { name: 'Roof line' })
+    expect(await within(card).findByLabelText('Video of Roof line')).toBeInTheDocument()
+    expect((await localBoard()).posts.find((p) => p.title === 'Roof line')?.video).toEqual(video)
+  })
+
+  it('keeps everything entered when posting fails, and can try again', async () => {
+    render(<Crux />)
+    const dialog = await openComposer()
+    choose()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Post climb' })).toBeEnabled())
+    type('Climb name', 'Roof line')
+    type('Caption', 'Finally')
+    failNextWrite('Full')
+    click('Post climb')
+    expect(await screen.findByText(/^Unable to save/)).toBeInTheDocument()
+    expect(dialog).toBeInTheDocument()
+    expect(screen.getByLabelText('Climb name')).toHaveValue('Roof line')
+    expect(screen.getByLabelText('Caption')).toHaveValue('Finally')
+    expect(within(dialog).getByText('send.mov')).toBeInTheDocument()
+    expect(deleteVideo).not.toHaveBeenCalled()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Post climb' })).toBeEnabled())
+    click('Post climb')
+    expect(await screen.findByRole('article', { name: 'Roof line' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('keeps the earlier video and the text when a replacement fails', async () => {
+    render(<Crux />)
+    const dialog = await openComposer()
+    choose()
+    await within(dialog).findByText('send.mov')
+    type('Caption', 'Finally')
+    vi.mocked(saveVideo).mockRejectedValue(new VideoError('storage-full'))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace' })).toBeEnabled())
+    choose()
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('not enough free storage')
+    expect(within(dialog).getByText('send.mov')).toBeInTheDocument()
+    expect(screen.getByLabelText('Caption')).toHaveValue('Finally')
+  })
+
+  it('deletes only picked videos that no post uses', async () => {
+    render(<Crux />)
+    const dialog = await openComposer()
+    choose()
+    await within(dialog).findByText('send.mov')
+    vi.mocked(saveVideo).mockResolvedValue(other)
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace' })).toBeEnabled())
+    choose()
+    await within(dialog).findByText('better.mov')
+    expect(deleteVideo).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Post climb' })).toBeEnabled())
+    click('Post climb')
+    await screen.findByRole('article', { name: 'Wall photo 1' })
+    await waitFor(() => expect(vi.mocked(deleteVideo).mock.calls).toEqual([['video_1']]))
+  })
+
+  it('leaves a sideways swipe to the two pages of a post', async () => {
+    await seedVideo()
+    render(<Crux />)
+    await enter(/^Bo/)
+    swipe(screen.getByAltText('Wall photo of Blue arete'), -120)
+    expect(currentTab()).toBe('Feed')
+    swipe(await screen.findByLabelText('Video of Blue arete'), -120)
+    swipe(screen.getByRole('button', { name: 'Beta photo' }), -120)
+    expect(currentTab()).toBe('Feed')
+    click('Climb video')
+    expect(screen.getByRole('button', { name: 'Climb video' })).toHaveAttribute('aria-current', 'true')
+    expect(currentTab()).toBe('Feed')
+  })
+
+  it('says that a shared file has no video', async () => {
+    await seedVideo()
+    render(<Crux />)
+    await enter(/^Bo/)
+    click('Share climb')
+    expect(await screen.findByText('Post file download started. The video is not included.')).toBeInTheDocument()
+    expect(vi.mocked(downloadText).mock.calls[0][1]).not.toContain('video_1')
+  })
+
+  it('keeps the video when its post is deleted', async () => {
+    await seedVideo()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<Crux />)
+    await enter(/^Ada/)
+    click('Delete')
+    await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument())
+    expect(deleteVideo).not.toHaveBeenCalled()
+  })
+
+  it('drops the video reference of an imported post, even a broken one', async () => {
+    render(<Crux />)
+    await enter(/^Bo/)
+    const text = JSON.stringify({ format: 'crux-post-1', post: { ...arete, id: 'post_2', title: 'Imported slab', video: { id: 7 } } })
+    fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    expect(await screen.findByRole('article', { name: 'Imported slab' })).toBeInTheDocument()
+    expect((await localBoard()).posts.find((p) => p.id === 'post_2')).not.toHaveProperty('video')
   })
 })
 

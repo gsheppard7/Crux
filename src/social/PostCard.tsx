@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type FormEvent } from 'react'
 import { createId } from '../model/route'
 import { share, toggle, type Board, type Change, type Post, type Profile, type ShareResult } from './posts'
 import { Icon } from './Icon'
+import { PostCarousel } from './PostCarousel'
 
 /** A steady color for each climber, from their ID. */
 const hue = (id: string) => [...id].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 360, 7)
@@ -11,25 +12,6 @@ export function Avatar({ person }: { person: Profile }) {
     <span className="avatar" aria-hidden="true" style={{ '--hue': hue(person.id) } as CSSProperties}>
       {person.name.slice(0, 1).toUpperCase()}
     </span>
-  )
-}
-
-/** The wall photo with its holds. Markers use the image's own box, so (u, v) maps straight to percentages. */
-export function WallPhoto({ post, alt, labels = false, target = null }: { post: Post; alt: string; labels?: boolean; target?: string | null }) {
-  return (
-    <div className="wall">
-      <img src={post.photo} loading="lazy" alt={alt} />
-      {post.holds.map((h) => (
-        <span
-          key={h.id}
-          aria-hidden="true"
-          className={`marker${labels ? ' labeled' : ''}${target === h.id ? ' hot' : ''}`}
-          style={{ left: `${h.u * 100}%`, top: `${h.v * 100}%` }}
-        >
-          {labels && h.label}
-        </span>
-      ))}
-    </div>
   )
 }
 
@@ -72,7 +54,9 @@ export function PostCard({
 
   async function send() {
     const result = await share({ ...post, author })
-    if (result !== 'cancelled') notify(SHARE_MESSAGES[result], result === 'failed')
+    if (result === 'cancelled') return
+    const failed = result === 'failed'
+    notify(post.video && !failed ? `${SHARE_MESSAGES[result]} The video is not included.` : SHARE_MESSAGES[result], failed)
   }
 
   async function comment(e: FormEvent) {
@@ -86,6 +70,7 @@ export function PostCard({
 
   function remove() {
     if (!window.confirm('Delete this post and its comments?')) return
+    // The video stays, because a climb or another post may use it. See deleteUnusedVideos.
     void write([{ table: 'posts', value: post, remove: true }, ...actions.map((value) => ({ table: 'activity' as const, value, remove: true }))])
   }
 
@@ -102,7 +87,7 @@ export function PostCard({
         {post.grade && <b className="grade">{post.grade}</b>}
       </div>
 
-      <WallPhoto post={post} alt={`Wall photo of ${post.title}`} labels={show} target={show ? move?.target : null} />
+      <PostCarousel post={post} alt={`Wall photo of ${post.title}`} labels={show} target={show ? move?.target : null} />
 
       <div className="line reactions">
         <button aria-label={`Like (${likes.length})`} aria-pressed={liked} onClick={() => void write([toggle(board, me.id, 'like', post.id)])}>

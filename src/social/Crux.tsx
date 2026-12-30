@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import App from '../App'
 import { Modal } from '../components/Modal'
 import { createId } from '../model/route'
 import { loadClimber } from '../climber/profile'
 import { emptyBoard, shareSchema, snapshot, toggle, type Board, type Change, type Post, type Profile } from './posts'
 import { localBoard } from './store'
-import { Avatar, PostCard, WallPhoto } from './PostCard'
+import { Avatar, PostCard } from './PostCard'
+import { Composer } from './Composer'
 import { Icon } from './Icon'
 import './social.css'
 
@@ -17,7 +18,7 @@ const MAX_POST_FILE_BYTES = 16_000_000
 /** Where each page was scrolled to, so returning to a tab does not lose your place. */
 const scrollPositions = new Map<string, number>()
 
-const NO_SWIPE = 'input,textarea,select,[role=dialog],[role=toolbar],[role=slider],[data-testid=editor-canvas],.people'
+const NO_SWIPE = 'input,textarea,select,[role=dialog],[role=toolbar],[role=slider],[data-testid=editor-canvas],.people,.carousel'
 
 /** True if a sideways drag from here belongs to a control, a dialog or a horizontal scroller. */
 function ownsSwipe(target: Element, root: Element): boolean {
@@ -114,60 +115,6 @@ function Welcome({ profiles, enter, create }: { profiles: Profile[]; enter: (id:
         </div>
       </main>
     </div>
-  )
-}
-
-const FIELDS = [
-  ['title', 'Climb name', 120],
-  ['grade', 'Difficulty', 20],
-  ['place', 'Gym or location', 100],
-  ['caption', 'Caption', 1500],
-  ['beta', 'Intended beta', 2000],
-] as const
-
-function Composer({ draft, close, publish }: { draft: Post; close: () => void; publish: (p: Post) => void }) {
-  const [post, setPost] = useState(draft)
-  return (
-    <Modal title="New post" onClose={close}>
-      <form
-        className="compose"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (post.title.trim()) publish({ ...post, title: post.title.trim() })
-        }}
-      >
-        <WallPhoto post={post} alt="Climb preview" />
-        {FIELDS.map(([key, label, maxLength]) => {
-          const props = {
-            maxLength,
-            value: post[key],
-            onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setPost({ ...post, [key]: e.target.value }),
-          }
-          return (
-            <label key={key}>
-              {label}
-              {maxLength > 500 ? <textarea rows={3} {...props} /> : <input {...props} required={key === 'title'} />}
-            </label>
-          )
-        })}
-        {post.moves.length ? (
-          <details>
-            <summary>Planned beta · {post.moves.length} steps</summary>
-            <ol>
-              {post.moves.map((move, i) => (
-                <li key={i}>{move.title}</li>
-              ))}
-            </ol>
-          </details>
-        ) : (
-          <p>To include planned steps, use Find beta before posting.</p>
-        )}
-        <small>Beta is a suggestion. Only post photos you have permission to share. Every profile on this device can see this post.</small>
-        <button className="action" disabled={!post.title.trim()}>
-          Post climb
-        </button>
-      </form>
-    </Modal>
   )
 }
 
@@ -474,9 +421,10 @@ export function Crux() {
           draft={draft}
           close={() => setDraft(null)}
           publish={async (value) => {
-            if (!(await write([{ table: 'posts', value }]))) return
+            if (!(await write([{ table: 'posts', value }]))) return false
             setDraft(null)
             showNewest('Climb posted on this device.')
+            return true
           }}
         />
       )}
