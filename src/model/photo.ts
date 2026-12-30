@@ -27,6 +27,13 @@ export function imageSignature(image: RouteImage): string {
 /** The signature of a missing photo that no stored photo may stand in for. */
 export const NO_MATCH = ''
 
+/**
+ * Which photo this is, whether or not it is loaded: the key of the library's
+ * photo store, and what routes of one photo share. Empty if there is no photo
+ * or it is not known which one is missing.
+ */
+export const photoSignature = (image: RouteImage): string => (image.dataUrl ? imageSignature(image) : (image.signature ?? NO_MATCH))
+
 /** Whether a stored photo could still fill this image in. */
 export const awaitsPhoto = (image: RouteImage): boolean => !image.dataUrl && image.signature !== NO_MATCH
 

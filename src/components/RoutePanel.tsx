@@ -32,6 +32,7 @@ const SCALE_LABELS: Record<Route['wall']['scaleSource'], string> = {
   'wall-width': 'from visible wall width',
   'reference-hold': 'from a reference hold',
   'floor-height': 'from wall height above the floor',
+  climber: 'from the climber’s height',
 }
 
 export function RoutePanel({ route, selected, apply }: Props) {

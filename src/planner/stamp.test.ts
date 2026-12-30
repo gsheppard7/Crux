@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CLIMBER, type ClimberProfile } from '../climber/profile'
 import { createHold, moveHold, setMeta, setWall, toggleFinish, updateHold } from '../model/route'
-import type { Route } from '../model/schema'
+import type { Route, Studio, VideoRef } from '../model/schema'
 import { parseRouteJson, serializeRoute } from '../model/serialize'
 import { emptySession } from '../model/session'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import { buildContext } from './context'
 import { describeMove } from './explain'
-import { copyAsNewClimb, planStamp } from './stamp'
+import { copyAsNewClimb, duplicateRoute, planStamp } from './stamp'
 import type { Statics } from './types'
 
 const route = sampleRoutes[0].load()
 const id = route.holds[2].id
 const base = planStamp(route, DEFAULT_CLIMBER)
+const video: VideoRef = { id: 'v1', name: 'send.mov', type: 'video/quicktime', size: 10, durationS: 3, width: 1080, height: 1920 }
+const studio: Studio = { step: 'post', sizeSet: true, figure: null, postId: 'post_1' }
 
 describe('planStamp', () => {
   it.each<[string, (r: Route) => Route]>([
@@ -41,6 +43,11 @@ describe('planStamp', () => {
     const loaded = parseRouteJson(serializeRoute(route))
     expect(loaded.ok && planStamp(loaded.route, DEFAULT_CLIMBER)).toBe(base)
   })
+
+  it('ignores the video, studio progress and dismissed spots', () => {
+    const later: Route = { ...route, video, studio, dismissed: [{ u: 0.5, v: 0.5, radius: 0.02 }] }
+    expect(planStamp(later, DEFAULT_CLIMBER)).toBe(base)
+  })
 })
 
 describe('copyAsNewClimb', () => {
@@ -53,6 +60,28 @@ describe('copyAsNewClimb', () => {
     expect(copy.id).not.toBe(route.id)
     expect(copy.session?.stamp === planStamp(copy, DEFAULT_CLIMBER)).toBe(current)
     expect({ ...copy, id: route.id, session: null }).toEqual(route)
+  })
+
+  it('keeps the video and studio progress, but not the post, which was made from the first climb', () => {
+    const copy = copyAsNewClimb({ ...route, video, studio })
+    expect(copy).toMatchObject({ video, studio: { ...studio, postId: null } })
+  })
+})
+
+describe('duplicateRoute', () => {
+  it('copies the holds, colors and current beta under a new ID and name, without the video or post', () => {
+    const session = { ...emptySession(DEFAULT_CLIMBER, '#38bdf8'), plan: { ok: true, betas: [], warnings: [] }, stamp: base }
+    const copy = duplicateRoute({ ...route, session, video, studio }, '2026-12-01T00:00:00.000Z')
+    expect(copy.id).not.toBe(route.id)
+    expect(copy).toMatchObject({ name: `${route.name} copy`, image: route.image, holds: route.holds, createdAt: '2026-12-01T00:00:00.000Z' })
+    expect(copy.session).toMatchObject({ avatarColor: '#38bdf8', plan: session.plan, stamp: planStamp(copy, DEFAULT_CLIMBER) })
+    expect(copy).not.toHaveProperty('video')
+    expect(copy.studio).toEqual({ ...studio, postId: null })
+  })
+
+  it('keeps a long name within the limit', () => {
+    const copy = duplicateRoute({ ...route, name: 'x'.repeat(120) })
+    expect(parseRouteJson(serializeRoute(copy)).ok).toBe(true)
   })
 })
 
