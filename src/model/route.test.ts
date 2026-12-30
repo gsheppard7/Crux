@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_CLIMBER } from '../climber/profile'
+import { emptySession } from './session'
 import {
   addHold,
+  chooseRouteHolds,
   clearHolds,
   createEmptyRoute,
   createHold,
@@ -10,6 +13,7 @@ import {
   mergeDetected,
   duplicateHold,
   moveHold,
+  newRouteFromPhoto,
   nextHoldLabel,
   removeHold,
   replaceImage,
@@ -277,10 +281,128 @@ describe('corrections survive re-detection', () => {
     })
   })
 
+  it('keeps corrected, added and deleted holds as they are through detection, saving and detection again', () => {
+    let r = routeWith(at('corrected', 0.5, 0.5), at('deleted', 0.2, 0.2), at('fixed then deleted', 0.8, 0.2), at('plain', 0.8, 0.8))
+    r = updateHold(r, 'corrected', { type: 'crimp' })
+    r = addHold(r, createHold({ id: 'added', u: 0.35, v: 0.65 }))
+    r = removeHold(r, 'deleted')
+    r = removeHold(updateHold(r, 'fixed then deleted', { type: 'jug' }), 'fixed then deleted')
+    expect(r.dismissed).toEqual([
+      { u: 0.2, v: 0.2, radius: 0.03 },
+      { u: 0.8, v: 0.2, radius: 0.03 },
+    ])
+    const again = (run: string) =>
+      found([at(`c${run}`, 0.5, 0.5), at(`d${run}`, 0.201, 0.199), at(`f${run}`, 0.8, 0.2), at(`p${run}`, 0.8, 0.8), at(`n${run}`, 0.1, 0.9)])
+
+    const once = mergeDetected(r, again('1'), true)
+    expect(once.holds.map((h) => h.id)).toEqual(['corrected', 'added', 'p1', 'n1'])
+    const reopened = parseRouteJson(serializeRoute(once))
+    if (!reopened.ok) throw new Error(reopened.errors.join())
+    const twice = mergeDetected(reopened.route, again('2'), true)
+    expect(twice.holds.map((h) => h.id)).toEqual(['corrected', 'added', 'p2', 'n2'])
+    expect(twice.holds.slice(0, 2)).toEqual(r.holds.filter((h) => h.source === 'manual'))
+    // Starting over allows them again.
+    expect(clearHolds(twice)).not.toHaveProperty('dismissed')
+    expect(mergeDetected(clearHolds(twice), again('3'), true).holds).toHaveLength(5)
+  })
+
+  it('does not dismiss the place of a hold the user added, or of a smaller hold on a deleted volume', () => {
+    const own = removeHold(routeWith(createHold({ id: 'mine', u: 0.5, v: 0.5 })), 'mine')
+    expect(own.dismissed).toBeUndefined()
+    const volume = removeHold(routeWith(at('volume', 0.5, 0.5, 0.15)), 'volume')
+    expect(mergeDetected(volume, found([at('on it', 0.5, 0.5)]), true).holds.map((h) => h.id)).toEqual(['on it'])
+  })
+
   it('keeps both start holds when only one was corrected', () => {
     let r: Route = { ...routeWith(at('l', 0.4, 0.9), at('r', 0.6, 0.9)), startHoldIds: ['l', 'r'] }
     r = updateHold(r, 'l', { type: 'jug' })
     const next = mergeDetected(r, found([at('l2', 0.4, 0.9), at('r2', 0.6, 0.9)], ['l2', 'r2']), true)
     expect(next.startHoldIds).toEqual(['l', 'r2'])
+  })
+})
+
+const inRoute = (r: Route) => r.holds.filter((h) => h.inRoute).map((h) => h.id)
+
+describe('choosing the holds of a color', () => {
+  const at = (id: string, u: number, member = true) => createHold({ id, u, v: 0.5, inRoute: member, source: 'model' })
+
+  it('sets the route without making detected holds the user’s own, so another color can follow', () => {
+    const r: Route = { ...routeWith(at('pink', 0.1), at('blue', 0.5, false), at('blue2', 0.9, false)), startHoldIds: ['pink'] }
+    const blue = chooseRouteHolds(r, ['blue', 'blue2'])
+    expect(inRoute(blue)).toEqual(['blue', 'blue2'])
+    expect(blue.holds.every((h) => h.source === 'model')).toBe(true)
+    // A start outside the route would make the climb unreadable.
+    expect(blue.startHoldIds).toEqual([])
+    expect(parseRouteJson(serializeRoute(blue)).ok).toBe(true)
+    expect(inRoute(chooseRouteHolds(blue, ['pink']))).toEqual(['pink'])
+    expect(chooseRouteHolds(blue, ['blue', 'blue2'])).toBe(blue)
+  })
+
+  it('leaves holds the user added, corrected, or took in or out of the route', () => {
+    let r = routeWith(at('moved', 0.1), at('out', 0.3), at('in', 0.5, false), at('plain', 0.7), createHold({ id: 'added', u: 0.9, v: 0.5 }))
+    r = toggleInRoute(toggleInRoute(moveHold(r, 'moved', { u: 0.12, v: 0.5 }), 'out'), 'in')
+    const next = chooseRouteHolds(r, ['out'])
+    expect(inRoute(next)).toEqual(['moved', 'in', 'added'])
+    expect(next.holds.filter((h) => h.id !== 'plain')).toEqual(r.holds.filter((h) => h.id !== 'plain'))
+  })
+})
+
+describe('another route on the same photo', () => {
+  const at = (id: string, u: number) => createHold({ id, u, v: 0.5, radius: 0.03, source: 'model' })
+  const first = (): Route => {
+    let r = routeWith(at('pink', 0.1), at('blue', 0.5), at('gone', 0.7), createHold({ id: 'added', u: 0.9, v: 0.5, radius: 0.03 }))
+    r = updateHold(removeHold(r, 'gone'), 'blue', { type: 'crimp' })
+    r = toggleFinish(toggleStart(r, 'pink'), 'added')
+    return {
+      ...setWall(r, { metersPerPixel: 0.004, scaleSource: 'climber', angleDeg: 20, floorV: 0.95 }),
+      name: 'Pink',
+      grade: 'V3',
+      video: { id: 'v', name: 'a.mov', type: 'video/quicktime', size: 1, durationS: 1, width: 1, height: 1 },
+      studio: { step: 'post', sizeSet: true, figure: { u: 0.2, v: 0.9 }, postId: 'post_1' },
+      session: { ...emptySession(DEFAULT_CLIMBER), plan: { ok: true, betas: [], warnings: [] }, stamp: 's', betaIndex: 1 },
+    }
+  }
+
+  it('keeps the photo, wall scale and every hold, and starts everything else afresh', () => {
+    const from = first()
+    const frozen = JSON.stringify(from)
+    const next = newRouteFromPhoto(from, '2026-02-01T00:00:00.000Z')
+    expect(JSON.stringify(from)).toBe(frozen)
+    expect(next.id).not.toBe(from.id)
+    expect(next).toMatchObject({ image: from.image, wall: from.wall, dismissed: from.dismissed, createdAt: '2026-02-01T00:00:00.000Z' })
+    expect(next.holds.map(({ id, u, v, radius, type }) => ({ id, u, v, radius, type }))).toEqual(
+      from.holds.map(({ id, u, v, radius, type }) => ({ id, u, v, radius, type })),
+    )
+    expect(inRoute(next)).toEqual([])
+    expect(next).toMatchObject({ grade: '', startHoldIds: [], finishHoldIds: [] })
+    for (const key of ['video', 'startEdited', 'finishEdited']) expect(next).not.toHaveProperty(key)
+    expect(next.session).toEqual(emptySession(DEFAULT_CLIMBER))
+    expect(next.studio).toEqual({ step: 'holds', sizeSet: true, figure: { u: 0.2, v: 0.9 }, postId: null })
+    expect(parseRouteJson(serializeRoute(next)).ok).toBe(true)
+  })
+
+  it('lets a color include holds corrected on the first route, until they are changed on this one', () => {
+    const next = newRouteFromPhoto(first())
+    expect(inRoute(chooseRouteHolds(next, ['blue', 'added']))).toEqual(['blue', 'added'])
+    const edited = toggleInRoute(toggleInRoute(next, 'blue'), 'blue')
+    expect(inRoute(chooseRouteHolds(edited, ['blue', 'added']))).toEqual(['added'])
+    const started = toggleStart(next, 'blue')
+    expect(inRoute(chooseRouteHolds(started, []))).toEqual(['blue'])
+  })
+
+  it('lets a new detection include them too, keeping their corrections', () => {
+    const next = newRouteFromPhoto(first())
+    const found = { holds: [at('b2', 0.5), at('g2', 0.7)], startHoldIds: [], finishHoldIds: [], floorV: null }
+    const detected = mergeDetected(next, found, true)
+    expect(inRoute(detected)).toEqual(['blue'])
+    expect(detected.holds.find((h) => h.id === 'blue')?.type).toBe('crimp')
+    // Nothing is doubled, and the hold deleted on the first route stays away.
+    expect(detected.holds.map((h) => h.id)).toEqual(['pink', 'blue', 'added'])
+  })
+
+  it('is a draft with the size still to set when an older, uncalibrated climb is the source', () => {
+    const next = newRouteFromPhoto(routeWith(at('a', 0.5)))
+    expect(next.studio).toEqual({ step: 'holds', sizeSet: false, figure: null, postId: null })
+    expect(next.session).toBeNull()
   })
 })

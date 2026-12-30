@@ -20,7 +20,7 @@ function hash(text: string): string {
  * Identifies the inputs a plan was made from, so an outdated plan can be
  * flagged. Covers everything `planBeta` reads, plus hold labels, which appear
  * in move titles. Leaves out what cannot change a plan: names, notes, colors,
- * outlines, and the photo itself.
+ * outlines, the photo itself, the video, studio progress, and dismissed spots.
  */
 export function planStamp(route: Route, profile: ClimberProfile): string {
   const holds = route.holds.map((h) => [
@@ -60,11 +60,18 @@ export function planStamp(route: Route, profile: ClimberProfile): string {
 /**
  * The same route as a new climb, so saving it cannot replace one that already
  * has its ID. The stamp includes the ID, so a plan that was current is stamped
- * again. An outdated plan stays outdated.
+ * again. An outdated plan stays outdated. A post belongs to the climb it was
+ * made from, so the copy is not posted yet.
  */
 export function copyAsNewClimb(route: Route, id = createId('r')): Route {
-  const copy = { ...route, id }
-  const { session } = route
+  const { session, studio } = route
+  const copy = { ...route, id, ...(studio && { studio: { ...studio, postId: null } }) }
   if (!session?.plan || session.stamp !== planStamp(route, session.climber)) return copy
   return { ...copy, session: { ...session, stamp: planStamp(copy, session.climber) } }
+}
+
+/** A second climb with the same holds, color and beta. The video shows the first one, so it is left out. */
+export function duplicateRoute(route: Route, now = new Date().toISOString()): Route {
+  const { video: _video, ...rest } = copyAsNewClimb(route)
+  return { ...rest, name: `${route.name.slice(0, 115)} copy`, createdAt: now, updatedAt: now }
 }

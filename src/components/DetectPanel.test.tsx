@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DetectedHold, DetectionResult, RouteProposal } from '../contracts/detection'
 import type { Rgb } from '../integration/holdColor'
+import { chooseColorRoute } from '../integration/holdTools'
 import { loadImageData, runDetector } from '../integration/runDetector'
 import { createEmptyRoute, createHold, mergeDetected, moveHold } from '../model/route'
 import type { Hold, Route } from '../model/schema'
@@ -62,6 +63,7 @@ function Harness({ initial, sampledColor = null }: { initial: Route; sampledColo
           applied()
           setRoute((r) => mergeDetected(r, { holds, floorV, startHoldIds, finishHoldIds }, replace))
         }}
+        onChooseColor={(ids) => setRoute((r) => chooseColorRoute(r, ids))}
         pickMode={false}
         onRequestPick={() => {}}
         sampledColor={sampledColor}
@@ -105,13 +107,16 @@ function replaceWithEditedCopy() {
   fireEvent.click(screen.getByRole('button', { name: 'Mark replaced' }))
 }
 
-/** Run detection and let its promises settle. */
+/** Tap Detect again and let its promises settle. */
 async function detect() {
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Run detection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Detect again' }))
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 }
+
+/** The color sheet. A detection closes it. */
+const openColor = () => fireEvent.click(screen.getByRole('button', { name: /^Route color/, expanded: false }))
 
 const positions = (holds: Hold[]) => holds.map((h) => h.u)
 const positionsOf = (route: Route, ids: string[]) => positions(route.holds.filter((h) => ids.includes(h.id)))
@@ -168,9 +173,18 @@ describe('choosing a proposal', () => {
   it('keeps holds outside the route as off-route when asked', async () => {
     vi.mocked(runDetector).mockResolvedValue(detection([PINK_ROUTE]))
     render(<Harness initial={emptyRoute()} />)
+    openColor()
     fireEvent.click(screen.getByRole('button', { name: 'Advanced settings' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Include holds outside the route' }))
     await detect()
+    expect(readRoute().holds.map((h) => h.inRoute)).toEqual([true, true, true, false, false])
+  })
+
+  it('keeps them without asking when feet follow hands, because they cannot become footholds', async () => {
+    vi.mocked(runDetector).mockResolvedValue(detection([PINK_ROUTE]))
+    render(<Harness initial={{ ...emptyRoute(), footRule: 'route-only' }} />)
+    await detect()
+    expect(vi.mocked(runDetector).mock.lastCall?.[2].includeOtherColors).toBe(true)
     expect(readRoute().holds.map((h) => h.inRoute)).toEqual([true, true, true, false, false])
   })
 
@@ -223,7 +237,7 @@ describe('protecting existing work', () => {
     expect(applied).not.toHaveBeenCalled()
     expect(readRoute().holds).toEqual([])
     expect(screen.getByText(/changed during detection/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Detect again' })).toBeEnabled()
   })
 
   it.each<[string, (r: Route) => Route]>([
@@ -290,6 +304,8 @@ describe('advanced settings', () => {
     expect(screen.queryByRole('slider', { name: /Sensitivity/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
 
+    openColor()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     const disclosure = screen.getByRole('button', { name: 'Advanced settings', expanded: false })
     fireEvent.click(disclosure)
     fireEvent.change(screen.getByRole('slider', { name: /Sensitivity/ }), { target: { value: '0.8' } })
@@ -310,13 +326,36 @@ describe('color filter', () => {
     await detect()
     expect(requestedColor()).toBeNull()
 
+    openColor()
     fireEvent.click(screen.getByRole('option', { name: 'Pink' }))
+    expect(screen.getByRole('button', { name: 'Route color: Pink' })).toBeInTheDocument()
     await detect()
     expect(requestedColor()).toBe('pink')
 
+    openColor()
     fireEvent.click(screen.getByRole('option', { name: 'Any color' }))
     await detect()
     expect(requestedColor()).toBeNull()
+  })
+
+  it('makes holds that are already on the photo the route, without another detection', async () => {
+    vi.mocked(runDetector).mockResolvedValue(detection([PINK_ROUTE]))
+    render(<Harness initial={{ ...emptyRoute(), footRule: 'route-only' }} />)
+    await detect()
+    const before = readRoute()
+    openColor()
+    fireEvent.click(screen.getByRole('option', { name: 'Blue' }))
+
+    const route = readRoute()
+    expect(positions(route.holds.filter((h) => h.inRoute))).toEqual([0.8, 0.7])
+    expect(route.holds.map((h) => h.id)).toEqual(before.holds.map((h) => h.id))
+    expect(runDetector).toHaveBeenCalledTimes(1)
+
+    // A color that is not there changes nothing. Detect again can look for it.
+    fireEvent.click(screen.getByRole('option', { name: 'Green' }))
+    expect(readRoute()).toEqual(route)
+    expect(screen.getByText(/No holds of this color on the photo yet/)).toBeInTheDocument()
+    expect(runDetector).toHaveBeenCalledTimes(1)
   })
 
   it('uses a color sampled from the photo', async () => {

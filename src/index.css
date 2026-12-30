@@ -50,9 +50,9 @@ input[type='number']::-webkit-inner-spin-button {
 .safe-toast {
   bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
 }
-/* Above the studio controls. */
+/* Above the studio's controls and step buttons. */
 .safe-toast-phone {
-  bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(7.25rem + env(safe-area-inset-bottom, 0px));
 }
 
 /*

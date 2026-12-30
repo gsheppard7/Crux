@@ -3,28 +3,25 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { sampleRoutes } from './samples/sampleRoutes'
+import { holdsByHeight } from './model/route'
 import { parseRouteJson } from './model/serialize'
 import { DRAFT_STORAGE_KEY } from './state/useRouteEditor'
 import { fitView, normalizedToScreen, viewTransform } from './model/coords'
 import { stubMediaQueries } from './test/media'
 
 const sample = () => sampleRoutes[0].load()
-const openEdit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
-const closeEdit = () => fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-
-/** What the clean view must not offer. */
-function expectNoManualControls() {
-  for (const name of ['Run detection', '+ Circle', 'Outline', 'Clear holds', 'Set floor']) {
-    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
-  }
-  expect(screen.queryByRole('list', { name: 'Hold list' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('list', { name: 'Route checks' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument()
-  expect(screen.getByTestId('manual-editor')).not.toBeVisible()
+const canvas = () => screen.getByRole('application', { name: 'Hold annotation canvas' })
+const goTo = (step: 'Holds' | 'Size' | 'Beta' | 'Post') =>
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Studio steps' })).getByRole('button', { name: step }))
+const openMore = (tab: 'Actions' | 'Wall' | 'Holds') => {
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  fireEvent.click(screen.getByRole('radio', { name: tab }))
 }
-
-function holdRows() {
-  return within(screen.getByRole('list', { name: 'Hold list' })).getAllByRole('button', { name: /^(?!Toggle)/ })
+/** Open the details of a hold from the list, which goes from the lowest hold to the highest. */
+const openHold = (index: number) => {
+  openMore('Holds')
+  const list = within(screen.getByRole('list', { name: 'Hold list' }))
+  fireEvent.click(list.getAllByRole('button', { name: /^(?!Toggle)/ })[index])
 }
 
 describe('App', () => {
@@ -38,9 +35,7 @@ describe('App', () => {
   it('selects a hold, edits roles, and undoes', async () => {
     const user = userEvent.setup()
     render(<App initialRoute={sample} />)
-    openEdit()
-    const first = holdRows()[0]
-    await user.click(first)
+    openHold(0)
     const startBtn = screen.getByRole('button', { name: /Start$/, pressed: false })
     await user.click(startBtn)
     expect(screen.getByRole('button', { name: /✓ Start/ })).toBeInTheDocument()
@@ -48,15 +43,17 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: /✓ Start/ })).not.toBeInTheDocument()
   })
 
-  it('adds a hold with the Add tool and deletes it with the keyboard', async () => {
+  it('adds a hold with one tap, opens its details and deletes it with the keyboard', async () => {
     const user = userEvent.setup()
     render(<App initialRoute={sample} />)
-    openEdit()
-    await user.click(screen.getByRole('button', { name: '+ Circle' }))
-    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
-    fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
-    fireEvent.pointerUp(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+    // The shape of a tapped hold is found asynchronously.
+    await act(async () => {
+      fireEvent.pointerDown(canvas(), { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+      fireEvent.pointerUp(canvas(), { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+    })
     expect(screen.getByText(/Holds \(13\)/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Label')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Details for hold 12' }))
     expect(screen.getByLabelText('Label')).toHaveValue('12')
     await user.keyboard('{Delete}')
     expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
@@ -64,10 +61,8 @@ describe('App', () => {
 
   it('discards an unfinished outline when the tool changes', () => {
     render(<App initialRoute={sample} />)
-    openEdit()
-    fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
-    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
-    fireEvent.pointerDown(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'Outline a hold' }))
+    fireEvent.pointerDown(canvas(), { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
     expect(screen.getByTestId('outline-draft')).toBeInTheDocument()
     fireEvent.keyDown(window, { key: 'v' })
     fireEvent.keyDown(window, { key: 'o' })
@@ -76,12 +71,10 @@ describe('App', () => {
 
   it('ignores canvas keys while its tab is hidden, and keeps the unfinished outline', () => {
     const { rerender } = render(<App initialRoute={sample} active />)
-    openEdit()
-    fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
-    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
+    fireEvent.click(screen.getByRole('button', { name: 'Outline a hold' }))
     const addPoint = (clientX: number, clientY: number) => {
-      fireEvent.pointerDown(canvas, { clientX, clientY, button: 0, pointerId: 1 })
-      fireEvent.pointerUp(canvas, { clientX, clientY, button: 0, pointerId: 1 })
+      fireEvent.pointerDown(canvas(), { clientX, clientY, button: 0, pointerId: 1 })
+      fireEvent.pointerUp(canvas(), { clientX, clientY, button: 0, pointerId: 1 })
     }
     const points = () => screen.getByTestId('outline-draft').querySelectorAll('circle')
     addPoint(400, 300)
@@ -108,22 +101,21 @@ describe('App', () => {
     expect(screen.getByText(/Holds \(13\)/)).toBeInTheDocument()
   })
 
-  it('drags a hold (one undo step) and resizes it with the handle', async () => {
+  it('drags the selected hold (one undo step) and resizes it with the handle', async () => {
     const route = sample()
     const hold = route.holds[2]
     render(<App initialRoute={() => route} />)
-    openEdit()
+    openHold(holdsByHeight(route).findIndex((h) => h.id === hold.id))
     // jsdom has no layout, so the canvas uses its 800×600 fallback size.
     const t = viewTransform({ width: 800, height: 600 }, route.image, fitView(route.image))
     const start = normalizedToScreen(t, route.image, hold)
-    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
     const g = screen.getByTestId(`hold-${hold.id}`)
 
     fireEvent.pointerDown(g.querySelector('circle')!, { clientX: start.x, clientY: start.y, button: 0, pointerId: 7 })
     for (let i = 1; i <= 5; i++) {
-      fireEvent.pointerMove(canvas, { clientX: start.x + i * 10, clientY: start.y - i * 4, pointerId: 7 })
+      fireEvent.pointerMove(canvas(), { clientX: start.x + i * 10, clientY: start.y - i * 4, pointerId: 7 })
     }
-    fireEvent.pointerUp(canvas, { clientX: start.x + 50, clientY: start.y - 20, pointerId: 7 })
+    fireEvent.pointerUp(canvas(), { clientX: start.x + 50, clientY: start.y - 20, pointerId: 7 })
 
     const u = screen.getByLabelText('u (0–1)') as HTMLInputElement
     const v = screen.getByLabelText('v (0–1)') as HTMLInputElement
@@ -133,8 +125,8 @@ describe('App', () => {
     const handle = screen.getByTestId('resize-handle')
     const r0 = hold.radius * route.image.width * t.scale
     fireEvent.pointerDown(handle, { clientX: start.x + 50 + r0, clientY: start.y - 20, button: 0, pointerId: 8 })
-    fireEvent.pointerMove(canvas, { clientX: start.x + 50 + r0 * 2, clientY: start.y - 20, pointerId: 8 })
-    fireEvent.pointerUp(canvas, { pointerId: 8 })
+    fireEvent.pointerMove(canvas(), { clientX: start.x + 50 + r0 * 2, clientY: start.y - 20, pointerId: 8 })
+    fireEvent.pointerUp(canvas(), { pointerId: 8 })
     expect(Number((screen.getByLabelText(/^Size/) as HTMLInputElement).value)).toBeCloseTo(hold.radius * 2, 6)
 
     // Undo resize, then the whole drag in one step.
@@ -155,8 +147,8 @@ describe('App', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
     render(<App initialRoute={sample} />)
-    openEdit()
-    const angle =screen.getByLabelText('Wall angle degrees')
+    openMore('Wall')
+    const angle = screen.getByLabelText('Wall angle degrees')
     await user.clear(angle)
     await user.type(angle, '35')
     await user.click(screen.getByRole('button', { name: /Export JSON/ }))
@@ -194,8 +186,7 @@ describe('App', () => {
   it('autosaves a draft and restores it on reload', async () => {
     vi.useFakeTimers()
     const { unmount } = render(<App initialRoute={sample} />)
-    openEdit()
-    fireEvent.click(holdRows()[0])
+    openHold(0)
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await act(async () => {
       vi.advanceTimersByTime(1000)
@@ -207,62 +198,59 @@ describe('App', () => {
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
   })
 
-  it('shows no phone controls on desktop', () => {
+  it('keeps the file buttons in the toolbar on desktop', () => {
     render(<App initialRoute={sample} />)
-    expect(screen.queryByRole('navigation', { name: 'Studio controls' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Hide panel' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Import JSON' })).toBeVisible()
-    expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
-    openEdit()
-    expect(screen.getByRole('button', { name: 'Run detection' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Save climb' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: /Undo/ })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Detect again' })).toBeVisible()
   })
 
-  it('opens to a clean, read-only view on desktop', () => {
+  it.each(['Size', 'Beta', 'Post'] as const)('changes no hold when the photo is tapped in %s', async (step) => {
     const route = sample()
     render(<App initialRoute={() => route} />)
-    expectNoManualControls()
-    expect(screen.getByText(/^\d+ holds on route$/)).toBeVisible()
-    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
-
-    // Neither pressing a hold nor double-clicking the photo changes anything.
-    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
-    fireEvent.pointerDown(screen.getByTestId(`hold-${route.holds[0].id}`).querySelector('circle')!, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
-    fireEvent.pointerUp(canvas, { clientX: 400, clientY: 300, button: 0, pointerId: 1 })
-    fireEvent.doubleClick(canvas, { clientX: 400, clientY: 300 })
+    goTo(step)
+    const marker = screen.getByTestId(`hold-${route.holds[0].id}`).querySelector('circle')!
+    await act(async () => {
+      for (const target of [marker, canvas()]) {
+        fireEvent.pointerDown(target, { clientX: 20, clientY: 20, button: 0, pointerId: 1 })
+        fireEvent.pointerUp(canvas(), { clientX: 20, clientY: 20, button: 0, pointerId: 1 })
+      }
+    })
     expect(screen.queryByTestId('resize-handle')).not.toBeInTheDocument()
+    expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Undo/ })).toBeDisabled()
   })
 
-  it('ignores edit shortcuts outside Edit mode', () => {
+  it('ignores hold shortcuts outside the Holds step, but not undo', () => {
     render(<App initialRoute={sample} />)
-    openEdit()
-    fireEvent.click(holdRows()[0])
+    openHold(0)
     fireEvent.keyDown(window, { key: 'Delete' })
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
-    fireEvent.click(holdRows()[0])
-    closeEdit()
+    openHold(0)
+    fireEvent.keyDown(window, { key: 'c', ctrlKey: true })
+    goTo('Beta')
 
-    for (const key of ['Delete', 'Backspace', 'a', 'o', 's', 'f', 'r', ']', 'ArrowUp', '?']) fireEvent.keyDown(window, { key })
-    fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
+    for (const key of ['Delete', 'Backspace', 'a', 'o', 's', 'f', 'r', ']', 'ArrowUp']) fireEvent.keyDown(window, { key })
     fireEvent.keyDown(window, { key: 'v', ctrlKey: true })
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-    openEdit()
-    expect(screen.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true')
+    // The only step to undo is the delete, so none of the keys made another.
     fireEvent.keyDown(window, { key: 'z', ctrlKey: true })
     expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Undo/ })).toBeDisabled()
+    goTo('Holds')
+    expect(screen.getByRole('button', { name: 'Add holds by tapping' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('scrolls the panel content but not the Edit and Done button', () => {
+  it('scrolls the content of a sheet but not its close button', () => {
     render(<App initialRoute={sample} />)
-    const scroller = screen.getByTestId('inspector-scroll')
-    expect(scroller).toHaveClass('inspector')
-    expect(scroller).toContainElement(screen.getByRole('button', { name: /Find beta/ }))
-    expect(scroller).not.toContainElement(screen.getByRole('button', { name: 'Edit' }))
-    openEdit()
+    openMore('Holds')
+    const sheet = screen.getByRole('dialog', { name: 'More' })
+    const scroller = sheet.querySelector('.inspector')
     expect(scroller).toContainElement(screen.getByRole('list', { name: 'Hold list' }))
-    expect(scroller).not.toContainElement(screen.getByRole('button', { name: 'Done' }))
+    expect(scroller).not.toContainElement(within(sheet).getByRole('button', { name: 'Close More' }))
   })
 })
 
@@ -270,39 +258,23 @@ describe('App on a phone', () => {
   beforeEach(() => stubMediaQueries(['max-width', 'coarse']))
   afterEach(() => stubMediaQueries(null))
 
-  it('shows either the clean view or the editor', () => {
+  it('keeps edits when moving between steps', () => {
     render(<App initialRoute={sample} />)
-    expect(screen.getByRole('button', { name: 'Choose another photo' })).toBeVisible()
+    openHold(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    goTo('Beta')
     expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
-    expectNoManualControls()
-    // Touches during playback must not edit the route.
-    expect(screen.queryByRole('toolbar', { name: 'Photo tools' })).not.toBeInTheDocument()
-
-    openEdit()
-    expect(screen.getByRole('toolbar', { name: 'Photo tools' })).toBeVisible()
-    expect(screen.getByRole('list', { name: 'Hold list' })).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Choose another photo' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Find beta/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Detect again' })).not.toBeInTheDocument()
+    goTo('Holds')
+    expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
   })
 
-  it('keeps edits when Done returns to the clean view', () => {
-    render(<App initialRoute={sample} />)
-    openEdit()
-    fireEvent.click(holdRows()[0])
-    fireEvent.click(screen.getByRole('button', { name: /^Delete hold/ }))
-    closeEdit()
-    expectNoManualControls()
-    expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
-    openEdit()
-    expect(screen.getByText(/Holds \(11\)/)).toBeVisible()
-  })
-
-  it('keeps secondary actions in the overflow menu', () => {
+  it('keeps rare actions behind More', () => {
     render(<App initialRoute={sample} />)
     expect(screen.queryByRole('button', { name: /Import JSON/ })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
     const menu = screen.getByRole('group', { name: 'More actions' })
-    for (const name of [/^Import JSON/, /^Export with photo/, /^Export without photo/, /^Open climbs/]) {
+    for (const name of [/^Import JSON/, /^Export with photo/, /^Export without photo/, /^Open climbs/, /^Save now/, /^Clear holds/]) {
       expect(within(menu).getByRole('button', { name })).toBeVisible()
     }
     expect(within(menu).queryByRole('radiogroup')).not.toBeInTheDocument()
@@ -311,13 +283,13 @@ describe('App on a phone', () => {
     expect(screen.queryByRole('group', { name: 'More actions' })).not.toBeInTheDocument()
   })
 
-  it('selects a hold, deletes it on the photo, and undoes', () => {
-    const route = sample()
-    render(<App initialRoute={() => route} />)
-    openEdit()
-    fireEvent.click(holdRows()[0])
-    fireEvent.click(screen.getByRole('button', { name: /^Delete hold/ }))
+  it('selects a hold, deletes it in its details, and undoes', () => {
+    render(<App initialRoute={sample} />)
+    openHold(0)
+    expect(screen.getByRole('dialog', { name: /^Hold / })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(screen.getByText(/Holds \(11\)/)).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
   })

@@ -100,23 +100,45 @@ function forgetRoute(state: History<Route>, routeId: string, fallback: Route): H
 }
 
 /**
- * The saved plan and climber are not edits, so undo and redo leave them alone.
- * A plan that no longer fits the restored route is flagged as stale instead.
+ * `state` with the parts of `latest`, the same climb, that are not edits: the
+ * saved plan and climber, the video, the studio step and the post. An older
+ * video may be deleted by now, and undoing an edit must not turn a posted climb
+ * back into a draft. Sizing the climber is an edit, so if undo changes the wall
+ * scale, whether it was set goes back with it.
  */
-function keepSession(from: History<Route>, to: History<Route>): History<Route> {
-  if (from.present.id !== to.present.id) return to
-  return amend(to, { ...to.present, session: from.present.session })
+function withLatest(state: Route, { session, video, studio, wall }: Route): Route {
+  if (!studio) return { ...state, session, video, studio }
+  const sameScale = state.wall.metersPerPixel === wall.metersPerPixel
+  return {
+    ...state,
+    session,
+    video,
+    studio: {
+      ...studio,
+      sizeSet: sameScale ? studio.sizeSet : (state.studio?.sizeSet ?? false),
+      figure: (state.studio ?? studio).figure,
+    },
+  }
 }
 
 /**
- * Before history moves to another climb, store the open climb's session in all
- * of its states. The session is not an edit, so whichever state undo or redo
- * returns to must have the latest one.
+ * Undo and redo leave alone what is not an edit. A plan that no longer fits the
+ * restored route is flagged as stale instead.
+ */
+function keepSession(from: History<Route>, to: History<Route>): History<Route> {
+  if (from.present.id !== to.present.id) return to
+  return amend(to, withLatest(to.present, from.present))
+}
+
+/**
+ * Before history moves to another climb, store what is not an edit in all of
+ * the open climb's states, because undo or redo can return to any of them.
  */
 function leaveClimb(state: History<Route>, to: Route, session: Route['session'] | undefined): History<Route> {
-  const { id } = state.present
-  if (!session || to.id === id) return state
-  return mapStates(state, (r) => (r.id === id ? { ...r, session } : r))
+  const { present } = state
+  if (to.id === present.id) return state
+  const latest = { ...present, session: session ?? present.session }
+  return mapStates(state, (r) => (r.id === present.id ? withLatest(r, latest) : r))
 }
 
 function reducer(state: History<Route>, action: Action): History<Route> {
@@ -309,7 +331,7 @@ export function loadDraftSession(): Route['session'] {
  */
 function versionText({ route, editedAt, conflictId, conflictRevision }: DraftVersion, embedImage: boolean): string {
   const stored = { ...route, editedAt, conflictId, conflictRevision, ownsSession: route.session ? true : undefined }
-  return serializeRoute(stored, { embedImage })
+  return serializeRoute(stored, { embedImage, keepLocal: true })
 }
 
 /**
@@ -465,11 +487,14 @@ export function useRouteEditor(
   const routeId = route.id
   // Undo states count too. Attaching another photo must not stop the original from loading,
   // because the next save replaces it in the library.
-  const photoMissing = [...history.past, route, ...history.future].some((r) => r.id === routeId && awaitsPhoto(r.image))
+  const missing = [route, ...history.past, ...history.future].find((r) => r.id === routeId && awaitsPhoto(r.image))
+  const photoMissing = missing !== undefined
+  // Finds the photo even if this route is not in the library, as long as another route of the photo is.
+  const missingSignature = missing?.image.signature
   useEffect(() => {
     if (!photoMissing || reconciling) return
     let cancelled = false
-    loadClimbPhoto(routeId)
+    loadClimbPhoto(routeId, missingSignature)
       .then((photo) => {
         // The reducer checks it against the photo each state is missing.
         if (photo && !cancelled) dispatch({ type: 'restore-photo', routeId, photo })
@@ -480,7 +505,7 @@ export function useRouteEditor(
     return () => {
       cancelled = true
     }
-  }, [routeId, photoMissing, reconciling])
+  }, [routeId, photoMissing, missingSignature, reconciling])
 
   const apply = useCallback((fn: (r: Route) => Route, opts?: CommitOptions) => {
     dispatch({ type: 'apply', fn, opts })

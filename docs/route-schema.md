@@ -1,18 +1,24 @@
-# Crux route file format (schema version 1)
+# Crux route file format (schema version 3)
 
 A route is a single JSON document, conventionally saved as `*.crux.json`. The
 authoritative definition is the Zod schema in `src/model/schema.ts`. Import goes
 through `parseRouteJson()` in `src/model/serialize.ts`, which checks the
 structure first, then the meaning, and returns readable errors.
 
-A complete example is in `fixtures/minimal-route.crux.json`.
+Examples: `fixtures/minimal-route.crux.json` (version 1) and `fixtures/minimal-route-v2.crux.json` (version 2). Both are upgraded when opened.
 
 ## Versioning
 
 | Field           | Value          | Notes |
 |-----------------|----------------|-------|
 | `format`        | `"crux.route"` | Identifies the file type. Anything else is rejected. |
-| `schemaVersion` | `2`            | Integer. Older versions are upgraded by the step functions in `MIGRATIONS` (`serialize.ts`). Newer versions are rejected with an "update Crux" message rather than being half-loaded. |
+| `schemaVersion` | `3`            | Integer. Older versions are upgraded by the step functions in `MIGRATIONS` (`serialize.ts`). Newer versions are rejected with an "update Crux" message rather than being half-loaded. |
+
+| Version | Change | Migration from the one before |
+|---|---|---|
+| 1 | First version | |
+| 2 | `session` | `session: null` |
+| 3 | `climber` scale source; optional `video`, `studio`, `dismissed`, and on holds `detected` and `undecided` | Nothing is changed. A missing field means there is none, so an older climb is not taken for a draft. The version was raised because older apps reject the new scale source. |
 
 Rules for changing the schema:
 
@@ -52,7 +58,7 @@ Rules for changing the schema:
 | Field | Type | Description |
 |---|---|---|
 | `format` | `"crux.route"` | |
-| `schemaVersion` | `2` | |
+| `schemaVersion` | `3` | |
 | `session` | object or `null` | Optional saved climber profile, avatar color, and beta plan (`planBeta` output). |
 | `id` | string | Stable route id. Importing a file gives the route a new one, so it never replaces a saved climb. |
 | `name` | string ≤ 120 | |
@@ -65,15 +71,33 @@ Rules for changing the schema:
 | `image.signature` | string, optional | Only when `dataUrl` is `null`: the name, size and content hash of the photo that was left out, so another photo with the same name is not put under its holds. Empty means that no stored photo is the right one. Missing means not known, so older files need no migration. |
 | `wall.angleDeg` | number in [−45, 90] | 0 = vertical, + = overhang, − = slab, 90 = roof. |
 | `wall.metersPerPixel` | number > 0 | Real-world scale. |
-| `wall.scaleSource` | `"default" \| "wall-width" \| "reference-hold" \| "floor-height"` | How the scale was obtained. |
+| `wall.scaleSource` | `"default" \| "wall-width" \| "reference-hold" \| "floor-height" \| "climber"` | How the scale was obtained. `climber`: the user sized a figure on the photo, and the climber's height gives the scale. |
 | `wall.floorV` | number in [0,1] or `null` | Normalized v of the floor / mat line. `null` = use photo bottom. |
 | `footRule` | `"open" \| "route-only"` | Whether any wall hold can be used for feet, or only route holds ("feet follow hands"). |
 | `holds` | `Hold[]` | Every annotated hold, whether or not it is on the route. |
 | `startHoldIds` | string[] | Start holds. Each must reference an existing hold with `inRoute: true`. |
 | `finishHoldIds` | string[] | Finish holds, with the same rules. |
 | `startEdited`, `finishEdited` | boolean, optional | `true` once the user has changed that list by hand, even to empty. Detection then keeps the choice instead of suggesting another. Missing means not edited, so older files need no migration. |
+| `dismissed` | `{u, v, radius}[]`, optional | Places of detected holds the user deleted. Detection does not add a hold of about that size there again. Clearing all holds empties it. |
+| `video` | `VideoRef` or `null`, optional | The user's video of the climb. On this device only. |
+| `studio` | object, optional | Where the climb is in the studio. On this device only. |
 
-## `Hold`
+### On this device only
+
+`serializeRoute` leaves `video` and `studio` out of exported files, because a video Blob does not travel with the file. Drafts and the library keep them with `keepLocal: true`. Neither they nor `dismissed` change `planStamp`, so they never make a beta outdated.
+
+| Field | Type | Description |
+|---|---|---|
+| `video.id` | string | Key of the Blob in IndexedDB. The video itself is never in the route. |
+| `video.name`, `video.type` | string | File name and MIME type. |
+| `video.size` | number | Bytes. |
+| `video.durationS`, `video.width`, `video.height` | number or `null` | Seconds and pixels. `null` means unknown. |
+| `studio.step` | `"holds" \| "size" \| "beta" \| "post"` | The step to resume at. |
+| `studio.sizeSet` | boolean | The user has set or accepted the wall scale. |
+| `studio.figure` | `{u, v}` or `null` | Where the climber figure stands. Values outside [0,1] are clamped when read. |
+| `studio.postId` | string or `null` | The post made from this climb. Copies start with `null`. |
+
+A climb with `studio` and no `postId` is a **draft**. Undo leaves the video, step and post as they are.
 
 | Field | Type | Description |
 |---|---|---|
@@ -92,6 +116,35 @@ Rules for changing the schema:
 | `color` | `#rrggbb` or `null` | Dominant hold color from the photo / detector. |
 | `note` | string ≤ 500 | Defaults to `""`. |
 | `patches` | array or `null` | Optional contact spots (`hand`, `foot-edge`, `smear`, `heel`, `toe`) with a wall-frame offset, unit normal, cone angle, and width. `null` means the planner derives them from type, facing, radius, and depth. Normals and cones are estimates, not measured friction. |
+| `detected` | boolean, optional | `true` on a hold that detection found and the user then corrected, which makes its `source` `manual`. Deleting it still counts as dismissing a detection. |
+| `undecided` | boolean, optional | `true` on a `manual` or `sample` hold carried into another route of the same photo, until the user changes it there. A color choice or detection may still set its `inRoute`. |
+
+## Several routes of one photo
+
+Each route is its own climb. Routes belong together when their photos have the same signature (`photoSignature` in `src/model/photo.ts`).
+
+| Function | Result |
+|---|---|
+| `newRouteFromPhoto(route)` in `src/model/route.ts` | New draft: same photo, wall and holds, none of them in the route. No start, finish, beta, video, name or grade. |
+| `chooseRouteHolds(route, ids)` in `src/model/route.ts` | Sets the route for a color choice. Holds the user placed or corrected do not change. |
+| `duplicateRoute(route)` in `src/planner/stamp.ts` | Copy with its holds, colors and beta, without the video. |
+| `listRoutesForPhoto(signature)` in `src/lib/library.ts` | The saved routes of a photo, oldest first. |
+
+## Library storage
+
+The climb library is the IndexedDB database `crux`, version 2 (`src/lib/library.ts`).
+
+| Store | Key | Value |
+|---|---|---|
+| `climbs` | climb ID | `ClimbMeta` for lists: name, thumbnail, photo signature, and for drafts the step, post and progress. Indexed by `imageSignature`. |
+| `climbData` | climb ID | Route JSON with `dataUrl: null` and `image.signature` |
+| `photos` | photo signature | `{name, width, height, dataUrl}`, once per photo |
+
+- Loading a climb puts its photo back, so the rest of the app always sees a complete route.
+- A climb and its photo are written in one transaction. If that fails, the old version of both stays.
+- Deleting a climb, or replacing its photo, deletes the photo only if no other climb uses it.
+- Climbs saved by database version 1 have their photo inside the JSON. They open as they are, and the photo moves to `photos` when the climb is next saved.
+- If another tab blocks the upgrade, library calls fail with a message and nothing is changed.
 
 ## Semantic checks (`validateRoute`)
 

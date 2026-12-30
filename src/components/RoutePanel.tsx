@@ -10,7 +10,7 @@ import {
 } from '../model/coords'
 import { setMeta, setWall } from '../model/route'
 import type { CommitOptions } from '../state/useRouteEditor'
-import { Button, Field, NumberInput, Section, Segmented, TextInput, inputClass } from './form'
+import { Button, Field, NumberInput, Section, Segmented, inputClass } from './form'
 
 interface Props {
   route: Route
@@ -32,8 +32,10 @@ const SCALE_LABELS: Record<Route['wall']['scaleSource'], string> = {
   'wall-width': 'from visible wall width',
   'reference-hold': 'from a reference hold',
   'floor-height': 'from wall height above the floor',
+  climber: 'from the climber’s height',
 }
 
+/** Settings that most climbs never need. An exact size here is optional, because the Size step sets the scale. */
 export function RoutePanel({ route, selected, apply }: Props) {
   const frame = wallFrame(route.image, route.wall)
   const { widthM, heightM } = frame
@@ -43,17 +45,7 @@ export function RoutePanel({ route, selected, apply }: Props) {
 
   return (
     <>
-      <Section title="Route">
-        <div className="grid grid-cols-[1fr_5rem] gap-2">
-          <Field label="Name">
-            {(id) => <TextInput id={id} value={route.name} maxLength={120} onChange={(name) => apply((r) => setMeta(r, { name }), { coalesceKey: 'meta:name' })} />}
-          </Field>
-          <Field label="Grade">
-            {(id) => (
-              <TextInput id={id} value={route.grade} maxLength={20} placeholder="V3" onChange={(grade) => apply((r) => setMeta(r, { grade }), { coalesceKey: 'meta:grade' })} />
-            )}
-          </Field>
-        </div>
+      <Section title="Feet & notes">
         <Field label="Feet">
           {() => (
             <Segmented
@@ -123,7 +115,7 @@ export function RoutePanel({ route, selected, apply }: Props) {
 
         <Field
           label="Floor line"
-          hint="Drag the cyan dashed line on the photo, or set/clear it here. Mat below the line is ignored for height."
+          hint="Drag the cyan dashed line on the photo in Holds, or set/clear it here. Mat below the line is ignored for height."
         >
           {() => (
             <div className="flex flex-wrap gap-2">
@@ -185,7 +177,7 @@ export function RoutePanel({ route, selected, apply }: Props) {
 
         <Field
           label="Calibrate: selected hold diameter (cm)"
-          hint={selected ? `Uses hold ${selected.label || selected.id}'s drawn circle as the reference.` : 'Select a hold of known size first.'}
+          hint={selected ? `Uses hold ${selected.label || selected.id}'s drawn circle as the reference.` : 'In Holds, long press a hold of known size first.'}
         >
           {(id) => (
             <div className="flex gap-2">
@@ -212,7 +204,12 @@ export function RoutePanel({ route, selected, apply }: Props) {
           <Button
             variant="ghost"
             className="px-0 text-xs"
-            onClick={() => apply((r) => setWall(r, { metersPerPixel: defaultMetersPerPixel(r.image), scaleSource: 'default' }))}
+            onClick={() =>
+              apply((r) => {
+                const next = setWall(r, { metersPerPixel: defaultMetersPerPixel(r.image), scaleSource: 'default' })
+                return next.studio ? { ...next, studio: { ...next.studio, sizeSet: false } } : next
+              })
+            }
           >
             Reset to uncalibrated default
           </Button>

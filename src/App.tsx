@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Hold, Route, RouteImage } from './model/schema'
-import { fitView, type ViewState } from './model/coords'
+import type { Hold, Route, RouteImage, Studio, StudioStep } from './model/schema'
+import { fitView, type Normalized, type ViewState } from './model/coords'
 import {
   aspectRatioMismatch,
   clearHolds,
   createEmptyRoute,
+  createHold,
   getHold,
   mergeDetected,
   duplicateHold,
+  newRouteFromPhoto,
   removeHold,
   replaceImage,
   toggleFinish,
@@ -16,10 +18,12 @@ import {
   moveHold,
   updateHold,
   validateRoute,
+  setMeta,
   setSession,
 } from './model/route'
+import { photoSignature } from './model/photo'
 import { sessionFromParts } from './model/session'
-import { copyAsNewClimb } from './planner/stamp'
+import { copyAsNewClimb, duplicateRoute } from './planner/stamp'
 import type { PlanResult } from './planner/types'
 import { parseRouteJson, routeFileName, serializeRoute } from './model/serialize'
 import { openSample, sampleRoutes } from './samples/sampleRoutes'
@@ -34,23 +38,39 @@ import {
   type RouteVersion,
 } from './state/useRouteEditor'
 import { downloadText, mayBeImage, readImageFile } from './lib/imageFile'
-import { loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
-import { deleteClimb, loadClimb, nextEditStamp, saveClimb, savedEditStamp, type SaveOptions } from './lib/library'
+import { bodyDims, loadClimber, saveClimber, type ClimberProfile } from './climber/profile'
+import {
+  deleteClimb,
+  draftProgress,
+  listRoutesForPhoto,
+  loadClimb,
+  nextEditStamp,
+  saveClimb,
+  savedEditStamp,
+  type SaveOptions,
+} from './lib/library'
 import type { Rgb } from './integration/holdColor'
-import { EditorCanvas, type Tool } from './components/EditorCanvas'
-import { HoldInspector, Kbd } from './components/HoldInspector'
-import { RoutePanel } from './components/RoutePanel'
-import { HoldList } from './components/HoldList'
-import { IssuesPanel } from './components/IssuesPanel'
-import { BetaPanel, type BetaPlayback } from './components/BetaPanel'
+import { addTappedHold, chooseColorRoute, circleAt, holdsOfColor, segmentTap } from './integration/holdTools'
+import { EditorCanvas, type CanvasFigure, type Tool } from './components/EditorCanvas'
+import { Kbd } from './components/HoldInspector'
+import type { BetaPlayback } from './components/BetaPanel'
 import { ClimberModal } from './components/ClimberModal'
 import { LibraryModal } from './components/LibraryModal'
-import { DetectPanel, type DetectionMeta } from './components/DetectPanel'
+import type { DetectionMeta } from './components/DetectPanel'
 import { AvatarOverlay } from './components/AvatarOverlay'
 import { Modal } from './components/Modal'
 import { Button, MenuItem } from './components/form'
-import { EditToggle, PhoneHeader, StepBar } from './components/PhoneShell'
+import { PhoneHeader } from './components/PhoneShell'
 import { usePhotoScan, type ScanStatus } from './integration/usePhotoScan'
+import { BetaStep } from './studio/BetaStep'
+import { applyFigureScale, figureOf, placeFigure } from './studio/climberScale'
+import { HoldsStep } from './studio/HoldsStep'
+import { STUDIO_VARS } from './studio/layout'
+import { MoreSheet } from './studio/MoreSheet'
+import { PostStep } from './studio/PostStep'
+import { RouteChip, RouteSwitcher, type PhotoRoute } from './studio/RouteSwitcher'
+import { SizeStep } from './studio/SizeStep'
+import { StepTabs } from './studio/StudioSteps'
 import { loadAvatarColor, saveAvatarColor } from './ui/avatarTheme'
 import { PHONE_QUERY, useMediaQuery } from './ui/useMediaQuery'
 import './components/studio.css'
@@ -81,22 +101,35 @@ const looksUntouched = (r: Route) =>
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '') || 'Untitled route'
 
-/** The headline and short status of the clean view. */
-function studioStatus(route: Route, scan: ScanStatus, problems: number): { title: string; detail: string } {
+/** A climb that starts from a photo is a draft, at the first step. */
+const NEW_STUDIO: Studio = { step: 'holds', sizeSet: false, figure: null, postId: null }
+/** Its other holds stay on the photo, so only holds in the route count for the feet. */
+const startedFromPhoto = (r: Route): Route => ({ ...r, footRule: 'route-only', studio: NEW_STUDIO })
+
+const countOf = (n: number, thing: string) => `${n} ${thing}${n === 1 ? '' : 's'}`
+
+/** The short status over the photo in the Holds step. */
+function holdsStatus(route: Route, scan: ScanStatus, problems: number): { title: string; detail: string } {
   if (scan === 'scanning') return { title: 'Finding holds…', detail: 'Looking for the route in your photo.' }
-  if (scan === 'none') return { title: 'No route found', detail: 'Tap Edit to choose a color or add holds.' }
-  if (scan === 'failed') return { title: 'Scan failed', detail: 'Couldn’t scan this photo. Tap Edit to try again or add holds.' }
+  if (scan === 'none') return { title: 'No route found', detail: 'Tap the holds to add them, or choose a color and detect again.' }
+  if (scan === 'failed') return { title: 'Scan failed', detail: 'Tap Detect again, or tap the holds to add them.' }
   if (route.holds.length === 0) {
     return route.image.dataUrl
-      ? { title: 'No holds yet', detail: 'Tap Edit to detect or add holds.' }
+      ? { title: 'No holds yet', detail: 'Tap the holds to add them, or tap Detect again.' }
       : { title: 'Start a climb', detail: 'Choose a wall photo to find its holds automatically.' }
   }
-  const count = route.holds.filter((h) => h.inRoute).length
-  const title = `${count} hold${count === 1 ? '' : 's'} on route`
+  const title = `${countOf(route.holds.filter((h) => h.inRoute).length, 'hold')} on route`
   if (!route.image.dataUrl) return { title, detail: 'The wall photo is missing. Choose it to see the holds in place.' }
-  if (scan === 'choices') return { title, detail: 'Best match selected. Tap Edit to change routes.' }
-  if (problems > 0) return { title, detail: `${problems} thing${problems === 1 ? '' : 's'} to check before finding beta. Tap Edit.` }
-  return { title, detail: 'Check the marked holds. Tap Edit to fix any mistakes.' }
+  if (scan === 'choices') return { title, detail: 'Best match selected. Tap Color to change routes.' }
+  if (problems > 0) return { title, detail: `Tap a hold to change it. ${countOf(problems, 'thing')} to check under ⋯` }
+  return { title, detail: 'Tap a hold to take it out or put it in.' }
+}
+
+function sizeStatus(route: Route, ready: boolean): { title: string; detail: string } {
+  if (!ready) return { title: 'No photo yet', detail: 'Choose one in Holds first.' }
+  const { scaleSource } = route.wall
+  if (scaleSource !== 'default' && scaleSource !== 'climber') return { title: 'Wall size is set', detail: 'Check that the climber looks right.' }
+  return { title: 'How tall are you here?', detail: 'Drag the climber to the wall. Pinch it until the size looks right.' }
 }
 
 /** The route with this climber and avatar color, keeping its plan. */
@@ -140,14 +173,15 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   const { route, routeForSave, revision, editedAt, draftCheck, apply, amend, replace, forget } = editor
   const reconciling = draftCheck !== 'done'
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [tool, setTool] = useState<Tool>('select')
+  const [tool, setTool] = useState<Tool>('tap')
   const phone = useMediaQuery(PHONE_QUERY)
-  /** The manual editor is open. Otherwise the photo is read-only and the editing panels are hidden. */
-  const [editing, setEditing] = useState(false)
-  /** Only phones can hide the panel. */
-  const [panelOpen, setPanelOpen] = useState(true)
-  const [playbackSlot, setPlaybackSlot] = useState<HTMLDivElement | null>(null)
-  const panelRef = useRef<HTMLDivElement>(null)
+  /** The step chosen here. Until one is, the climb opens at the step it was left at. */
+  const [localStep, setLocalStep] = useState<{ id: string; step: StudioStep } | null>(null)
+  const step = localStep?.id === route.id ? localStep.step : (route.studio?.step ?? 'holds')
+  /** The hold tapped last, which offers its details. */
+  const [lastTappedId, setLastTappedId] = useState<string | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [routesOpen, setRoutesOpen] = useState(false)
   /** A photo waiting for the user to choose how to use it, and the climb it was chosen for. */
   const [photoChoice, setPhotoChoice] = useState<{ image: RouteImage; routeId: string } | null>(null)
   const pendingImage = photoChoice?.routeId === route.id ? photoChoice.image : null
@@ -162,6 +196,30 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   const imageInput = useRef<HTMLInputElement>(null)
   const jsonInput = useRef<HTMLInputElement>(null)
   const onPlayback = useCallback((p: BetaPlayback) => setPlayback(p), [])
+  /** Put every tool and sheet away, for another step or another climb. */
+  const resetTools = useCallback(() => {
+    setTool('tap')
+    setPickMode(false)
+    setSelectedId(null)
+    setLastTappedId(null)
+    setMoreOpen(false)
+  }, [])
+  /** Start over at the step where the climb being opened was left. */
+  const resetStudio = useCallback(() => {
+    resetTools()
+    setLocalStep(null)
+    setSampledColor(null)
+  }, [resetTools])
+  const goTo = (next: StudioStep) => {
+    resetTools()
+    setLocalStep({ id: route.id, step: next })
+  }
+  // Store the step with a draft, but not as an edit. Only looking at an older climb or a sample does not make it a draft.
+  useEffect(() => {
+    if (reconciling || localStep === null || localStep.id !== route.id || !route.studio || route.studio.step === localStep.step) return
+    const { id, step } = localStep
+    amend((r) => (r.id === id && r.studio ? { ...r, studio: { ...r.studio, step } } : r))
+  }, [reconciling, localStep, route, amend])
   /** Climbs whose latest save failed, by ID. */
   const [saveFailures, setSaveFailures] = useState<ReadonlyMap<string, { name: string; message: string }>>(new Map())
   /** The newest version of each climb that the library has not confirmed, and those a flush is already writing. */
@@ -292,11 +350,12 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   }, [versionForSave, reconciling, persistClimb])
   useEffect(() => onAppHide(flushClimbs), [flushClimbs])
 
-  const selected = getHold(route, selectedId)
+  const selected = step === 'holds' ? getHold(route, selectedId) : undefined
   const issues = useMemo(() => validateRoute(route), [route])
 
-  // View resets to "fit" whenever the image (or route) changes.
-  const imageKey = `${route.id}|${route.image.width}x${route.image.height}`
+  // View resets to "fit" whenever the photo changes, but not for another route of the same photo.
+  const signature = useMemo(() => photoSignature(route.image), [route.image])
+  const imageKey = `${signature || route.id}|${route.image.width}x${route.image.height}`
   const [viewEntry, setViewEntry] = useState<{ key: string; view: ViewState }>(() => ({ key: imageKey, view: fitView(route.image) }))
   const view = viewEntry.key === imageKey ? viewEntry.view : fitView(route.image)
   const setView = useCallback((v: ViewState) => setViewEntry({ key: imageKey, view: v }), [imageKey])
@@ -357,14 +416,14 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       // Opening a deleted climb again is a deliberate choice to keep it.
       deletedClimbs.current.delete(next.id)
       replace(next, sessionNow.current)
-      setSelectedId(null)
+      resetStudio()
       setPhotoChoice(null)
       adoptSession(next)
       setToast({ message, tone: 'ok' })
       void persistClimb({ route: next, editedAt: nextEditStamp() })
       return true
     },
-    [blockedByDraftCheck, replace, leaveOpenClimb, persistClimb, adoptSession],
+    [blockedByDraftCheck, replace, leaveOpenClimb, persistClimb, adoptSession, resetStudio],
   )
 
   /**
@@ -380,11 +439,12 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       if (target.id !== route.id) {
         if (!leaveOpenClimb()) return
         adoptSession(target)
+        resetStudio()
       }
       if (direction === 'undo') undo(sessionNow.current)
       else redo(sessionNow.current)
     },
-    [undoTarget, redoTarget, undo, redo, route, leaveOpenClimb, adoptSession],
+    [undoTarget, redoTarget, undo, redo, route, leaveOpenClimb, adoptSession, resetStudio],
   )
 
   /** Open a climb from the library, unless this session has edits to it that the library does not. */
@@ -406,7 +466,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   )
 
   const removeClimb = useCallback(
-    async (id: string) => {
+    /** If the climb is open, `next` opens in its place. Without it, that is a blank climb. */
+    async (id: string, next?: Route) => {
       deletedClimbs.current.add(id)
       try {
         await deleteClimb(id)
@@ -417,11 +478,66 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       unsavedClimbs.current.delete(id)
       unparkClimb(id)
       clearFailure(id)
-      forget(id, blankRoute())
+      if (openNow.current.route.id === id) {
+        resetStudio()
+        if (next) adoptSession(next)
+      }
+      forget(id, next ?? blankRoute())
       setToast({ message: 'Climb removed from library', tone: 'warn' })
     },
-    [forget, clearFailure],
+    [forget, clearFailure, adoptSession, resetStudio],
   )
+
+  /**
+   * Before a change of route on this photo: wait until the library has the open
+   * one, so it need not be parked. Storage for parked climbs is often too small
+   * for a photo. If the write fails, `leaveOpenClimb` still decides whether the
+   * climb can be left. False, with a message, if nothing may be opened yet.
+   */
+  const settleOpenClimb = async (): Promise<boolean> => {
+    if (blockedByDraftCheck()) return false
+    const version = unsavedClimbs.current.get(openNow.current.route.id)
+    // Without a new thumbnail, so switching does not wait for one. The next save of the climb makes it.
+    if (version) await persistClimb(version, { thumbnail: false, onlyExisting: looksUntouched(version.route) })
+    return true
+  }
+  /** The routes of the open photo, including any that the library does not have yet. */
+  const listRoutes = async (): Promise<PhotoRoute[]> => {
+    const rows = new Map<string, PhotoRoute>()
+    const add = ({ id, name, grade }: PhotoRoute) => {
+      if (!deletedClimbs.current.has(id)) rows.set(id, { id, name, grade })
+    }
+    for (const climb of await listRoutesForPhoto(signature)) add(climb)
+    for (const { route: r } of unsavedClimbs.current.values()) {
+      if (signature && photoSignature(r.image) === signature) add(r)
+    }
+    add(route)
+    return [...rows.values()]
+  }
+  const createRoute = async () => {
+    if (!(await settleOpenClimb())) return
+    const names = (await listRoutes()).map((r) => r.name)
+    let n = names.length + 1
+    while (names.includes(`Route ${n}`)) n++
+    const next: Route = { ...newRouteFromPhoto(routeForSave), name: `Route ${n}`, footRule: 'route-only' }
+    loadRoute(next, `Started “${next.name}” on this photo. Tap a color or its holds`)
+  }
+  const duplicateOpenRoute = async () => {
+    if (!(await settleOpenClimb())) return
+    const copy = duplicateRoute(routeForSave)
+    loadRoute(copy, `Opened “${copy.name}”`)
+  }
+  const switchRoute = async (id: string) => {
+    if (await settleOpenClimb()) await openClimb(id)
+  }
+  const deleteRoute = async (id: string) => {
+    if (id !== route.id) return removeClimb(id)
+    if (blockedByDraftCheck()) return
+    const sibling = (await listRoutes()).find((r) => r.id !== id)
+    // Read before the delete, so a route that cannot be opened stops it.
+    const next = sibling && (unsavedClimbs.current.get(sibling.id)?.route ?? (await loadLatestClimb(sibling.id)))
+    await removeClimb(id, next)
+  }
 
   const applyDetected = useCallback(
     (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, { startHoldIds, finishHoldIds, source }: DetectionMeta) => {
@@ -430,25 +546,33 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       apply((r) => (r.id === source.routeId && r.image.dataUrl === source.photo ? mergeDetected(r, found, replaceModelHolds) : r), {
         ifRevision: source.revision,
       })
-      setToast({ message: `Detected ${holds.length} hold${holds.length === 1 ? '' : 's'}`, tone: 'ok' })
+      setToast({ message: `Found ${countOf(holds.length, 'hold')}, ${holds.filter((h) => h.inRoute).length} on the route`, tone: 'ok' })
     },
     [apply],
   )
 
   const { scan, status: scanStatus } = usePhotoScan(route, revision, applyDetected)
 
-  const openEditor = () => {
-    setEditing(true)
-    setPanelOpen(true)
+  /** Every color is already on the photo, so another one needs no detection. */
+  const chooseColor = (ids: string[]) => {
+    apply((r) => chooseColorRoute(r, ids))
+    setToast({ message: 'The route is now the holds of this color. Holds you corrected stay as they are', tone: 'ok' })
   }
-  /** Every edit is already applied, so this only puts the tools away. */
-  const closeEditor = useCallback(() => {
-    setEditing(false)
-    setPanelOpen(true)
-    setPickMode(false)
-    setTool('select')
+  const tapHold = (id: string) => {
+    apply((r) => toggleInRoute(r, id))
+    setLastTappedId(id)
+    if (id !== selectedId) setSelectedId(null)
+  }
+  const tapPhoto = async (point: Normalized) => {
+    const { id, image, holds } = openNow.current.route
+    if (!image.dataUrl) return
     setSelectedId(null)
-  }, [])
+    const found = await segmentTap(image, point, holds).catch(() => circleAt(image, point, holds))
+    const hold = createHold(found)
+    // Checked here too, because the climb or photo can have changed while the shape was being found.
+    apply((r) => (r.id === id && r.image.dataUrl === image.dataUrl ? addTappedHold(r, holds, hold) : r))
+    setLastTappedId(hold.id)
+  }
 
   const photoReads = useRef(0)
   const handleImageFile = useCallback(
@@ -467,11 +591,11 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
           // Checked again here, because another edit may be queued ahead of this one.
           apply((r) =>
             r.id === routeId && r.holds.length === 0
-              ? { ...replaceImage(r, image, false), name: r.name === 'Untitled route' ? baseName(file.name) : r.name }
+              ? startedFromPhoto({ ...replaceImage(r, image, false), name: r.name === 'Untitled route' ? baseName(file.name) : r.name })
               : r,
           )
           scan(image, routeId)
-          closeEditor()
+          resetStudio()
           setToast({ message: `Loaded photo ${image.width}×${image.height}`, tone: 'ok' })
         } else {
           setPhotoChoice({ image, routeId })
@@ -480,7 +604,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         if (read === photoReads.current) setToast({ message: (e as Error).message, tone: 'error' })
       }
     },
-    [apply, scan, closeEditor],
+    [apply, scan, resetStudio],
   )
 
   const handleJsonFile = useCallback(
@@ -520,17 +644,17 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     setToast({ message: `Export started: ${routeFileName(route)}${embedImage ? '' : ' (without photo)'}`, tone: 'ok' })
   }
 
-  // Keyboard shortcuts. They all belong to the editor, so they do nothing outside it.
-  const latest = useRef({ selectedId, route, tool })
+  // Keyboard shortcuts. Undo, redo, fit and help work in every step. The others change holds, so only in Holds.
+  const latest = useRef({ selectedId, route, tool, step, moreOpen })
   const clipboardId = useRef<string | null>(null)
   useEffect(() => {
-    latest.current = { selectedId, route, tool }
+    latest.current = { selectedId, route, tool, step, moreOpen }
   })
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!active || !editing || isTypingTarget(e.target)) return
+      if (!active || isTypingTarget(e.target)) return
       const mod = e.metaKey || e.ctrlKey
-      const { selectedId, route, tool } = latest.current
+      const { selectedId, route, tool, step, moreOpen } = latest.current
       const sel = getHold(route, selectedId)
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault()
@@ -542,6 +666,21 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         stepHistory('redo')
         return
       }
+      if (!mod && !e.altKey) {
+        if (e.key === '0') {
+          setView(fitView(route.image))
+          return
+        }
+        if (e.key === '?') {
+          setHelpOpen(true)
+          return
+        }
+        if (e.key === 'Escape' && moreOpen) {
+          setMoreOpen(false)
+          return
+        }
+      }
+      if (step !== 'holds') return
       if (mod && e.key.toLowerCase() === 'c') {
         if (!sel) return
         e.preventDefault()
@@ -569,27 +708,21 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       }
       if (mod || e.altKey) return
       switch (e.key) {
-        case 'v':
-        case 'V':
-          setTool('select')
-          return
         case 'a':
         case 'A':
-          setTool('add')
+        case 'v':
+        case 'V':
+          setTool('tap')
           return
         case 'o':
         case 'O':
+          setSelectedId(null)
           setTool('outline')
-          return
-        case '0':
-          setView(fitView(route.image))
           return
         case 'Escape':
           setSelectedId(null)
-          setTool('select')
-          return
-        case '?':
-          setHelpOpen(true)
+          setPickMode(false)
+          setTool('tap')
           return
       }
       if (!sel) return
@@ -638,12 +771,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [active, editing, apply, stepHistory, setView])
-
-  // The selected hold's controls come first in the panel, so show them after a new selection.
-  useEffect(() => {
-    if (panelRef.current) panelRef.current.scrollTop = 0
-  }, [editing, selectedId])
+  }, [active, apply, stepHistory, setView])
 
   const clearAllHolds = () => {
     apply(clearHolds)
@@ -654,21 +782,54 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   const mismatch = pendingImage ? aspectRatioMismatch(route.image, pendingImage) : 0
   const hasPhoto = Boolean(route.image.dataUrl)
   const hasHolds = route.holds.length > 0
-  const status = studioStatus(route, scanStatus, issues.filter((i) => i.level !== 'info').length)
-  const toggle = {
-    editing,
-    onEdit: openEditor,
-    onDone: closeEditor,
-    needsEdit: scanStatus === 'none' || scanStatus === 'failed',
+  const hasWall = hasPhoto || hasHolds
+  const inHolds = step === 'holds'
+  const status = inHolds
+    ? pickMode
+      ? { title: 'Pick a color', detail: 'Tap a hold of your route.' }
+      : holdsStatus(route, scanStatus, issues.filter((i) => i.level !== 'info').length)
+    : step === 'size'
+      ? sizeStatus(route, hasWall)
+      : null
+  const lastTapped = inHolds && !selected && tool === 'tap' && !pickMode ? getHold(route, lastTappedId) : undefined
+  const progress = useMemo(() => (step === 'post' ? draftProgress(routeForSave) : null), [step, routeForSave])
+
+  const dims = useMemo(() => bodyDims(climber), [climber])
+  const { heightM } = climber
+  const figure: CanvasFigure | undefined =
+    step === 'size' && hasWall
+      ? {
+          figure: figureOf(route, heightM),
+          dims,
+          color: avatarColor,
+          onChange: (next, change, session) =>
+            apply((r) => (change === 'move' ? placeFigure(r, next) : applyFigureScale(r, next, heightM)), { coalesceKey: session, sticky: true }),
+        }
+      : undefined
+
+  const choosePhoto = () => imageInput.current?.click()
+  const openClimber = () => setClimberOpen(true)
+  /** Open a hold's details from a list. */
+  const showHold = (id: string) => {
+    goTo('holds')
+    setSelectedId(id)
   }
-  const postButton = onPost && !editing && (
-    <button type="button" className="studio-post" disabled={!hasPhoto} onClick={() => onPost(routeForSave)}>
-      Post
-    </button>
-  )
+  const chip = <RouteChip name={route.name || 'Untitled route'} grade={route.grade} onOpen={() => setRoutesOpen(true)} />
+  const moreActions = [
+    { title: 'Open climbs', detail: 'Drafts, saved climbs and samples', onClick: () => setLibraryOpen(true) },
+    { title: hasPhoto ? 'Choose another photo' : 'Choose photo', onClick: choosePhoto },
+    { title: 'Save now', detail: 'Climbs also save by themselves', onClick: () => void saveClimbNow() },
+    { title: 'Climber', detail: 'Body, strength and avatar color', onClick: openClimber },
+    { title: 'Import JSON', onClick: () => jsonInput.current?.click() },
+    { title: 'Export with photo', disabled: !hasPhoto, onClick: () => exportRoute(true) },
+    { title: 'Export without photo', onClick: () => exportRoute(false) },
+    { title: 'Clear holds', disabled: !hasHolds, onClick: clearAllHolds },
+    { title: 'Help', detail: 'Gestures and shortcuts', onClick: () => setHelpOpen(true) },
+  ]
   return (
     // Inside the social app, the space around it ends above the tab bar, which handles the bottom inset.
     <div
+      style={STUDIO_VARS}
       className={`studio safe-x text-stone-100 ${phone ? 'studio-phone' : ''} ${onPost ? 'h-full' : 'safe-bottom h-dvh'}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -679,38 +840,21 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     >
       {phone && (
         <PhoneHeader
-          name={route.name}
-          grade={route.grade}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
           onUndo={() => stepHistory('undo')}
           onRedo={() => stepHistory('redo')}
-          onSave={() => void saveClimbNow()}
-          menu={[
-            { title: 'Open climbs', detail: 'Saved climbs and samples', onClick: () => setLibraryOpen(true) },
-            { title: 'Climber', detail: 'Body, strength and avatar color', onClick: () => setClimberOpen(true) },
-            { title: 'Import JSON', onClick: () => jsonInput.current?.click() },
-            { title: 'Export with photo', disabled: !route.image.dataUrl, onClick: () => exportRoute(true) },
-            { title: 'Export without photo', onClick: () => exportRoute(false) },
-            ...(editing ? [{ title: 'Clear holds', disabled: !hasHolds, onClick: clearAllHolds }] : []),
-            { title: 'Help', detail: 'Gestures and shortcuts', onClick: () => setHelpOpen(true) },
-          ]}
-        />
-      )}
-      {phone && editor.draftStatus === 'failed' && (
-        <div className="border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">Autosave failed. Export from the ⋯ menu to keep your work.</div>
+          moreOpen={moreOpen}
+          onMore={() => setMoreOpen(!moreOpen)}
+        >
+          {chip}
+        </PhoneHeader>
       )}
       {/* Desktop toolbar. It stays mounted on phones because it also holds the file inputs. */}
       <header hidden={phone} className="safe-header flex flex-wrap items-center gap-2 border-b border-white/10 px-4 pb-2">
-        <div className="mr-2 flex items-center gap-2">
+        <div className="mr-2 flex max-w-72 items-center gap-2">
           <img src="/favicon.svg" alt="" className="h-7 w-7" />
-          <div className="leading-tight">
-            <div className="text-sm font-bold tracking-wide">Crux</div>
-            <div className="max-w-48 truncate text-xs text-stone-400" title={route.name}>
-              {route.name}
-              {route.grade ? ` · ${route.grade}` : ''}
-            </div>
-          </div>
+          {!phone && chip}
         </div>
 
         <select
@@ -738,7 +882,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         <Button onClick={() => void saveClimbNow()} title="Save route, photo, climber, avatar color, and beta to this browser’s library">
           Save climb
         </Button>
-        <Button onClick={() => imageInput.current?.click()} title="Upload a wall photo (or drop one anywhere)">
+        <Button onClick={choosePhoto} title="Upload a wall photo (or drop one anywhere)">
           {hasPhoto ? 'Upload photo' : 'Attach photo'}
         </Button>
         <Button onClick={() => jsonInput.current?.click()} title="Open a .crux.json route file">
@@ -757,7 +901,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         </div>
 
         <div className="mx-1 h-6 w-px bg-stone-700" />
-        <Button variant="ghost" onClick={() => setClimberOpen(true)} title="Edit climber body & strength">
+        <Button variant="ghost" onClick={openClimber} title="Edit climber body & strength">
           Climber
         </Button>
         <div className="mx-1 h-6 w-px bg-stone-700" />
@@ -767,11 +911,6 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         <Button variant="ghost" onClick={() => stepHistory('redo')} disabled={!editor.canRedo} title="Redo (⇧⌘Z)">
           ↷ Redo
         </Button>
-        {editing && (
-          <Button variant="ghost" disabled={!hasHolds} onClick={clearAllHolds} title="Remove all holds from this route (undoable)">
-            Clear holds
-          </Button>
-        )}
 
         <div className="ml-auto flex items-center gap-2">
           <span className={`text-xs text-stone-500 ${editor.draftStatus === 'failed' ? '' : 'hidden md:inline'}`} title="Drafts are stored in this browser's localStorage">
@@ -783,9 +922,14 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                   ? 'Autosave failed — export to keep your work'
                   : ''}
           </span>
-          <Button variant="ghost" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts (? while editing)">
+          <Button variant="ghost" onClick={() => setHelpOpen(true)} title="Gestures and shortcuts (?)">
             ?
           </Button>
+          {!phone && (
+            <Button variant="ghost" onClick={() => setMoreOpen(!moreOpen)} title="Exact wall size, hold list, checks and more" aria-label="More actions">
+              ⋯
+            </Button>
+          )}
         </div>
 
         <input
@@ -814,138 +958,176 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         />
       </header>
 
-      {draftCheck === 'failed' && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">
-          <span className="min-w-0 flex-1">
-            Could not check Climbs for a newer copy of this climb, so changes are not saved there. Try again, or keep this version, which replaces any
-            saved copy.
-          </span>
-          <Button onClick={editor.retryDraftCheck}>Try again</Button>
-          <Button onClick={editor.keepDraft}>Keep this version</Button>
-        </div>
-      )}
-      {[...saveFailures].map(([id, failure]) => (
-        <div
-          key={id}
-          role="alert"
-          className="flex flex-wrap items-center gap-2 border-b border-rose-700 bg-rose-950 px-3 py-2 text-sm text-rose-100"
-        >
-          <span className="min-w-0 flex-1">
-            {id === route.id
-              ? `Your latest changes are not saved in Climbs (${failure.message}). Use Export JSON to keep a copy.`
-              : `Changes to “${failure.name}” are not saved in Climbs (${failure.message}). Try again, or open it to export a copy.`}
-          </span>
-          <Button onClick={retrySaves}>Try again</Button>
-          {id !== route.id && (
-            <Button onClick={() => void openClimb(id).catch((e: Error) => setToast({ message: e.message, tone: 'error' }))}>Open climb</Button>
-          )}
-        </div>
-      ))}
-
       <div className="studio-body">
         <main className="studio-stage">
-            <div className="relative min-h-0 min-w-0 flex-1">
-              <EditorCanvas
-                route={route}
-                selectedId={selected?.id ?? null}
-                onSelect={setSelectedId}
-                tool={tool}
-                onToolChange={setTool}
-                view={view}
-                onViewChange={setView}
-                apply={apply}
-                cancelEdit={editor.cancelEdit}
-                compact={phone || !editing}
-                readOnly={!editing}
-                active={active}
-                pickMode={pickMode}
-                onPickColor={(rgb) => {
-                  setSampledColor(rgb)
-                  setPickMode(false)
-                  setToast({ message: 'Sampled hold color from photo', tone: 'ok' })
-                }}
-                overlay={
-                  playback.beta && playback.ctx && !editing
-                    ? (t, image) => (
-                        <AvatarOverlay
-                          beta={playback.beta!}
-                          ctx={playback.ctx!}
-                          time={playback.time}
-                          transform={t}
-                          image={image}
-                          avatarColor={avatarColor}
-                        />
-                      )
-                    : undefined
-                }
-              />
-              {!hasPhoto && !hasHolds && !editing && <div className="studio-empty" aria-hidden="true" />}
-              {scanStatus === 'scanning' && <div className="studio-scan" data-testid="scan-veil" aria-hidden="true" />}
-            </div>
-          {phone && <div ref={setPlaybackSlot} hidden={editing} data-testid="playback-slot" className="studio-playback" />}
-        </main>
-
-        <aside hidden={phone && !panelOpen} className="studio-panel" data-mode={editing ? 'edit' : 'view'} aria-label="Inspector">
-          <div ref={panelRef} tabIndex={0} role="group" aria-label="Inspector content" className="inspector" data-testid="inspector-scroll">
-          {/* The editing panels are hidden, not removed, so nothing entered in them is lost. */}
-          <div className="review" data-status={scanStatus} hidden={editing && scanStatus !== 'scanning'}>
-            <strong>{status.title}</strong>
-            <p role="status">{status.detail}</p>
-            {!editing && (phone || !hasPhoto) && (
-              <div>
-                <Button variant={hasPhoto || hasHolds ? 'default' : 'primary'} onClick={() => imageInput.current?.click()}>
-                  {hasPhoto ? 'Choose another photo' : 'Choose photo'}
-                </Button>
-                <Button onClick={() => setLibraryOpen(true)}>Open climbs</Button>
-              </div>
-            )}
-          </div>
-          <div hidden={editing || !hasHolds}>
-            <BetaPanel
-              // A session without a plan has an empty stamp. Gaining one must not reset the panel.
-              key={`beta-${route.id}-${route.session?.stamp || 'new'}`}
-              route={route}
-              profile={climber}
-              sessionStamp={route.session?.stamp ?? ''}
-              initialPlan={(route.session?.plan as PlanResult | null) ?? null}
-              initialBetaIndex={route.session?.betaIndex ?? 0}
-              onEditClimber={() => setClimberOpen(true)}
-              onPlayback={onPlayback}
-              onPlanSaved={handlePlanSaved}
-              controlsSlot={phone ? playbackSlot : null}
-            />
-          </div>
-          <div hidden={!editing} data-testid="manual-editor">
-            <HoldInspector route={route} hold={selected} apply={apply} onSelect={setSelectedId} />
-            <DetectPanel
-              route={route}
-              revision={editor.revision}
-              onApply={applyDetected}
-              pickMode={pickMode}
-              onRequestPick={() => setPickMode(true)}
-              sampledColor={sampledColor}
-              onClearSample={() => setSampledColor(null)}
-            />
-            <HoldList route={route} selectedId={selected?.id ?? null} onSelect={setSelectedId} apply={apply} />
-            <RoutePanel route={route} selected={selected} apply={apply} />
-            <IssuesPanel issues={issues} onSelect={setSelectedId} />
-          </div>
-          </div>
-          {!phone && (
-            <div className="studio-controls">
-              <EditToggle {...toggle} />
-              {postButton}
+          <EditorCanvas
+            route={route}
+            selectedId={selected?.id ?? null}
+            onSelect={setSelectedId}
+            onTapHold={tapHold}
+            onTapPhoto={(point) => void tapPhoto(point)}
+            tool={tool}
+            onToolChange={setTool}
+            view={view}
+            onViewChange={setView}
+            apply={apply}
+            cancelEdit={editor.cancelEdit}
+            compact={phone}
+            // A hold added during a scan would make the scan discard its result.
+            readOnly={!inHolds || scanStatus === 'scanning'}
+            // With open feet, the other holds are part of the climb.
+            showOffRoute={inHolds || route.footRule === 'open'}
+            figure={figure}
+            active={active}
+            pickMode={pickMode}
+            onPickColor={(rgb) => {
+              setSampledColor(rgb)
+              setPickMode(false)
+              const ids = holdsOfColor(route.holds, rgb)
+              if (ids.length > 0) chooseColor(ids)
+              else setToast({ message: 'No holds of this color yet. Tap Detect again to look for them', tone: 'warn' })
+            }}
+            overlay={
+              playback.beta && playback.ctx && step === 'beta'
+                ? (t, image) => (
+                    <AvatarOverlay
+                      beta={playback.beta!}
+                      ctx={playback.ctx!}
+                      time={playback.time}
+                      transform={t}
+                      image={image}
+                      avatarColor={avatarColor}
+                    />
+                  )
+                : undefined
+            }
+          />
+          {!hasWall && <div className="studio-empty" aria-hidden="true" />}
+          {scanStatus === 'scanning' && <div className="studio-scan" data-testid="scan-veil" aria-hidden="true" />}
+          {status && (
+            <div className="studio-status" data-status={inHolds ? scanStatus : undefined}>
+              <strong>{status.title}</strong>
+              <p role="status">{status.detail}</p>
             </div>
           )}
-        </aside>
+          {lastTapped && (
+            <div className="studio-details">
+              <Button className="bg-stone-950/80! backdrop-blur-xl" aria-label={`Details for hold ${lastTapped.label}`} onClick={() => setSelectedId(lastTapped.id)}>
+                Hold {lastTapped.label} · Details
+              </Button>
+            </div>
+          )}
+
+          <div className="studio-alerts">
+            {phone && editor.draftStatus === 'failed' && (
+              <div className="border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">Autosave failed. Export from the ⋯ menu to keep your work.</div>
+            )}
+            {draftCheck === 'failed' && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 border-b border-amber-700 bg-amber-950 px-3 py-2 text-sm text-amber-100">
+                <span className="min-w-0 flex-1">
+                  Could not check Climbs for a newer copy of this climb, so changes are not saved there. Try again, or keep this version, which replaces
+                  any saved copy.
+                </span>
+                <Button onClick={editor.retryDraftCheck}>Try again</Button>
+                <Button onClick={editor.keepDraft}>Keep this version</Button>
+              </div>
+            )}
+            {[...saveFailures].map(([id, failure]) => (
+              <div
+                key={id}
+                role="alert"
+                className="flex flex-wrap items-center gap-2 border-b border-rose-700 bg-rose-950 px-3 py-2 text-sm text-rose-100"
+              >
+                <span className="min-w-0 flex-1">
+                  {id === route.id
+                    ? `Your latest changes are not saved in Climbs (${failure.message}). Use Export JSON to keep a copy.`
+                    : `Changes to “${failure.name}” are not saved in Climbs (${failure.message}). Try again, or open it to export a copy.`}
+                </span>
+                <Button onClick={retrySaves}>Try again</Button>
+                {id !== route.id && (
+                  <Button onClick={() => void openClimb(id).catch((e: Error) => setToast({ message: e.message, tone: 'error' }))}>Open climb</Button>
+                )}
+              </div>
+            ))}
+          </div>
+        </main>
       </div>
 
-      {phone && (
-        <div className="studio-controls">
-          <StepBar {...toggle} panelOpen={panelOpen} onTogglePanel={() => setPanelOpen(!panelOpen)} />
-          {postButton}
+      {/* Only the current step's controls show. Holds and Beta are hidden, not removed, so what was chosen or found in them is kept. */}
+      <div className="studio-dock">
+        <div className="studio-step" hidden={!inHolds}>
+          <HoldsStep
+            route={route}
+            revision={revision}
+            onApply={applyDetected}
+            onChooseColor={chooseColor}
+            pickMode={pickMode}
+            onRequestPick={() => {
+              setSelectedId(null)
+              setPickMode(true)
+            }}
+            sampledColor={sampledColor}
+            onClearSample={() => setSampledColor(null)}
+            onSheetOpen={() => {
+              setSelectedId(null)
+              setPickMode(false)
+              setTool('tap')
+              setMoreOpen(false)
+            }}
+            selected={selected}
+            onSelect={setSelectedId}
+            apply={apply}
+            tool={tool}
+            onToolChange={(next) => {
+              setPickMode(false)
+              if (next === 'outline') setSelectedId(null)
+              setTool(next)
+            }}
+            onChoosePhoto={choosePhoto}
+            onOpenClimbs={() => setLibraryOpen(true)}
+            sheetHidden={moreOpen}
+          />
         </div>
-      )}
+        {step === 'size' && (
+          <div className="studio-step">
+            <SizeStep route={route} climber={climber} disabled={!hasWall} apply={apply} onEditClimber={openClimber} onDone={() => goTo('beta')} />
+          </div>
+        )}
+        <div className="studio-step" hidden={step !== 'beta'}>
+          <BetaStep
+            route={route}
+            climber={climber}
+            visible={step === 'beta'}
+            sheetHidden={moreOpen}
+            onSheetOpen={() => setMoreOpen(false)}
+            onEditClimber={openClimber}
+            onPlayback={onPlayback}
+            onPlanSaved={handlePlanSaved}
+          />
+        </div>
+        {progress && (
+          <div className="studio-step">
+            <PostStep
+              route={route}
+              progress={progress}
+              apply={apply}
+              onPost={onPost && (() => onPost(routeForSave))}
+              sheetHidden={moreOpen}
+            />
+          </div>
+        )}
+        <MoreSheet
+          open={moreOpen}
+          onClose={() => setMoreOpen(false)}
+          actions={moreActions}
+          route={route}
+          selected={selected}
+          issues={issues}
+          apply={apply}
+          onSelectHold={showHold}
+        />
+        <StepTabs step={step} onStep={goTo} />
+      </div>
 
       {toast && (
         <div
@@ -987,11 +1169,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
                 variant="primary"
                 onClick={() => {
                   // Closes this dialog too, unless the current climb cannot be left yet.
-                  const fresh = createEmptyRoute({ image: pendingImage, name: baseName(pendingImage.name) })
-                  if (loadRoute(fresh, 'New route started from photo')) {
-                    scan(pendingImage, fresh.id)
-                    closeEditor()
-                  }
+                  const fresh = startedFromPhoto(createEmptyRoute({ image: pendingImage, name: baseName(pendingImage.name) }))
+                  if (loadRoute(fresh, 'New route started from photo')) scan(pendingImage, fresh.id)
                 }}
               >
                 New route from photo
@@ -1029,24 +1208,28 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
 
       {helpOpen && (
         <Modal title="Shortcuts & gestures" onClose={() => setHelpOpen(false)}>
-          <p>Tap Edit to use these. Pan, zoom and dropping a file always work.</p>
+          <p>In every step you can zoom, pan, undo and redo.</p>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-            <Shortcut k="A / O / V">Circle hold / outline hold / select</Shortcut>
-            <Shortcut k="Click">Add: place a circle. Outline: add a corner; Enter or click the first point to finish</Shortcut>
-            <Shortcut k="⌘C / ⌘V">Copy the selected hold and paste a duplicate of its shape and size</Shortcut>
-            <Shortcut k="Double-click">Select tool: add a hold</Shortcut>
-            <Shortcut k="Drag hold">Move it · drag the white handle to resize</Shortcut>
             <Shortcut k="Drag photo">Pan (or hold Space / middle mouse)</Shortcut>
-            <Shortcut k="Wheel / pinch">Zoom at cursor · 0 to fit</Shortcut>
-            <Shortcut k="Two fingers">Zoom and pan. A second finger cancels a hold you are adding or dragging</Shortcut>
-            <Shortcut k="S / F / R">Toggle start / finish / in-route</Shortcut>
-            <Shortcut k="Arrows">Nudge 1 px (Shift: 10 px)</Shortcut>
-            <Shortcut k="[ / ]">Shrink / grow selected hold</Shortcut>
-            <Shortcut k="Del">Delete selected hold</Shortcut>
+            <Shortcut k="Wheel / pinch">Zoom · 0 to fit</Shortcut>
             <Shortcut k="⌘Z / ⇧⌘Z">Undo / redo</Shortcut>
-            <Shortcut k="Esc">Deselect</Shortcut>
           </dl>
-          <p className="text-stone-500">Drop a photo or a .crux.json file anywhere to open it. Tap Done, then Find beta, to simulate a sequence.</p>
+          <p>In Holds:</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+            <Shortcut k="Tap a hold">Take it out of the route, or put it in</Shortcut>
+            <Shortcut k="Tap the photo">Add a missing hold to the route</Shortcut>
+            <Shortcut k="Long press">Open a hold’s details: start, finish, size, delete</Shortcut>
+            <Shortcut k="Drag open hold">Move it · drag the white handle to resize</Shortcut>
+            <Shortcut k="A / O">Add holds by tapping / outline a hold. Enter or the first point finishes an outline</Shortcut>
+            <Shortcut k="S / F / R">Toggle start / finish / in-route for the open hold</Shortcut>
+            <Shortcut k="Arrows">Nudge 1 px (Shift: 10 px)</Shortcut>
+            <Shortcut k="[ / ]">Shrink / grow</Shortcut>
+            <Shortcut k="⌘C / ⌘V">Copy the open hold and paste a duplicate of its shape and size</Shortcut>
+            <Shortcut k="Del">Delete the open hold</Shortcut>
+            <Shortcut k="Esc">Close the details</Shortcut>
+          </dl>
+          <p>In Size, drag the climber to move it, and pinch it or drag its handle to resize it.</p>
+          <p className="text-stone-500">Drop a photo or a .crux.json file anywhere to open it.</p>
         </Modal>
       )}
 
@@ -1066,12 +1249,30 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         />
       )}
 
+      {routesOpen && (
+        <RouteSwitcher
+          openId={route.id}
+          name={route.name}
+          onRename={(name) => apply((r) => setMeta(r, { name }), { coalesceKey: 'meta:name' })}
+          listRoutes={listRoutes}
+          onCreate={createRoute}
+          onSwitch={switchRoute}
+          onDuplicate={duplicateOpenRoute}
+          onDelete={deleteRoute}
+          onChoosePhoto={() => {
+            setRoutesOpen(false)
+            choosePhoto()
+          }}
+          onClose={() => setRoutesOpen(false)}
+        />
+      )}
+
       <LibraryModal
         open={libraryOpen}
         onClose={() => setLibraryOpen(false)}
         onOpenClimb={openClimb}
         onLoadSample={loadRoute}
-        onDelete={removeClimb}
+        onDelete={(id) => removeClimb(id)}
       />
     </div>
   )

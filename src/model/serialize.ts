@@ -6,19 +6,27 @@ import { validateRoute, type RouteIssue } from './route'
 export interface SerializeOptions {
   /** Embed the photo as a data URL (portable but large). Default true. */
   embedImage?: boolean
+  /**
+   * Keep what only means something on this device: the video, whose Blob does
+   * not travel with a file, and the studio progress. For drafts and the
+   * library. Default false, as for an exported file.
+   */
+  keepLocal?: boolean
   now?: string
 }
 
 export function serializeRoute(route: Route, opts: SerializeOptions = {}): string {
-  // Edits add the optional flags in any order. Write them in schema order, as
+  // Edits add the optional fields in any order. Write them in schema order, as
   // parsing returns them, so saving a reopened route gives the same text.
-  const { startEdited, finishEdited, session, ...rest } = route
+  const { startEdited, finishEdited, dismissed, video, studio, session, ...rest } = route
   const out: Route = {
     ...rest,
     updatedAt: opts.now ?? new Date().toISOString(),
     image: imageForSave(route.image, opts.embedImage !== false),
     startEdited,
     finishEdited,
+    dismissed,
+    ...(opts.keepLocal && { video, studio }),
     session,
   }
   return JSON.stringify(out, null, 2)
@@ -34,6 +42,9 @@ export type ParseResult =
  */
 const MIGRATIONS: Record<number, (raw: Record<string, unknown>) => Record<string, unknown>> = {
   1: (raw) => ({ ...raw, session: raw.session ?? null }),
+  // Version 3 only adds: the `climber` scale source and optional fields. A
+  // missing field means there is none, so an older climb is not taken for a draft.
+  2: (raw) => raw,
 }
 
 export function formatZodIssues(error: z.ZodError): string[] {

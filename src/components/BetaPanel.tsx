@@ -1,13 +1,13 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
-import type { ClimberProfile } from '../climber/profile'
+import { formatFeetInches, type ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
 import { planBeta, type PlanOptions } from '../planner/search'
 import { planStamp } from '../planner/stamp'
 import type { Beta, BetaStep, PlanResult } from '../planner/types'
 import type { Route } from '../model/schema'
 import { usePlayback } from '../state/usePlayback'
-import { Button, Section } from './form'
+import { BarButton, StepBar, StudioSheet } from '../studio/StudioSteps'
+import { Button } from './form'
 
 export interface BetaPlayback {
   beta: Beta | null
@@ -15,6 +15,7 @@ export interface BetaPlayback {
   ctx: ReturnType<typeof buildContext> | null
 }
 
+/** The Beta step's controls: find, play and step. The rest is in a sheet. */
 export function BetaPanel({
   route,
   profile,
@@ -24,10 +25,16 @@ export function BetaPanel({
   onEditClimber,
   onPlayback,
   onPlanSaved,
-  controlsSlot = null,
+  visible = true,
+  sheetHidden = false,
+  onSheetOpen,
 }: {
-  /** Where to show the playback controls instead of in the panel (phones: under the photo). */
-  controlsSlot?: HTMLElement | null
+  /** False while another step is open. Playback then waits. */
+  visible?: boolean
+  /** Something else is using the space over the photo. */
+  sheetHidden?: boolean
+  /** Called when the user opens the details. */
+  onSheetOpen?: () => void
   route: Route
   profile: ClimberProfile
   /** When the parent loads a saved climb, pass `route.session?.stamp` to restore plan state. */
@@ -42,6 +49,7 @@ export function BetaPanel({
   const [busy, setBusy] = useState(false)
   const [betaIndex, setBetaIndex] = useState(initialBetaIndex)
   const [speed, setSpeed] = useState(1)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [savedStamp, setSavedStamp] = useState(sessionStamp)
   const stamp = useMemo(() => planStamp(route, profile), [route, profile])
   const betas = result?.ok ? result.betas : result?.partial ? [result.partial] : []
@@ -63,49 +71,58 @@ export function BetaPanel({
     }, 20)
   }
 
-  return (
-    <Section
-      title="Beta"
-      right={
-        <button type="button" className="min-h-11 px-2 text-sm font-medium text-amber-400 hover:underline" onClick={onEditClimber}>
-          Edit climber
-        </button>
-      }
-    >
-      <Button variant="primary" className="min-h-12 w-full rounded-2xl! text-base! font-semibold!" disabled={busy} onClick={() => run()}>
-        {busy ? 'Working…' : 'Find beta'}
-      </Button>
-      {stale && (
-        <p className="rounded-2xl bg-orange-400/15 px-3.5 py-2.5 text-sm text-orange-200">
-          Route or climber changed — re-run to refresh. The climber is hidden until then.
-        </p>
-      )}
+  const hasHolds = route.holds.some((h) => h.inRoute)
+  const find = (
+    <BarButton primary={!result || stale} disabled={busy || !hasHolds} onClick={() => run()}>
+      {busy ? 'Working…' : 'Find beta'}
+    </BarButton>
+  )
 
-      {result && (
-        <BetaResult
-          key={`${beta?.id ?? 'none'}-${sessionStamp}`}
-          result={result}
-          betas={betas}
-          beta={beta}
-          betaIndex={betaIndex}
-          setBetaIndex={(i) => {
-            setBetaIndex(i)
-            if (result) onPlanSaved(result, i, savedStamp)
-          }}
-          speed={speed}
-          setSpeed={setSpeed}
-          stale={stale}
-          route={route}
-          profile={profile}
-          onPlayback={onPlayback}
-          controlsSlot={controlsSlot}
-        />
-      )}
-    </Section>
+  if (!result) {
+    return (
+      <>
+        {!hasHolds && !sheetHidden && (
+          <div className="studio-panel px-4 py-2.5 text-sm text-stone-300">There are no holds in the route yet. Tap some in the Holds step first.</div>
+        )}
+        <StepBar label="Beta controls">
+          {find}
+          <BarButton onClick={onEditClimber}>Climber · {formatFeetInches(profile.heightM)}</BarButton>
+        </StepBar>
+      </>
+    )
+  }
+  return (
+    <BetaResult
+      key={`${beta?.id ?? 'none'}-${sessionStamp}`}
+      find={find}
+      result={result}
+      betas={betas}
+      beta={beta}
+      betaIndex={betaIndex}
+      setBetaIndex={(i) => {
+        setBetaIndex(i)
+        onPlanSaved(result, i, savedStamp)
+      }}
+      speed={speed}
+      setSpeed={setSpeed}
+      detailsOpen={detailsOpen}
+      setDetailsOpen={(open) => {
+        setDetailsOpen(open)
+        if (open) onSheetOpen?.()
+      }}
+      stale={stale}
+      visible={visible}
+      sheetHidden={sheetHidden}
+      route={route}
+      profile={profile}
+      onEditClimber={onEditClimber}
+      onPlayback={onPlayback}
+    />
   )
 }
 
 function BetaResult({
+  find,
   result,
   betas,
   beta,
@@ -113,13 +130,22 @@ function BetaResult({
   setBetaIndex,
   speed,
   setSpeed,
+  detailsOpen,
+  setDetailsOpen,
   stale,
+  visible,
+  sheetHidden,
   route,
   profile,
+  onEditClimber,
   onPlayback,
-  controlsSlot,
 }: {
-  controlsSlot: HTMLElement | null
+  find: ReactNode
+  detailsOpen: boolean
+  setDetailsOpen: (open: boolean) => void
+  visible: boolean
+  sheetHidden: boolean
+  onEditClimber: () => void
   result: PlanResult
   betas: Beta[]
   beta: Beta | null
@@ -133,7 +159,14 @@ function BetaResult({
   profile: ClimberProfile
   onPlayback: (p: BetaPlayback) => void
 }) {
-  const playback = usePlayback(beta?.steps.length ?? 0, speed)
+  const count = beta?.steps.length ?? 0
+  // Without steps the clock stands still, and goes on from the same time later.
+  const playback = usePlayback(visible ? count : 0, speed)
+  const step = beta?.steps[playback.stepIndex]
+  const atStart = playback.time <= 0
+  const atEnd = playback.time >= count
+  const showDetails = detailsOpen && !sheetHidden
+  const warnings = result.warnings.length
   // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
   const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
 
@@ -144,8 +177,43 @@ function BetaResult({
   useEffect(() => () => onPlayback({ beta: null, time: 0, ctx: null }), [onPlayback])
 
   return (
-    <div className="space-y-4 text-sm text-stone-300">
-      {!result.ok && <p className="rounded-2xl bg-rose-500/15 px-3.5 py-2.5 font-medium text-rose-100">{result.reason}</p>}
+    <>
+    {/* What is playing now, in a strip that covers little of the photo. */}
+    <div role="group" aria-label="Beta player" hidden={sheetHidden || detailsOpen} className="studio-panel px-4 pt-2.5 pb-2 text-sm">
+      {stale && <p className="text-orange-200">Route or climber changed — re-run to refresh. The climber is hidden until then.</p>}
+      {!result.ok && <p className="font-medium text-rose-100">{result.reason}</p>}
+      {beta && (
+        <>
+          <p className="flex items-baseline gap-2" aria-live={playback.playing ? 'off' : 'polite'}>
+            {step && <span className="shrink-0 font-medium text-amber-400 tabular-nums">{stepName(step, count)}</span>}
+            <span className="min-w-0 truncate font-semibold text-white" data-testid="current-move" title={step?.title}>
+              {step?.title}
+            </span>
+          </p>
+          <input
+            type="range"
+            aria-label="Playback position"
+            aria-valuetext={step && `${stepName(step, count)}: ${step.title}`}
+            min={0}
+            max={count}
+            step={0.01}
+            value={playback.time}
+            onChange={(e) => {
+              playback.pause()
+              playback.setTime(Number(e.target.value))
+            }}
+            className="block h-11 w-full cursor-pointer accent-amber-500"
+          />
+        </>
+      )}
+      <p className="text-xs text-stone-400">
+        An estimate, not proof that a move is possible or safe.
+        {warnings > 0 && <span className="text-orange-200"> {warnings === 1 ? '1 warning' : `${warnings} warnings`} in Details.</span>}
+      </p>
+    </div>
+
+    <StudioSheet title="Beta details" hidden={!showDetails} onClose={() => setDetailsOpen(false)}>
+    <div className="space-y-4 px-4 text-sm text-stone-300">
       {result.warnings.length > 0 && (
         <ul aria-label="Warnings" className="space-y-1 rounded-2xl bg-orange-400/10 px-3.5 py-2.5 text-orange-200">
           {result.warnings.map((w) => (
@@ -170,123 +238,72 @@ function BetaResult({
       )}
       {beta && (
         <>
-          {controlsSlot ? (
-            createPortal(<Player beta={beta} playback={playback} speed={speed} setSpeed={setSpeed} />, controlsSlot)
-          ) : (
-            <div className="sticky top-2 z-10 rounded-3xl border border-white/10 bg-stone-950/85 p-2 shadow-lg shadow-black/30 backdrop-blur-xl">
-              <Player beta={beta} playback={playback} speed={speed} setSpeed={setSpeed} />
-            </div>
-          )}
           <BetaDetails beta={beta} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={atStart} onClick={playback.first}>
+              First
+            </Button>
+            <Button disabled={atEnd} onClick={playback.last}>
+              Last
+            </Button>
+            <select
+              className="h-11 rounded-full border-0 bg-white/10 px-3 text-sm font-semibold text-white"
+              value={speed}
+              onChange={(e) => setSpeed(Number(e.target.value))}
+              aria-label="Playback speed"
+            >
+              {[0.5, 1, 1.5, 2].map((s) => (
+                <option key={s} value={s}>
+                  {s}×
+                </option>
+              ))}
+            </select>
+          </div>
           <StepList steps={beta.steps} current={playback.stepIndex} onStep={playback.setStep} />
         </>
       )}
+      <Button variant="ghost" onClick={onEditClimber}>
+        Edit climber
+      </Button>
       <PlanDetails result={result} />
     </div>
+    </StudioSheet>
+
+    <StepBar label="Beta controls">
+      {find}
+      {beta && (
+        <>
+          <BarButton label="Previous" disabled={atStart} onClick={playback.prev}>
+            <Icon>
+              <path d="M17 5.5v13L7 12z" />
+            </Icon>
+          </BarButton>
+          <BarButton label={playback.playing ? 'Pause' : 'Play'} primary={!stale} onClick={playback.toggle}>
+            <Icon>{playback.playing ? <path d="M8 5.5v13M16 5.5v13" strokeWidth={4} /> : <path d="M8 5.5v13L18.5 12z" />}</Icon>
+          </BarButton>
+          <BarButton label="Next" disabled={atEnd} onClick={playback.next}>
+            <Icon>
+              <path d="M7 5.5v13L17 12z" />
+            </Icon>
+          </BarButton>
+        </>
+      )}
+      <BarButton expanded={showDetails} onClick={() => setDetailsOpen(!showDetails)}>
+        Details
+      </BarButton>
+    </StepBar>
+    </>
   )
 }
 
 const stepName = (step: BetaStep, count: number) => (step.index === 0 ? 'Start' : `Step ${step.index} of ${count - 1}`)
 
-function Player({
-  beta,
-  playback,
-  speed,
-  setSpeed,
-}: {
-  beta: Beta
-  playback: ReturnType<typeof usePlayback>
-  speed: number
-  setSpeed: (s: number) => void
-}) {
-  const count = beta.steps.length
-  const step = beta.steps[playback.stepIndex]
-  const atStart = playback.time <= 0
-  const atEnd = playback.time >= count
+/** Icon paths on a 24 × 24 grid. */
+function Icon({ children }: { children: ReactNode }) {
   return (
-    <div role="group" aria-label="Beta player">
-      <p className="flex items-baseline gap-2 text-sm" aria-live={playback.playing ? 'off' : 'polite'}>
-        {step && <span className="shrink-0 font-medium text-amber-400 tabular-nums">{stepName(step, count)}</span>}
-        <span className="min-w-0 truncate font-semibold text-white" data-testid="current-move" title={step?.title}>
-          {step?.title}
-        </span>
-      </p>
-      <input
-        type="range"
-        aria-label="Playback position"
-        aria-valuetext={step && `${stepName(step, count)}: ${step.title}`}
-        min={0}
-        max={count}
-        step={0.01}
-        value={playback.time}
-        onChange={(e) => {
-          playback.pause()
-          playback.setTime(Number(e.target.value))
-        }}
-        className="block h-11 w-full cursor-pointer accent-amber-500"
-      />
-      <div className="flex flex-wrap items-center justify-between gap-0.5">
-        <PlayerButton label="First" disabled={atStart} onClick={playback.first}>
-          <path d="M6 5v14M19 5.5v13L9 12z" />
-        </PlayerButton>
-        <PlayerButton label="Previous" disabled={atStart} onClick={playback.prev}>
-          <path d="M17 5.5v13L7 12z" />
-        </PlayerButton>
-        <PlayerButton label={playback.playing ? 'Pause' : 'Play'} primary onClick={playback.toggle}>
-          {playback.playing ? <path d="M8 5.5v13M16 5.5v13" strokeWidth={4} /> : <path d="M8 5.5v13L18.5 12z" />}
-        </PlayerButton>
-        <PlayerButton label="Next" disabled={atEnd} onClick={playback.next}>
-          <path d="M7 5.5v13L17 12z" />
-        </PlayerButton>
-        <PlayerButton label="Last" disabled={atEnd} onClick={playback.last}>
-          <path d="M18 5v14M5 5.5v13L15 12z" />
-        </PlayerButton>
-        <select
-          className="h-11 rounded-full border-0 bg-white/10 px-1.5 text-sm font-semibold text-white"
-          value={speed}
-          onChange={(e) => setSpeed(Number(e.target.value))}
-          aria-label="Playback speed"
-        >
-          {[0.5, 1, 1.5, 2].map((s) => (
-            <option key={s} value={s}>
-              {s}×
-            </option>
-          ))}
-        </select>
-      </div>
-    </div>
-  )
-}
-
-function PlayerButton({
-  label,
-  primary,
-  disabled,
-  onClick,
-  children,
-}: {
-  label: string
-  primary?: boolean
-  disabled?: boolean
-  onClick: () => void
-  /** Icon paths on a 24 × 24 grid. */
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      className={`grid h-11 shrink-0 place-items-center rounded-full disabled:opacity-35 ${
-        primary ? 'w-12 bg-amber-500 text-stone-950 hover:bg-amber-400' : 'w-9 text-white hover:bg-white/10 max-md:w-11'
-      }`}
-    >
-      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
-        {children}
-      </svg>
-    </button>
+    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">
+      {children}
+    </svg>
   )
 }
 
