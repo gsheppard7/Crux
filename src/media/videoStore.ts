@@ -53,12 +53,12 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 /** Run one request, and resolve when its transaction is complete. */
-async function run<T>(mode: IDBTransactionMode, use: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function run<T>(mode: IDBTransactionMode, start: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await openDb()
   try {
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction(STORE, mode)
-      const request = use(tx.objectStore(STORE))
+      const request = start(tx.objectStore(STORE))
       tx.oncomplete = () => resolve(request.result)
       tx.onabort = () => reject(tx.error)
     })
