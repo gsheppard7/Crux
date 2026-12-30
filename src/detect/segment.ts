@@ -76,7 +76,8 @@ function isImageData(source: HTMLImageElement | ImageBitmap | ImageData): source
     'data' in source &&
     'width' in source &&
     'height' in source &&
-    (source as ImageData).data instanceof Uint8ClampedArray &&
+    // Transferred pixels can belong to a different JavaScript realm.
+    Object.prototype.toString.call(source.data) === '[object Uint8ClampedArray]' &&
     !('close' in source) &&
     !('src' in source)
   )

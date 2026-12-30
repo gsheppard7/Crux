@@ -48,7 +48,7 @@ function readImageData(image: HTMLImageElement | ImageBitmap | ImageData): Image
     typeof image === 'object' &&
     image !== null &&
     'data' in image &&
-    (image as ImageData).data instanceof Uint8ClampedArray
+    Object.prototype.toString.call(image.data) === '[object Uint8ClampedArray]'
   ) {
     return image as ImageData
   }

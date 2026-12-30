@@ -42,6 +42,10 @@ Detection on 19 real photos with 1,688 labeled holds, copied from [tools/cv/READ
 - Mean time went from 39 to 204 ms per photo on the development Mac. **The goal of about 2 seconds on a phone is not measured.**
 - Not yet done, on an iPhone 16: detection speed, the worker under `crux://app`, camera, recording, blob video playback, gestures and app kill. See [docs/IOS.md](docs/IOS.md#physical-iphone-checks).
 
+### Repair 3 · REVIEW
+
+**Result** — In Node, transferred pixels and pixels from another JavaScript realm passed the original-size and half-size checks without a canvas. The flow test now waits for the draft thumbnail and all four progress labels together. The orchestrator's full check is pending.
+
 ## External blockers
 
 | ID | Needed from | What |

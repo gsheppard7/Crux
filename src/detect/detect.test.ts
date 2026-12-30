@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { matchesNamedColor, matchesSample, rgbToHex, rgbToHsv, rgbToLab, deltaE, type Rgb } from './color'
 import { detectHoldsFromImageData } from './detect'
-import { createImageData, detectFloorV, segmentHolds } from './segment'
+import { createImageData, detectFloorV, downscaleToImageData, segmentHolds } from './segment'
 
 function fillRect(data: ImageData, x0: number, y0: number, w: number, h: number, rgb: Rgb) {
   const { width, data: buf } = data
@@ -86,6 +86,15 @@ describe('color helpers', () => {
 })
 
 describe('segment + detect', () => {
+  it('resizes transferred pixels without a canvas', () => {
+    const image = createImageData(4, 2, { r: 236, g: 72, b: 153 })
+    const transferred = structuredClone(image, { transfer: [image.data.buffer] })
+    const { data, scale } = downscaleToImageData(transferred, 2)
+    expect(scale).toBe(0.5)
+    expect([data.width, data.height]).toEqual([2, 1])
+    expect(Array.from(data.data)).toEqual([236, 72, 153, 255, 236, 72, 153, 255])
+  })
+
   it('detects floorV from the dark mat band', () => {
     const { data, H, matH } = makeWallPhoto()
     const wallLab = rgbToLab({ r: 210, g: 195, b: 175 })

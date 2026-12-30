@@ -195,9 +195,12 @@ it('takes a climb from a photo to a two-page post, across two restarts', async (
 
   // The draft is on the user's profile while the studio stays open behind it.
   tab('Profile')
-  const row = await draft('wall')
-  await waitFor(() => expect(row.querySelector('img')).toHaveAttribute('src', PHOTO), LONG)
-  expect(progress(row)).toEqual(['Holds: done', 'Size: done', 'Beta: done', 'Video: not done'])
+  // An earlier autosave can already have the thumbnail while the beta is still being saved.
+  await waitFor(() => {
+    const row = screen.getByRole('button', { name: 'Open draft wall' })
+    expect(row.querySelector('img')).toHaveAttribute('src', PHOTO)
+    expect(progress(row)).toEqual(['Holds: done', 'Size: done', 'Beta: done', 'Video: not done'])
+  }, LONG)
   tab('Climb')
 
   // A second route on the same photo starts with every hold, without looking for them again.
