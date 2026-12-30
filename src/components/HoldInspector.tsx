@@ -7,11 +7,11 @@ import { holdGripSummary } from '../planner/grip'
 import { toPlannerHold } from '../planner/context'
 import type { CommitOptions } from '../state/useRouteEditor'
 import { HOLD_TYPE_LABELS, ROLE_COLORS, ROLE_LABELS } from '../ui/theme'
-import { Button, Field, NumberInput, Section, Segmented, TextInput, Toggle, inputClass } from './form'
+import { Button, Field, NumberInput, Segmented, TextInput, Toggle, inputClass } from './form'
 
 interface Props {
   route: Route
-  hold: Hold | undefined
+  hold: Hold
   apply: (fn: (r: Route) => Route, opts?: CommitOptions) => void
   onSelect: (id: string | null) => void
 }
@@ -27,17 +27,8 @@ const FACING_PRESETS = [
   { value: 315, label: '↖', title: 'Faces up-left' },
 ]
 
+/** Every detail of one hold. It is shown in a sheet, only while a hold is selected. */
 export function HoldInspector({ route, hold, apply, onSelect }: Props) {
-  if (!hold) {
-    return (
-      <Section title="Selected hold">
-        <p className="text-sm text-stone-400">
-          Select a hold on the photo or in the list. <Kbd>A</Kbd> adds a circle, <Kbd>O</Kbd> draws an outline. <Kbd>⌘C</Kbd> <Kbd>⌘V</Kbd> copies the selected hold’s shape and size.
-        </p>
-      </Section>
-    )
-  }
-
   const id = hold.id
   const role = holdRole(route, hold)
   const edit = (patch: Partial<Hold>, field: string) =>
@@ -51,28 +42,13 @@ export function HoldInspector({ route, hold, apply, onSelect }: Props) {
   const grip = hold.allowHand ? holdGripSummary(toPlannerHold(hold, route), climber, route.wall.angleDeg) : null
 
   return (
-    <Section
-      title="Selected hold"
-      right={
-        <span className="flex items-center gap-1.5 text-xs font-medium" style={{ color: ROLE_COLORS[role] }}>
+    <div className="space-y-4 px-4">
+      <p className="text-xs text-stone-400">
+        <span className="font-medium" style={{ color: ROLE_COLORS[role] }}>
           ● {ROLE_LABELS[role]}
-        </span>
-      }
-    >
-      <div className="grid grid-cols-[1fr_auto] items-end gap-2">
-        <Field label="Label">{(fid) => <TextInput id={fid} value={hold.label} maxLength={40} onChange={(label) => edit({ label }, 'label')} />}</Field>
-        <Button
-          variant="danger"
-          onClick={() => {
-            apply((r) => removeHold(r, id))
-            onSelect(null)
-          }}
-          title="Delete hold (Del)"
-        >
-          Delete
-        </Button>
-      </div>
-
+        </span>{' '}
+        · Drag the hold to move it, or its white handle to resize it.
+      </p>
       <div className="flex flex-wrap gap-1.5">
         <RoleButton active={isStart} color={ROLE_COLORS.start} onClick={() => apply((r) => toggleStart(r, id))} title="Toggle start (S)">
           Start
@@ -88,6 +64,20 @@ export function HoldInspector({ route, hold, apply, onSelect }: Props) {
         >
           In route
         </RoleButton>
+      </div>
+
+      <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+        <Field label="Label">{(fid) => <TextInput id={fid} value={hold.label} maxLength={40} onChange={(label) => edit({ label }, 'label')} />}</Field>
+        <Button
+          variant="danger"
+          onClick={() => {
+            apply((r) => removeHold(r, id))
+            onSelect(null)
+          }}
+          title="Delete hold (Del)"
+        >
+          Delete
+        </Button>
       </div>
 
       <div className="flex gap-4">
@@ -167,7 +157,7 @@ export function HoldInspector({ route, hold, apply, onSelect }: Props) {
 
       <Field
         label={`Size — ≈ ${diameterCm.toFixed(0)} cm across`}
-        hint={route.wall.scaleSource === 'default' ? 'Uncalibrated scale; calibrate under Wall & scale.' : undefined}
+        hint={route.wall.scaleSource === 'default' ? 'The wall scale is a guess until you set it in the Size step.' : undefined}
       >
         {(fid) => (
           <input
@@ -229,7 +219,7 @@ export function HoldInspector({ route, hold, apply, onSelect }: Props) {
           />
         )}
       </Field>
-    </Section>
+    </div>
   )
 }
 

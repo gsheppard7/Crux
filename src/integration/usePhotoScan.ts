@@ -55,13 +55,14 @@ export function usePhotoScan(route: Route, revision: number, commit: Commit) {
         const result = await runDetector(classicalDetector, pixels, {
           color: null,
           sensitivity: 0.55,
-          includeOtherColors: false,
+          // Kept off-route, so choosing another color later needs no new detection.
+          includeOtherColors: true,
           metersPerPixel,
           wallAngleDeg: angleDeg,
         })
         if (cancelled) return
         const best = result.routes.reduce((top, r, i) => (r.confidence > result.routes[top].confidence ? i : top), 0)
-        const found = result.routes.length > 0 ? detectionToHolds(result, best, false) : null
+        const found = result.routes.length > 0 ? detectionToHolds(result, best, true) : null
         if (!found?.holds.length) {
           finish('none')
           return

@@ -44,6 +44,13 @@ function photoRoute(id: string, dataUrl: string | null = PHOTO): Route {
 
 const angleInput = () => screen.getByLabelText<HTMLInputElement>('Wall angle degrees')
 const setAngle = (deg: number) => fireEvent.change(angleInput(), { target: { value: String(deg) } })
+const goTo = (step: 'Holds' | 'Size' | 'Beta' | 'Post') =>
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Studio steps' })).getByRole('button', { name: step }))
+/** Choose one of the actions behind More. */
+const chooseAction = (name: RegExp) => {
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  fireEvent.click(within(screen.getByRole('group', { name: 'More actions' })).getByRole('button', { name }))
+}
 
 function hideApp() {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
@@ -84,6 +91,7 @@ afterEach(() => {
 describe('saved beta and undo', () => {
   it('keeps the plan out of undo history and flags it when the route changes', async () => {
     render(<App initialRoute={shortRoute} />)
+    goTo('Beta')
     const angle = () => screen.getByLabelText<HTMLInputElement>('Wall angle degrees')
     fireEvent.change(angle(), { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: /Find beta/ }))
@@ -112,30 +120,30 @@ describe('phone flow', () => {
   it('plays the beta beside the photo, saves and reopens', async () => {
     stubMediaQueries(['max-width', 'coarse'])
     render(<App initialRoute={() => ({ ...photoRoute('phone-flow'), name: 'Phone climb' })} />)
-    const steps = within(screen.getByRole('navigation', { name: 'Studio controls' }))
+    goTo('Beta')
     fireEvent.click(screen.getByRole('button', { name: /Find beta/ }))
     expect(await screen.findByText(/Verdict/, undefined, { timeout: 5000 })).toBeInTheDocument()
 
-    // The controls are next to the photo, so hiding the panel leaves them and the climber visible.
-    fireEvent.click(steps.getByRole('button', { name: 'Hide panel' }))
-    const controls = within(screen.getByTestId('playback-slot'))
+    // The controls are next to the photo, so the climber stays visible without opening the details.
+    const controls = within(screen.getByRole('toolbar', { name: 'Beta controls' }))
     expect(controls.getByRole('button', { name: 'Play' })).toBeVisible()
     expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
     fireEvent.click(controls.getByRole('button', { name: 'Next' }))
-    const position = () => controls.getByRole<HTMLInputElement>('slider', { name: 'Playback position' })
+    const position = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Playback position' })
     expect(Number(position().value)).toBe(1)
-    fireEvent.click(controls.getByRole('button', { name: 'Last' }))
+    fireEvent.click(controls.getByRole('button', { name: 'Details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Last' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close Beta details' }))
     expect(position().value).toBe(position().max)
 
     // The climber does not cover the holds while editing them.
-    fireEvent.click(steps.getByRole('button', { name: /Edit/ }))
+    goTo('Holds')
     expect(screen.queryByTestId('avatar-overlay')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    chooseAction(/^Save now/)
     // jsdom never decodes images, so the save waits for the thumbnail to time out.
     expect(await screen.findByText(/Climb saved/, undefined, { timeout: 8000 })).toBeInTheDocument()
-    fireEvent.click(steps.getByRole('button', { name: 'Done' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Open climbs' }))
+    chooseAction(/^Open climbs/)
     const saved = await screen.findByRole('list', { name: 'Saved climbs' })
     const row = within(saved).getAllByRole('listitem').find((li) => li.textContent?.includes('Phone climb'))
     fireEvent.click(within(row!).getByRole('button', { name: 'Open' }))
@@ -465,7 +473,8 @@ describe('climbs without a photo or holds', () => {
     hideApp()
     await waitFor(async () => expect((await loadClimb(id)).holds).toHaveLength(1))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Holds' }))
     const list = within(screen.getByRole('list', { name: 'Hold list' }))
     fireEvent.click(list.getAllByRole('button', { name: /^(?!Toggle)/ })[0])
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
@@ -490,6 +499,7 @@ describe('climbs without a photo or holds', () => {
     await pause(150)
     expect(await listClimbs()).toEqual([])
 
+    goTo('Post')
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Planned' } })
     hideApp()
     await waitFor(async () => expect(await listClimbs()).toMatchObject([{ name: 'Planned', holdCount: 0 }]))

@@ -1,11 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { DetectionResult, RouteProposal } from '../contracts/detection'
 import type { Hold, Route } from '../model/schema'
 import { classicalDetector } from '../integration/classicalDetector'
 import { detectionToHolds } from '../integration/detectionToHolds'
 import { hexToRgb, matchesNamedColor, NAMED_COLORS, type NamedColorName, type Rgb } from '../integration/holdColor'
+import { holdsOfColor } from '../integration/holdTools'
 import { loadImageData, runDetector } from '../integration/runDetector'
-import { Button, Field, Section, Toggle } from './form'
+import { BarButton, StepBar, StudioSheet } from '../studio/StudioSteps'
+import { Button, Field, Toggle } from './form'
 
 /** The climb and photo a detection was made on. */
 export interface DetectionSource {
@@ -28,10 +30,18 @@ export interface DetectPanelProps {
   revision: number
   /** Called once a proposal is chosen. Parent merges holds / floorV into the route. */
   onApply: (holds: Hold[], floorV: number | null, replaceModelHolds: boolean, meta: DetectionMeta) => void
+  /** Holds of this color are already on the photo, so they become the route without a detection. */
+  onChooseColor: (holdIds: string[]) => void
   pickMode: boolean
   onRequestPick: () => void
   sampledColor: Rgb | null
   onClearSample: () => void
+  /** Something else, such as a hold's details, is using the space over the photo. */
+  sheetHidden?: boolean
+  /** Called when the user opens one of this panel's sheets, or starts a detection that will. */
+  onSheetOpen?: () => void
+  /** More buttons for the same row. */
+  children?: ReactNode
 }
 
 interface Run {
@@ -76,18 +86,28 @@ function describePath(result: DetectionResult, proposal: RouteProposal): string 
   return [start && `starts ${start}`, finish && `finishes ${finish}`].filter(Boolean).join(', ')
 }
 
+/** The Holds step's color choice and "Detect again", with their two sheets. */
 export function DetectPanel({
   route,
   revision,
   onApply,
+  onChooseColor,
   pickMode,
   onRequestPick,
   sampledColor,
   onClearSample,
+  sheetHidden = false,
+  onSheetOpen,
+  children,
 }: DetectPanelProps) {
-  const [named, setNamed] = useState<NamedColorName | null>(null)
+  const [colorOpen, setColorOpen] = useState(false)
+  const [namedFor, setNamedFor] = useState<{ routeId: string; name: NamedColorName } | null>(null)
+  /** Another route is usually another color, so the choice ends with the route. */
+  const named = namedFor?.routeId === route.id ? namedFor.name : null
   const [sensitivity, setSensitivity] = useState(0.55)
-  const [includeOther, setIncludeOther] = useState(false)
+  const [keepOthers, setKeepOthers] = useState<boolean | null>(null)
+  // With open feet, any hold on the photo can become a foothold in the beta, so there it stays the user's choice.
+  const includeOther = keepOthers ?? route.footRule === 'route-only'
   const [replaceModel, setReplaceModel] = useState(true)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const advancedId = useId()
@@ -113,6 +133,19 @@ export function DetectPanel({
   // Results for another photo or climb are never shown or applied.
   const run = lastRun && sameSource(lastRun.source, current) ? lastRun : null
 
+  function dismiss() {
+    setLastRun(null)
+    setError(null)
+  }
+
+  function chooseColor(name: NamedColorName) {
+    onClearSample()
+    setNamedFor({ routeId: route.id, name })
+    dismiss()
+    const ids = holdsOfColor(route.holds, name)
+    if (ids.length > 0) onChooseColor(ids)
+  }
+
   function choose(from: Run, index: number) {
     const { holds, startHoldIds, finishHoldIds } = detectionToHolds(from.result, index, from.includeOther)
     setLastRun({ ...from, chosen: index })
@@ -123,9 +156,9 @@ export function DetectPanel({
     const source = sourceOf(route, revision)
     if (!source.photo) return
     const { changes } = latest.current
+    setColorOpen(false)
     setBusy(true)
-    setError(null)
-    setLastRun(null)
+    dismiss()
     try {
       const image = await loadImageData(source.photo)
       const result = await runDetector(classicalDetector, image, {
@@ -136,7 +169,7 @@ export function DetectPanel({
         wallAngleDeg: route.wall.angleDeg,
       })
       if (latest.current.changes !== changes) {
-        setError('The photo, climb, holds or wall settings changed during detection, so the result was discarded. Run detection again.')
+        setError('The photo, climb, holds or wall settings changed during detection, so the result was discarded. Tap Detect again.')
         return
       }
       const next: Run = { source, result, includeOther, chosen: null }
@@ -150,80 +183,81 @@ export function DetectPanel({
   }
 
   const filtered = sampledColor !== null || named !== null
+  const chosenColor = NAMED_COLORS.find((c) => c.name === named)
+  const colorName = sampledColor ? 'from the photo' : (chosenColor?.label ?? 'Any color')
+  const target = sampledColor ?? named
+  const matching = target === null ? 0 : holdsOfColor(route.holds, target).length
 
   return (
-    <Section title="Detect again">
-      <Field label="Route color (optional)">
-        {() => (
-          <div className="space-y-2">
-            <div className="flex flex-wrap gap-1.5" role="listbox" aria-label="Named hold colors">
+    <>
+    <StudioSheet title="Route color" hidden={!colorOpen || sheetHidden} onClose={() => setColorOpen(false)}>
+      <div className="space-y-3 px-4">
+        <div className="flex flex-wrap gap-1.5" role="listbox" aria-label="Named hold colors">
+          <button
+            type="button"
+            role="option"
+            aria-selected={!filtered}
+            onClick={() => {
+              onClearSample()
+              setNamedFor(null)
+            }}
+            className={`h-11 rounded-full border-2 px-4 text-sm font-medium transition ${
+              filtered ? 'border-stone-700 hover:border-stone-500' : 'border-amber-400 ring-1 ring-amber-400/40'
+            }`}
+          >
+            Any color
+          </button>
+          {NAMED_COLORS.map((c) => {
+            const selected = !sampledColor && named === c.name
+            const count = holdsOfColor(route.holds, c.name).length
+            return (
               <button
+                key={c.name}
                 type="button"
                 role="option"
-                aria-selected={!filtered}
-                onClick={() => {
-                  onClearSample()
-                  setNamed(null)
-                }}
-                className={`h-11 rounded-full border-2 px-4 text-sm font-medium transition ${
-                  filtered ? 'border-stone-700 hover:border-stone-500' : 'border-amber-400 ring-1 ring-amber-400/40'
+                aria-selected={selected}
+                aria-label={c.label}
+                title={`${c.label}: ${countHolds(count)} on the photo`}
+                onClick={() => chooseColor(c.name)}
+                className={`relative h-11 w-11 rounded-full border-2 transition ${
+                  selected ? 'border-amber-400 ring-1 ring-amber-400/40' : 'border-stone-700 hover:border-stone-500'
                 }`}
+                style={{ backgroundColor: c.hex }}
               >
-                Any color
+                {count > 0 && (
+                  <span className="absolute -top-1 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-stone-950 px-1 text-[11px] font-bold text-white tabular-nums">
+                    {count}
+                  </span>
+                )}
               </button>
-              {NAMED_COLORS.map((c) => {
-                const selected = !sampledColor && named === c.name
-                return (
-                  <button
-                    key={c.name}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    aria-label={c.label}
-                    title={c.label}
-                    onClick={() => {
-                      onClearSample()
-                      setNamed(c.name)
-                    }}
-                    className={`h-11 w-11 rounded-full border-2 transition ${
-                      selected ? 'border-amber-400 ring-1 ring-amber-400/40' : 'border-stone-700 hover:border-stone-500'
-                    }`}
-                    style={{ backgroundColor: c.hex }}
-                  />
-                )
-              })}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant={pickMode ? 'primary' : 'default'}
-                onClick={onRequestPick}
-                title="Click the photo to sample a hold color"
-              >
-                {pickMode ? 'Click photo…' : 'Pick from photo'}
-              </Button>
-              {sampledColor && (
-                <>
-                  <span
-                    className="inline-block h-6 w-6 rounded border border-stone-600"
-                    style={{ backgroundColor: rgbCss(sampledColor) }}
-                    title="Sampled color"
-                  />
-                  <Button variant="ghost" onClick={onClearSample}>
-                    Clear sample
-                  </Button>
-                </>
-              )}
-            </div>
-            <p className="text-[11px] text-stone-500">
-              {sampledColor
-                ? 'Only looking for routes near the sampled color.'
-                : named
-                  ? `Only looking for ${named} routes.`
-                  : 'Looking for routes of every color.'}
-            </p>
-          </div>
-        )}
-      </Field>
+            )
+          })}
+        </div>
+        <p className="text-xs text-stone-400">
+          {target === null
+            ? 'Tap a color to make its holds the route. Detect again looks for every color.'
+            : matching > 0
+              ? `${countHolds(matching)} of this color on the photo. Detect again looks only for this color.`
+              : 'No holds of this color on the photo yet. Tap Detect again to look only for this color.'}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant={pickMode ? 'primary' : 'default'}
+            onClick={() => {
+              // The photo has to be in view to tap it.
+              setColorOpen(false)
+              onRequestPick()
+            }}
+            title="Tap the photo to sample a hold color"
+          >
+            {pickMode ? 'Tap the photo…' : 'Pick from photo'}
+          </Button>
+          {sampledColor && (
+            <Button variant="ghost" onClick={onClearSample}>
+              Clear sample
+            </Button>
+          )}
+        </div>
 
       <div className="rounded-3xl bg-white/5 px-4">
         <button
@@ -255,7 +289,7 @@ export function DetectPanel({
           </Field>
           <Toggle
             checked={includeOther}
-            onChange={setIncludeOther}
+            onChange={setKeepOthers}
             label="Include holds outside the route"
             title="Keep the other detected holds as off-route annotations"
           />
@@ -267,12 +301,11 @@ export function DetectPanel({
           />
         </div>
       </div>
+      </div>
+    </StudioSheet>
 
-      <Button variant="primary" disabled={!canRun} onClick={() => void detect()} className="w-full">
-        {busy ? 'Detecting…' : 'Run detection'}
-      </Button>
-
-      <div aria-live="polite" className="space-y-2">
+    <StudioSheet title="Detection result" hidden={(!run && !error) || colorOpen || sheetHidden} onClose={dismiss}>
+      <div aria-live="polite" className="space-y-2 px-4">
         {run && <RunSummary run={run} filtered={filtered} />}
         {run && run.chosen === null && run.result.routes.length > 0 && (
           <>
@@ -313,13 +346,41 @@ export function DetectPanel({
       </div>
 
       {run && run.result.warnings.length > 0 && (
-        <ul className="space-y-1 text-[11px] leading-snug text-amber-200/90">
+        <ul className="mt-2 space-y-1 px-4 text-[11px] leading-snug text-amber-200/90">
           {run.result.warnings.map((w) => (
             <li key={w}>⚠ {w}</li>
           ))}
         </ul>
       )}
-    </Section>
+    </StudioSheet>
+
+    <StepBar label="Holds controls">
+      <BarButton
+        label={`Route color: ${colorName}`}
+        expanded={colorOpen && !sheetHidden}
+        onClick={() => {
+          const show = !colorOpen || sheetHidden
+          setColorOpen(show)
+          if (show) onSheetOpen?.()
+        }}
+      >
+        {filtered && (
+          <span aria-hidden="true" className="studio-swatch" style={{ backgroundColor: sampledColor ? rgbCss(sampledColor) : chosenColor?.hex }} />
+        )}
+        Color
+      </BarButton>
+      <BarButton
+        disabled={!canRun}
+        onClick={() => {
+          onSheetOpen?.()
+          void detect()
+        }}
+      >
+        {busy ? 'Detecting…' : 'Detect again'}
+      </BarButton>
+      {children}
+    </StepBar>
+    </>
   )
 }
 

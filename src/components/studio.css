@@ -1,6 +1,8 @@
 /*
- * The climb studio: photo stage, inspector panel and the controls below them.
- * Colors come from the tokens in src/social/social.css, with fallbacks.
+ * The climb studio: a photo that keeps its place, with the current step's
+ * controls and the step buttons below it. The heights come from
+ * src/studio/layout.ts. Colors come from the tokens in src/social/social.css,
+ * with fallbacks.
  */
 .studio {
   position: relative;
@@ -14,6 +16,13 @@
   flex: none;
   background: linear-gradient(180deg, #ffffff0d, transparent), var(--ink, #090c11);
 }
+.studio-header {
+  display: flex;
+  height: calc(var(--studio-header) + env(safe-area-inset-top, 0px));
+  align-items: center;
+  gap: 2px;
+  padding: env(safe-area-inset-top, 0px) 8px 0;
+}
 .studio-body {
   display: flex;
   min-height: 0;
@@ -22,23 +31,95 @@
 }
 .studio-stage {
   position: relative;
-  display: flex;
   min-width: 0;
   min-height: 0;
   flex: 1;
-  flex-direction: column;
 }
 
-/* The panel sizes the scroller. Only .inspector scrolls, so the controls below it stay in reach. */
-.studio-panel {
-  display: flex;
-  width: 22.5rem;
-  min-height: 0;
-  flex: none;
-  flex-direction: column;
-  border-left: 1px solid var(--edge, #ffffff18);
-  background: linear-gradient(180deg, #ffffff0a, transparent 12rem), var(--surface, #151a22);
+/* Over the photo: what the scan found, and warnings that need an answer. */
+.studio-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 190px);
+  padding: 7px 13px;
+  border: 1px solid var(--edge, #ffffff18);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--ink, #090c11) 78%, transparent);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
 }
+.studio-status strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 760;
+}
+.studio-status[data-status='none'] strong,
+.studio-status[data-status='failed'] strong {
+  color: #ffc46b;
+}
+.studio-alerts {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+.studio-details {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+}
+
+/* Everything below the photo. Sheets grow up from it, over the photo. */
+.studio-dock {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  border-top: 1px solid var(--edge, #ffffff18);
+  background: var(--surface, #151a22);
+}
+.studio-panel {
+  position: absolute;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  min-height: 0;
+  max-height: var(--studio-sheet-max);
+  flex-direction: column;
+  border-top: 1px solid var(--edge, #ffffff18);
+  border-radius: 24px 24px 0 0;
+  background: color-mix(in srgb, var(--surface, #151a22) 94%, transparent);
+  box-shadow: 0 -12px 40px #0006;
+  -webkit-backdrop-filter: blur(24px);
+  backdrop-filter: blur(24px);
+}
+.studio-panel-head {
+  display: flex;
+  min-height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 0 18px;
+}
+.studio-panel-head h2 {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 720;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.studio-panel-head button {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--muted, #a4acb9);
+}
+/* The sheet sizes the scroller. Only .inspector scrolls, so the sheet's title stays in reach. */
 .inspector {
   min-height: 0;
   flex: 1 1 auto;
@@ -48,114 +129,39 @@
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y pinch-zoom;
   scroll-padding: 12px;
-  padding-bottom: 16px;
+  padding-bottom: 14px;
 }
-/* Lists inside the panel use its scroller instead of adding a second one. */
+/* Lists inside a sheet use its scroller instead of adding a second one. */
 .inspector :is(ol, ul) {
   max-height: none;
   overflow: visible;
 }
 
-.studio-phone .studio-body {
-  flex-direction: column;
-}
-.studio-phone .studio-panel {
-  width: auto;
-  max-height: 44%;
-  border-top: 1px solid var(--edge, #ffffff18);
-  border-left: 0;
-  border-radius: 26px 26px 0 0;
-  box-shadow: 0 -12px 40px #0006;
-}
-.studio-phone .studio-panel[data-mode='edit'] {
-  height: 50%;
-  max-height: 50%;
-}
-@media (orientation: landscape) {
-  .studio-phone .studio-body {
-    flex-direction: row;
-  }
-  .studio-phone .studio-panel,
-  .studio-phone .studio-panel[data-mode='edit'] {
-    width: 20rem;
-    height: auto;
-    max-height: none;
-    border-top: 0;
-    border-left: 1px solid var(--edge, #ffffff18);
-    border-radius: 22px 0 0 0;
-  }
-}
-
-/* The clean view: hold count, a short status and photo actions. */
-.review {
-  padding: 18px 18px 14px;
-}
-.review strong {
-  display: block;
-  color: #fff;
-  font-size: 24px;
-  font-weight: 780;
-  letter-spacing: -0.04em;
-  line-height: 1.15;
-}
-.review p {
-  margin: 5px 0 0;
-  color: var(--muted, #a4acb9);
-  font-size: 14px;
-  line-height: 1.45;
-}
-.review > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 14px;
-}
-.review > div:empty {
-  display: none;
-}
-.review button {
-  flex: auto;
-}
-.review[data-status='none'] strong,
-.review[data-status='failed'] strong {
-  color: #ffc46b;
-}
-
-.studio-playback {
-  flex: none;
-  padding: 6px 14px;
-  border-top: 1px solid var(--edge, #ffffff18);
-  background: var(--surface, #151a22);
-}
-.studio-playback:empty {
-  display: none;
-}
-
+/* The current step's own controls, in one row. */
 .studio-controls {
   display: flex;
+  height: var(--studio-controls);
   flex: none;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--edge, #ffffff18);
-  background: var(--surface, #151a22);
-}
-.studio-controls nav {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  gap: 8px;
+  gap: 6px;
+  padding: 0 10px;
 }
 .studio-controls button {
+  display: inline-flex;
   min-width: 44px;
-  min-height: 46px;
-  padding: 0 18px;
+  height: 44px;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 11px;
   border: 1px solid var(--edge, #ffffff18);
-  border-radius: 24px;
+  border-radius: 22px;
   background: #ffffff14;
   color: #fff;
   font-size: 15px;
   font-weight: 680;
+  white-space: nowrap;
 }
 .studio-controls button:hover:enabled {
   background: #ffffff22;
@@ -163,19 +169,112 @@
 .studio-controls button:disabled {
   opacity: 0.4;
 }
-.studio-controls .studio-mode {
-  flex: 1;
+.studio-controls button[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent, #c0fc57) 55%, transparent);
+  color: var(--accent, #c0fc57);
 }
-/* Leaving Edit, and opening it when the scan needs help, are the main actions then. */
-.studio-controls .studio-mode[data-strong='true'] {
+.studio-controls button[data-primary='true'] {
   border-color: transparent;
   background: var(--accent, #c0fc57);
   color: var(--ink, #090c11);
 }
-.studio-controls .studio-post {
+/* Post: the name takes the space that the grade and the button leave. */
+.studio-controls input {
+  width: 0;
+  min-width: 0;
+  height: 44px;
+  flex: 1 1 0;
+}
+.studio-controls input[aria-label='Grade'] {
+  flex: 0 0 5rem;
+}
+.studio-controls input ~ button {
+  flex: 0 0 auto;
+  padding: 0 20px;
+}
+.studio-swatch {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1.5px solid #fff9;
+  border-radius: 50%;
+}
+
+.studio-steps {
+  display: flex;
+  height: var(--studio-steps);
+  flex: none;
+  padding: 0 6px;
+}
+.studio-steps button {
+  display: flex;
+  min-width: 44px;
+  height: 100%;
   flex: 1;
-  border-color: color-mix(in srgb, var(--accent, #c0fc57) 55%, transparent);
-  color: var(--accent, #c0fc57);
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--muted, #a4acb9);
+  font-size: 14px;
+  font-weight: 640;
+}
+.studio-steps button span {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border-radius: 50%;
+  background: #ffffff17;
+  font-size: 12px;
+}
+.studio-steps button[aria-current='step'] {
+  color: #fff;
+}
+.studio-steps button[aria-current='step'] span {
+  background: var(--accent, #c0fc57);
+  color: var(--ink, #090c11);
+}
+
+/* With room to the side, the steps and the controls share one row. */
+@media (min-width: 48rem) {
+  .studio:not(.studio-phone) .studio-dock {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .studio:not(.studio-phone) .studio-step {
+    min-width: 24rem;
+  }
+  .studio:not(.studio-phone) .studio-steps {
+    width: 24rem;
+  }
+  .studio:not(.studio-phone) .studio-panel {
+    left: auto;
+    width: 25rem;
+    max-height: min(36rem, 62vh);
+    border-left: 1px solid var(--edge, #ffffff18);
+    border-radius: 24px 0 0 0;
+  }
+}
+@media (orientation: landscape) and (max-height: 31rem) {
+  .studio-phone .studio-dock {
+    display: flex;
+    flex-direction: row-reverse;
+    align-items: center;
+  }
+  .studio-phone .studio-step {
+    min-width: 0;
+    flex: 1 1 50%;
+  }
+  .studio-phone .studio-steps {
+    flex: 1 1 40%;
+  }
+  .studio-phone .studio-panel {
+    left: auto;
+    width: 22rem;
+    max-height: min(var(--studio-sheet-max), 46dvh);
+  }
 }
 
 /* Shown over the stage until there is a photo or a hold. */

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import App from './App'
 import type { DetectedHold, DetectionResult } from './contracts/detection'
 import { loadImageData, runDetector } from './integration/runDetector'
@@ -53,16 +53,23 @@ const climb = (): Route => ({
 })
 
 const EDITS: [string, () => void][] = [
-  ['the holds are cleared', () => void fireEvent.click(screen.getByRole('button', { name: 'Clear holds' }))],
+  [
+    'the holds are cleared',
+    () => {
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Clear holds' }))
+    },
+  ],
   ['the wall angle changes', () => void fireEvent.change(screen.getByLabelText('Wall angle degrees'), { target: { value: '20' } })],
 ]
 
-const openEdit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+const goTo = (step: string) =>
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Studio steps' })).getByRole('button', { name: step }))
 
-/** Click Run detection and let its promises settle. */
+/** Tap Detect again and let its promises settle. */
 const runDetection = () =>
   act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Run detection' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Detect again' }))
     await new Promise((resolve) => setTimeout(resolve, 0))
   })
 const holdCount = () => Number(/\((\d+)\)/.exec(screen.getByText(/^Holds \(\d+\)/).textContent ?? '')?.[1])
@@ -83,7 +90,6 @@ describe('editing the route while a detection is pending', () => {
     let finish: (r: DetectionResult) => void = () => {}
     vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))
     render(<App initialRoute={climb} />)
-    openEdit()
     await runDetection()
     edit()
     const before = holdCount()
@@ -95,7 +101,6 @@ describe('editing the route while a detection is pending', () => {
   it.each(EDITS)('withdraws the route choices when %s', async (_name, edit) => {
     vi.mocked(runDetector).mockResolvedValue(detection(2))
     render(<App initialRoute={climb} />)
-    openEdit()
     await runDetection()
     expect(proposals()).toBeInTheDocument()
     edit()
@@ -105,7 +110,6 @@ describe('editing the route while a detection is pending', () => {
   it('keeps the summary after applying a result, which itself changes holds and the floor', async () => {
     vi.mocked(runDetector).mockResolvedValue(detection(1))
     render(<App initialRoute={climb} />)
-    openEdit()
     await runDetection()
     expect(holdCount()).toBe(3)
     // The second run also replaces the holds found by the first.
@@ -146,10 +150,13 @@ describe.each<[string, string[] | null]>([
     vi.mocked(runDetector).mockResolvedValue(detection(1))
     render(<App initialRoute={emptyClimb} />)
     await choosePhoto()
-    expect(holdCount()).toBe(2)
+    // The holds of the other route are kept too, but outside this one.
+    expect(holdCount()).toBe(4)
     expect(screen.getByText('2 holds on route')).toBeVisible()
-    expect(screen.getByRole('button', { name: /Find beta/ })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeVisible()
+    expect(vi.mocked(runDetector).mock.calls[0][2]).toMatchObject({ color: null, includeOtherColors: true })
+    expect(screen.getByRole('radio', { name: 'Feet follow hands', hidden: true })).toHaveAttribute('aria-checked', 'true')
+    goTo('Beta')
+    expect(screen.getByRole('button', { name: /Find beta/ })).toBeEnabled()
     await settle()
     expect(runDetector).toHaveBeenCalledTimes(1)
   })
@@ -159,7 +166,7 @@ describe.each<[string, string[] | null]>([
     render(<App initialRoute={emptyClimb} />)
     fireEvent.drop(screen.getByRole('application', { name: 'Hold annotation canvas' }), { dataTransfer: { files: [jpeg('drop.jpg')] } })
     await settle()
-    expect(holdCount()).toBe(2)
+    expect(holdCount()).toBe(4)
     expect(runDetector).toHaveBeenCalledTimes(1)
   })
 
@@ -170,7 +177,7 @@ describe.each<[string, string[] | null]>([
     expect(runDetector).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'New route from photo' }))
     await settle()
-    expect(holdCount()).toBe(2)
+    expect(holdCount()).toBe(4)
     expect(runDetector).toHaveBeenCalledTimes(1)
   })
 
@@ -199,15 +206,14 @@ describe.each<[string, string[] | null]>([
   it.each<[string, () => void]>([
     ['No route found', () => vi.mocked(runDetector).mockResolvedValue(detection(0))],
     ['Scan failed', () => vi.mocked(runDetector).mockRejectedValue(new Error('broken'))],
-  ])('offers Edit after “%s”', async (title, prepare) => {
+  ])('offers another try after “%s”', async (title, prepare) => {
     prepare()
     render(<App initialRoute={emptyClimb} />)
     await choosePhoto()
     expect(screen.getByText(title)).toBeVisible()
     expect(holdCount()).toBe(0)
-    expect(screen.queryByRole('button', { name: 'Run detection' })).not.toBeInTheDocument()
-    openEdit()
-    expect(screen.getByRole('button', { name: 'Run detection' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Detect again' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Add holds by tapping' })).toBeEnabled()
   })
 
   it('does not scan again on undo or redo', async () => {
@@ -247,7 +253,6 @@ describe.each<[string, string[] | null]>([
     render(<App initialRoute={emptyClimb} />)
     await choosePhoto()
     expect(runDetector).toHaveBeenCalledTimes(1)
-    openEdit()
     const angle = () => screen.getByLabelText<HTMLInputElement>('Wall angle degrees').value
     const original = angle()
     fireEvent.change(screen.getByLabelText('Wall angle degrees'), { target: { value: '20' } })
@@ -260,7 +265,7 @@ describe.each<[string, string[] | null]>([
     await act(async () => finish(detection(1)))
     expect(shownPhoto()).toBe(photo('new.jpg').dataUrl)
     expect(holdCount()).toBe(0)
-    expect(screen.queryByText(/^Detected/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Found/)).not.toBeInTheDocument()
     expect(runDetector).toHaveBeenCalledTimes(1)
   })
 
@@ -269,11 +274,10 @@ describe.each<[string, string[] | null]>([
     vi.mocked(runDetector).mockReturnValue(new Promise((resolve) => (finish = resolve)))
     render(<App initialRoute={emptyClimb} />)
     await choosePhoto()
-    openEdit()
-    fireEvent.click(screen.getByRole('radio', { name: 'Vertical' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Vertical', hidden: true }))
     await settle()
     await act(async () => finish(detection(1)))
-    expect(holdCount()).toBe(2)
+    expect(holdCount()).toBe(4)
     expect(runDetector).toHaveBeenCalledTimes(1)
   })
 

@@ -70,6 +70,8 @@ function Harness({ current }: { current: Route }) {
 }
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+/** The details take the place of the player strip, with its slider, until they are closed. */
+const openDetails = () => click('Details')
 const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Playback position' })
 const position = () => Number(slider().value)
 
@@ -100,12 +102,14 @@ describe('beta player', () => {
     fireEvent.change(slider(), { target: { value: '1.5' } })
     expectClimberAt(1.5)
     expect(screen.getByTestId('current-move')).toHaveTextContent(beta.steps[1].title)
+    openDetails()
     click('Last')
-    expect(position()).toBe(beta.steps.length)
     expectClimberAt(beta.steps.length)
     click('Previous')
-    expect(position()).toBe(beta.steps.length - 1)
+    expectClimberAt(beta.steps.length - 1)
     click('First')
+    expectClimberAt(0)
+    click('Close Beta details')
     expect(position()).toBe(0)
   })
 
@@ -125,7 +129,9 @@ describe('beta player', () => {
       frame = null
     })
     render(<Harness current={route} />)
+    openDetails()
     fireEvent.change(screen.getByRole('combobox', { name: 'Playback speed' }), { target: { value: '2' } })
+    click('Close Beta details')
     click('Play')
     runFrame(0)
     runFrame(250)
@@ -145,14 +151,16 @@ describe('beta player', () => {
 
   it('jumps to a move from the list, which has no scroll area of its own', () => {
     render(<Harness current={route} />)
+    openDetails()
     const list = screen.getByRole('list', { name: 'Moves' })
     expect(list.className).not.toMatch(/overflow|max-h/)
     const moves = within(list).getAllByRole('button')
     expect(moves).toHaveLength(beta.steps.length)
     fireEvent.click(moves[1])
-    expect(position()).toBe(1)
     expect(moves[1]).toHaveAttribute('aria-current', 'step')
     expect(moves[0]).not.toHaveAttribute('aria-current')
+    click('Close Beta details')
+    expect(position()).toBe(1)
   })
 
   it('hides the climber and says so when the plan is outdated', () => {
@@ -164,8 +172,17 @@ describe('beta player', () => {
     expect(screen.getByText(/re-run/)).toBeInTheDocument()
   })
 
-  it('keeps warnings and estimates in view, and search figures out of it', () => {
+  it('always says that the beta is an estimate, and points to the warnings', () => {
     render(<Harness current={route} />)
+    const player = within(screen.getByRole('group', { name: 'Beta player' }))
+    expect(player.getByText(/not proof that a move is possible or safe/)).toBeVisible()
+    expect(player.getByText(/warnings? in Details/)).toBeVisible()
+    expect(screen.queryByRole('list', { name: 'Warnings' })).not.toBeInTheDocument()
+  })
+
+  it('has the warnings and estimates in the details, and search figures out of view', () => {
+    render(<Harness current={route} />)
+    openDetails()
     expect(within(screen.getByRole('list', { name: 'Warnings' })).getByText(/No floor line set/)).toBeVisible()
     for (const caveat of beta.caveats) expect(screen.getByText(caveat)).toBeVisible()
     expect(screen.getByText(/This beta is an estimate/)).toBeVisible()

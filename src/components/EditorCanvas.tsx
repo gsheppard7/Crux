@@ -14,6 +14,7 @@ import {
   viewTransform,
   wallFrame,
   zoomAt,
+  type Normalized,
   type Point,
   type Size,
   type ViewState,
@@ -26,21 +27,38 @@ import {
   MAX_HOLD_RADIUS,
   MIN_HOLD_RADIUS,
   moveHold,
-  removeHold,
   setWall,
   updateHold,
   type HoldRole,
 } from '../model/route'
+import type { BodyDims } from '../climber/profile'
 import type { CommitOptions } from '../state/useRouteEditor'
+import { ClimberFigure } from '../studio/ClimberFigure'
+import { isOnFigure, moveFigure, resizeFigure, type Figure } from '../studio/climberScale'
 import { GLASS, MARKER_CASING, ROLE_COLORS } from '../ui/theme'
 import { TOUCH_QUERY, useMediaQuery } from '../ui/useMediaQuery'
 
-export type Tool = 'select' | 'add' | 'outline'
+/** `tap` puts holds in and out of the route and adds missing ones. */
+export type Tool = 'tap' | 'outline'
+
+export interface CanvasFigure {
+  figure: Figure
+  dims: BodyDims
+  color: string
+  /** `session` names the gesture, so that all of it is one undo step. */
+  onChange: (next: Figure, change: 'move' | 'size', session: string) => void
+}
 
 interface Props {
   route: Route
+  /** The hold whose details are open. Only this one can be dragged and resized. */
   selectedId: string | null
+  /** A long press on a hold selects it. */
   onSelect: (id: string | null) => void
+  /** One tap on a hold. */
+  onTapHold: (id: string) => void
+  /** One tap on the photo where there is no hold. Never after a drag or a pinch. */
+  onTapPhoto: (point: Normalized) => void
   tool: Tool
   onToolChange: (tool: Tool) => void
   view: ViewState
@@ -48,10 +66,14 @@ interface Props {
   apply: (fn: (r: Route) => Route, opts?: CommitOptions) => void
   /** Drop the edit a cancelled gesture made, named by its `coalesceKey`. */
   cancelEdit: (key: string) => void
-  /** Phone layout: tools in a row above the photo instead of over it. */
+  /** Phone layout, without the legend and coordinates. */
   compact?: boolean
-  /** Pan and zoom only, so touches during playback cannot move holds. */
+  /** Holds cannot be changed. Pan, zoom and the climber figure still work. */
   readOnly?: boolean
+  /** Whether to draw the holds outside the route. */
+  showOffRoute?: boolean
+  /** A climber to move and resize on the photo. */
+  figure?: CanvasFigure
   /** False while the studio is hidden. Keys are then ignored, and an unfinished outline is kept. */
   active?: boolean
   /** Optional SVG overlay drawn above holds (e.g. avatar). */
@@ -62,17 +84,22 @@ interface Props {
 }
 
 type Gesture =
-  | { kind: 'move'; id: string; pointerId: number; start: Point; grab: Point; moved: boolean; session: string; prevSelected: string | null }
+  /** Acts when the finger lifts, so a second finger or a drag can still turn it into a pinch or pan. */
+  | { kind: 'press'; pointerId: number; start: Point; action: 'tap' | 'outline' | 'pick'; holdId: string | null }
+  /** Only the selected hold moves. Without a drag this is a tap on it. */
+  | { kind: 'move'; id: string; pointerId: number; start: Point; grab: Point; moved: boolean; session: string }
   /** `grab` is how far from the hold's edge the handle was grabbed, in px. */
   | { kind: 'resize'; id: string; pointerId: number; grab: number; session: string }
-  | { kind: 'pan'; pointerId: number; start: Point; startView: ViewState; moved: boolean; deselectOnClick: boolean }
-  | { kind: 'floor'; pointerId: number; session: string }
-  /** Touch only: acts when the finger lifts, so a second finger or a drag can still turn it into a pinch or pan. */
-  | { kind: 'tap'; pointerId: number; start: Point; action: 'outline' | 'pick' }
+  | { kind: 'pan'; pointerId: number; start: Point; startView: ViewState; moved: boolean }
+  /** Without a drag this is a tap on the photo. */
+  | { kind: 'floor'; pointerId: number; start: Point; moved: boolean; session: string }
+  | { kind: 'figure-move' | 'figure-resize'; pointerId: number; start: Point; startFigure: Figure; moved: boolean; session: string }
+  | { kind: 'figure-pinch'; ids: [number, number]; startFigure: Figure; startDist: number; session: string }
   | { kind: 'pinch'; ids: [number, number]; startView: ViewState; startMid: Point; startDist: number }
 
 type HoldHandler = (e: ReactPointerEvent, hold: Hold) => void
 
+export const LONG_PRESS_MS = 500
 const DRAG_THRESHOLD_PX = 3
 /** A finger wobbles more than a mouse. */
 const TOUCH_DRAG_THRESHOLD_PX = 8
@@ -130,6 +157,8 @@ export function EditorCanvas({
   route,
   selectedId,
   onSelect,
+  onTapHold,
+  onTapPhoto,
   tool: chosenTool,
   onToolChange,
   view,
@@ -138,12 +167,14 @@ export function EditorCanvas({
   cancelEdit,
   compact = false,
   readOnly = false,
+  showOffRoute = true,
+  figure,
   active = true,
   overlay,
   pickMode: pickRequested,
   onPickColor,
 }: Props) {
-  const tool = readOnly ? 'select' : chosenTool
+  const tool = readOnly ? 'tap' : chosenTool
   const pickMode = !!pickRequested && !readOnly
   const coarse = useMediaQuery(TOUCH_QUERY)
   const [containerRef, size] = useElementSize<HTMLDivElement>()
@@ -151,7 +182,8 @@ export function EditorCanvas({
   const gesture = useRef<Gesture | null>(null)
   /** Fingers currently on the canvas. */
   const touches = useRef(new Map<number, Point>())
-  const pressedHold = useRef(false)
+  const longPress = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(longPress.current), [])
   const [spaceDown, setSpaceDown] = useState(false)
   const [panning, setPanning] = useState(false)
   const [hover, setHover] = useState<Point | null>(null)
@@ -160,11 +192,12 @@ export function EditorCanvas({
   const t = viewTransform(size, image, view)
   /** The coordinates under the mouse, for editing on a desktop only. */
   const showReadout = !readOnly && !compact
+  const visibleHolds = showOffRoute ? route.holds : route.holds.filter((h) => h.inRoute || h.id === selectedId)
 
-  // Latest values for the native wheel listener.
-  const latest = useRef({ view, size, image, onViewChange })
+  // Latest values for the native wheel listener and the long press timer.
+  const latest = useRef({ view, size, image, onViewChange, readOnly, onSelect })
   useEffect(() => {
-    latest.current = { view, size, image, onViewChange }
+    latest.current = { view, size, image, onViewChange, readOnly, onSelect }
   })
 
   useEffect(() => {
@@ -249,7 +282,7 @@ export function EditorCanvas({
     apply((r) => addHold(r, hold))
     onSelect(hold.id)
     setDraft([])
-    onToolChange('select')
+    onToolChange('tap')
   }, [apply, draft, image.height, image.width, onSelect, onToolChange])
 
   const addOutlinePoint = useCallback(
@@ -285,26 +318,18 @@ export function EditorCanvas({
     return () => window.removeEventListener('keydown', onKey)
   }, [active, closeOutline, draft.length, tool])
 
-  const addAt = useCallback(
-    (p: Point, opts?: CommitOptions): string | null => {
-      const imgPt = screenToImage(t, p)
-      if (!isInsideImage(image, imgPt)) return null
-      const n = imageToNormalized(image, imgPt)
-      const hold = createHold({ ...n })
-      apply((r) => addHold(r, hold), opts)
-      onSelect(hold.id)
-      return hold.id
-    },
-    [apply, image, onSelect, t],
-  )
+  const tapPhoto = (p: Point) => {
+    const imgPt = screenToImage(t, p)
+    if (isInsideImage(image, imgPt)) onTapPhoto(imageToNormalized(image, imgPt))
+    else onSelect(null)
+  }
 
   /** Abandon the current gesture and take back anything it changed. */
   const cancelGesture = () => {
     const g = gesture.current
     gesture.current = null
     setPanning(false)
-    if (g?.kind === 'move' || g?.kind === 'resize' || g?.kind === 'floor') cancelEdit(g.session)
-    if (g?.kind === 'move') onSelect(g.prevSelected)
+    if (g && 'session' in g) cancelEdit(g.session)
   }
 
   /** Runs before any hold or handle sees the touch, so a second finger never starts an edit. */
@@ -315,23 +340,56 @@ export function EditorCanvas({
     touches.current.set(e.pointerId, localPoint(e))
     if (touches.current.size < 2) return
     e.stopPropagation()
-    if (gesture.current?.kind === 'pinch') return
+    const g = gesture.current
+    if (g?.kind === 'pinch' || g?.kind === 'figure-pinch') return
+    // Taken before the first finger's drag is undone, which only shows in the next render.
+    const pressedFigure = g?.kind === 'figure-move' || g?.kind === 'figure-resize' ? g.startFigure : null
     cancelGesture()
     const [a, b] = [...touches.current].slice(-2)
-    gesture.current = { kind: 'pinch', ids: [a[0], b[0]], startView: view, startMid: midpoint(a[1], b[1]), startDist: Math.max(1, distance(a[1], b[1])) }
+    const ids: [number, number] = [a[0], b[0]]
+    const startMid = midpoint(a[1], b[1])
+    const startDist = Math.max(1, distance(a[1], b[1]))
     capture(e)
+    if (figure && (pressedFigure || isOnFigure(figure.figure, image, t, startMid, TOUCH_RADIUS_PX))) {
+      const startFigure = pressedFigure ?? figure.figure
+      gesture.current = { kind: 'figure-pinch', ids, startFigure, startDist, session: `figure:${++sessionCounter}` }
+    } else {
+      gesture.current = { kind: 'pinch', ids, startView: view, startMid, startDist }
+    }
   }
 
-  const startTap = (e: ReactPointerEvent, action: 'outline' | 'pick') => {
-    gesture.current = { kind: 'tap', pointerId: e.pointerId, start: localPoint(e), action }
+  const startPress = (e: ReactPointerEvent, action: 'tap' | 'outline' | 'pick', holdId: string | null = null) => {
+    const press: Gesture = { kind: 'press', pointerId: e.pointerId, start: localPoint(e), action, holdId }
+    gesture.current = press
+    capture(e)
+    window.clearTimeout(longPress.current)
+    if (!holdId) return
+    longPress.current = window.setTimeout(() => {
+      // Any drag, second finger or release has replaced this gesture by now.
+      if (gesture.current !== press) return
+      gesture.current = null
+      if (!latest.current.readOnly) latest.current.onSelect(holdId)
+    }, LONG_PRESS_MS)
+  }
+
+  const startFigureGesture = (e: ReactPointerEvent, kind: 'figure-move' | 'figure-resize') => {
+    if (!figure || e.button !== 0 || spaceDown) return
+    e.stopPropagation()
+    gesture.current = {
+      kind,
+      pointerId: e.pointerId,
+      start: localPoint(e),
+      startFigure: figure.figure,
+      moved: false,
+      session: `figure:${++sessionCounter}`,
+    }
     capture(e)
   }
 
   const onHoldPointerDown = (e: ReactPointerEvent, pressed: Hold) => {
     if (e.button !== 0 || spaceDown || readOnly) return
     if (isTouch(e) && (tool === 'outline' || pickMode)) return // The background handles taps.
-    pressedHold.current = true
-    const hold = (isTouch(e) && nearestHold(route.holds, t, image, localPoint(e))) || pressed
+    const hold = (isTouch(e) && nearestHold(visibleHolds, t, image, localPoint(e))) || pressed
     if (tool === 'outline') {
       e.stopPropagation()
       addOutlinePoint(localPoint(e))
@@ -343,7 +401,10 @@ export function EditorCanvas({
       return
     }
     e.stopPropagation()
-    onSelect(hold.id)
+    if (hold.id !== selectedId) {
+      startPress(e, 'tap', hold.id)
+      return
+    }
     const p = localPoint(e)
     const imgPt = screenToImage(t, p)
     const center = normalizedToImage(image, hold)
@@ -355,7 +416,6 @@ export function EditorCanvas({
       grab: { x: imgPt.x - center.x, y: imgPt.y - center.y },
       moved: false,
       session: `move:${hold.id}:${++sessionCounter}`,
-      prevSelected: selectedId,
     }
     capture(e)
   }
@@ -363,17 +423,15 @@ export function EditorCanvas({
   const onHandlePointerDown = (e: ReactPointerEvent, hold: Hold) => {
     if (e.button !== 0) return
     e.stopPropagation()
-    pressedHold.current = true
     const grab = distance(localPoint(e), normalizedToScreen(t, image, hold)) - radiusToScreen(t, image, hold.radius)
     gesture.current = { kind: 'resize', id: hold.id, pointerId: e.pointerId, grab, session: `resize:${hold.id}:${++sessionCounter}` }
     capture(e)
   }
 
   const onBackgroundPointerDown = (e: ReactPointerEvent) => {
-    pressedHold.current = false
     const p = localPoint(e)
     if (isTouch(e) && (pickMode || tool === 'outline')) {
-      startTap(e, pickMode ? 'pick' : 'outline')
+      startPress(e, pickMode ? 'pick' : 'outline')
       return
     }
     if (pickMode && e.button === 0 && !spaceDown) {
@@ -384,31 +442,13 @@ export function EditorCanvas({
       addOutlinePoint(p)
       return
     }
-    const wantsPan = e.button === 1 || spaceDown || (e.button === 0 && tool === 'select')
-    if (e.button === 0 && tool === 'add' && !spaceDown) {
-      // Add + the drag that follows share one undo step.
-      const session = `add:${++sessionCounter}`
-      const id = addAt(p, { coalesceKey: session, sticky: true })
-      if (id) {
-        const imgPt = screenToImage(t, p)
-        const center = normalizedToImage(image, imageToNormalized(image, imgPt))
-        gesture.current = {
-          kind: 'move',
-          id,
-          pointerId: e.pointerId,
-          start: p,
-          grab: { x: imgPt.x - center.x, y: imgPt.y - center.y },
-          moved: false,
-          session,
-          prevSelected: selectedId,
-        }
-        capture(e)
-      }
+    if (e.button === 0 && !spaceDown && !readOnly) {
+      startPress(e, 'tap')
       return
     }
-    if (wantsPan) {
+    if (e.button === 0 || e.button === 1 || spaceDown) {
       e.preventDefault()
-      gesture.current = { kind: 'pan', pointerId: e.pointerId, start: p, startView: view, moved: false, deselectOnClick: e.button === 0 && !spaceDown }
+      gesture.current = { kind: 'pan', pointerId: e.pointerId, start: p, startView: view, moved: false }
       setPanning(true)
       capture(e)
     }
@@ -431,12 +471,27 @@ export function EditorCanvas({
       onViewChange(panBy(zoomed, size, image, mid.x - g.startMid.x, mid.y - g.startMid.y))
       return
     }
+    if (g.kind === 'figure-pinch') {
+      const a = touches.current.get(g.ids[0])
+      const b = touches.current.get(g.ids[1])
+      if (!a || !b || !g.ids.includes(e.pointerId)) return
+      figure?.onChange(resizeFigure(g.startFigure, image, (g.startFigure.heightPx * distance(a, b)) / g.startDist), 'size', g.session)
+      return
+    }
     if (g.pointerId !== e.pointerId) return
+    if (g.kind === 'figure-move' || g.kind === 'figure-resize') {
+      if (!figure || (!g.moved && distance(p, g.start) < threshold)) return
+      g.moved = true
+      const by = { x: (p.x - g.start.x) / t.scale, y: (p.y - g.start.y) / t.scale }
+      if (g.kind === 'figure-move') figure.onChange(moveFigure(g.startFigure, image, by), 'move', g.session)
+      else figure.onChange(resizeFigure(g.startFigure, image, g.startFigure.heightPx - by.y), 'size', g.session)
+      return
+    }
     // The canvas can turn read-only while a finger is still down.
     if (readOnly && g.kind !== 'pan') return
-    if (g.kind === 'tap') {
+    if (g.kind === 'press') {
       if (distance(p, g.start) < threshold) return
-      gesture.current = { kind: 'pan', pointerId: e.pointerId, start: g.start, startView: view, moved: true, deselectOnClick: false }
+      gesture.current = { kind: 'pan', pointerId: e.pointerId, start: g.start, startView: view, moved: true }
       setPanning(true)
       onViewChange(panBy(view, size, image, p.x - g.start.x, p.y - g.start.y))
     } else if (g.kind === 'pan') {
@@ -456,6 +511,8 @@ export function EditorCanvas({
       const radius = clamp(screenRadiusToNormalized(t, image, distance(p, c) - g.grab), MIN_HOLD_RADIUS, MAX_HOLD_RADIUS)
       apply((r) => updateHold(r, g.id, { radius }), { coalesceKey: g.session, sticky: true })
     } else if (g.kind === 'floor') {
+      if (!g.moved && distance(p, g.start) < threshold) return
+      g.moved = true
       const ip = screenToImage(t, p)
       const n = imageToNormalized(image, ip)
       apply((r) => setWall(r, { floorV: clamp(n.v, 0.05, 0.98) }), { coalesceKey: g.session, sticky: true })
@@ -466,7 +523,7 @@ export function EditorCanvas({
     touches.current.delete(e.pointerId)
     const g = gesture.current
     if (!g) return
-    if (g.kind === 'pinch') {
+    if ('ids' in g) {
       // The finger still down does nothing until it lifts or another joins it.
       if (g.ids.includes(e.pointerId)) gesture.current = null
       return
@@ -474,10 +531,16 @@ export function EditorCanvas({
     if (g.pointerId !== e.pointerId) return
     gesture.current = null
     setPanning(false)
-    if (g.kind === 'pan' && !g.moved && g.deselectOnClick) onSelect(null)
-    if (g.kind === 'tap') {
+    if (readOnly) return
+    if (g.kind === 'press') {
       if (g.action === 'pick') void sampleColorAt(g.start)
-      else addOutlinePoint(g.start)
+      else if (g.action === 'outline') addOutlinePoint(g.start)
+      else if (g.holdId) onTapHold(g.holdId)
+      else tapPhoto(g.start)
+    } else if (g.kind === 'move' && !g.moved) {
+      onTapHold(g.id)
+    } else if (g.kind === 'floor' && !g.moved) {
+      tapPhoto(g.start)
     }
   }
 
@@ -486,13 +549,7 @@ export function EditorCanvas({
     touches.current.delete(e.pointerId)
     const g = gesture.current
     if (!g) return
-    if (g.kind === 'pinch' ? g.ids.includes(e.pointerId) : g.pointerId === e.pointerId) cancelGesture()
-  }
-
-  const onDoubleClick = (e: React.MouseEvent) => {
-    // Pointer capture can retarget the click to the canvas, so also check what was pressed.
-    if (readOnly || pickMode || pressedHold.current) return
-    if (tool === 'select' && e.target === svgRef.current) addAt(localPoint(e))
+    if ('ids' in g ? g.ids.includes(e.pointerId) : g.pointerId === e.pointerId) cancelGesture()
   }
 
   const zoomBy = (factor: number) =>
@@ -500,7 +557,7 @@ export function EditorCanvas({
 
   const imgW = image.width * t.scale
   const imgH = image.height * t.scale
-  const cursor = panning ? 'grabbing' : spaceDown ? 'grab' : tool === 'add' ? 'crosshair' : 'default'
+  const cursor = panning ? 'grabbing' : spaceDown || readOnly ? 'grab' : 'crosshair'
 
   const frame = wallFrame(image, route.wall)
   const hoverInfo = (() => {
@@ -541,24 +598,10 @@ export function EditorCanvas({
   const pressHandle = useCallback<HoldHandler>((e, hold) => holdHandlers.current?.pressHandle(e, hold), [])
 
   // Draw the selected hold last so it sits on top.
-  const ordered = [...route.holds].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
-  // With an adding tool, keep hold targets tight so a new hold can go next to an old one.
-  const minHitRadius = coarse && tool === 'select' ? TOUCH_RADIUS_PX : 10
-  const selectedHold = route.holds.find((h) => h.id === selectedId)
+  const ordered = [...visibleHolds].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
+  // While outlining, keep hold targets tight so a new hold can go next to an old one.
+  const minHitRadius = coarse && tool === 'tap' ? TOUCH_RADIUS_PX : 10
 
-  const toolButtons = (
-    <>
-      <ToolButton active={tool === 'select'} onClick={() => onToolChange('select')} title="Select / move (V). Drag background to pan; double-click to add.">
-        Select
-      </ToolButton>
-      <ToolButton active={tool === 'add'} onClick={() => onToolChange('add')} title="Add holds (A). Click to place a circle, drag to adjust.">
-        + Circle
-      </ToolButton>
-      <ToolButton active={tool === 'outline'} onClick={() => onToolChange('outline')} title="Outline a hold (O). Click corners, then Enter or click the first point.">
-        Outline
-      </ToolButton>
-    </>
-  )
   const zoomButtons = (
     <>
       <ToolButton onClick={() => zoomBy(1 / 1.25)} title="Zoom out" label="Zoom out">
@@ -592,28 +635,16 @@ export function EditorCanvas({
       <ToolButton disabled={draft.length < 3} onClick={closeOutline} title="Finish the outline (Enter). Needs 3 points.">
         Finish
       </ToolButton>
-      <ToolButton onClick={() => onToolChange('select')} title="Discard this outline">
+      <ToolButton onClick={() => onToolChange('tap')} title="Discard this outline">
         Cancel
       </ToolButton>
     </div>
   )
 
   return (
-    <div className="flex h-full w-full flex-col">
-    {compact && !readOnly && (
-      <div
-        role="toolbar"
-        aria-label="Photo tools"
-        className="flex shrink-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain border-b border-white/10 bg-stone-950/80 px-2 py-1 backdrop-blur-xl"
-      >
-        {toolButtons}
-        <span className="flex-1" />
-        {zoomButtons}
-      </div>
-    )}
     <div
       ref={containerRef}
-      className="relative min-h-0 w-full flex-1 overflow-hidden bg-stone-900 select-none"
+      className="relative h-full w-full overflow-hidden bg-stone-900 select-none [-webkit-touch-callout:none]"
       data-testid="editor-canvas"
     >
       {image.dataUrl ? (
@@ -642,8 +673,8 @@ export function EditorCanvas({
             </svg>
             <p className="text-lg font-semibold text-white">{image.name ? 'Photo not embedded' : 'No wall photo yet'}</p>
             <p className="mt-1 max-w-64 text-sm text-stone-400">
-              {readOnly ? 'Tap Choose photo to add one' : compact ? 'Tap Done, then Choose photo' : 'Attach one from the toolbar'}
-</p>
+              {readOnly ? 'Open Holds, then tap Choose photo' : 'Tap Choose photo to add one'}
+            </p>
           </div>
         </>
       )}
@@ -658,7 +689,6 @@ export function EditorCanvas({
         onPointerUp={endGesture}
         onPointerCancel={onPointerCancel}
         onPointerLeave={() => setHover(null)}
-        onDoubleClick={onDoubleClick}
         onContextMenu={(e) => e.preventDefault()}
         role="application"
         aria-label="Hold annotation canvas"
@@ -670,10 +700,10 @@ export function EditorCanvas({
             floorV={route.wall.floorV}
             imgW={imgW}
             imgH={imgH}
-            disabled={!!spaceDown || !!pickMode || readOnly}
-            wideTarget={coarse && tool === 'select' && !readOnly}
-            onDragStart={(pointerId, session) => {
-              gesture.current = { kind: 'floor', pointerId, session }
+            disabled={spaceDown || pickMode || readOnly || tool === 'outline'}
+            wideTarget={coarse && tool === 'tap' && !readOnly}
+            onDragStart={(e, session) => {
+              gesture.current = { kind: 'floor', pointerId: e.pointerId, start: localPoint(e), moved: false, session }
             }}
             capture={capture}
           />
@@ -691,9 +721,7 @@ export function EditorCanvas({
             canvasWidth={size.width}
             coarse={coarse}
             minHitRadius={minHitRadius}
-            movable={!spaceDown && !readOnly}
-            resizable={!readOnly && tool !== 'outline' && !pickMode}
-            readOnly={readOnly}
+            editable={!readOnly && !spaceDown && tool !== 'outline' && !pickMode}
             onPress={pressHold}
             onPressHandle={pressHandle}
           />
@@ -719,56 +747,42 @@ export function EditorCanvas({
           </g>
         )}
         {overlay?.(t, image)}
+        {figure && (
+          <ClimberFigure
+            figure={figure.figure}
+            dims={figure.dims}
+            color={figure.color}
+            image={image}
+            transform={t}
+            onPress={(e) => startFigureGesture(e, 'figure-move')}
+            onPressHandle={(e) => startFigureGesture(e, 'figure-resize')}
+          />
+        )}
       </svg>
 
       {/* Laid out with grid: src/social/social.css hides flex layers that sit directly in the canvas. */}
-      {(readOnly || !compact) && (
-        <div className="pointer-events-none absolute top-3 right-3 grid justify-items-end gap-2">
-          <div role="group" aria-label="Zoom" className={`${GLASS} pointer-events-auto flex items-center p-0.5`}>
-            {zoomButtons}
+      <div className="pointer-events-none absolute top-3 right-3 grid justify-items-end gap-2">
+        <div role="group" aria-label="Zoom" className={`${GLASS} pointer-events-auto flex items-center p-0.5`}>
+          {zoomButtons}
+        </div>
+        {hoverInfo && (
+          <div data-testid="coordinates" className={`${GLASS} px-3 py-1.5 font-mono text-xs tabular-nums`}>
+            u {hoverInfo.n.u.toFixed(3)} v {hoverInfo.n.v.toFixed(3)} · x {hoverInfo.w.x.toFixed(2)} m y {hoverInfo.w.y.toFixed(2)} m
           </div>
-          {hoverInfo && (
-            <div data-testid="coordinates" className={`${GLASS} px-3 py-1.5 font-mono text-xs tabular-nums`}>
-              u {hoverInfo.n.u.toFixed(3)} v {hoverInfo.n.v.toFixed(3)} · x {hoverInfo.w.x.toFixed(2)} m y {hoverInfo.w.y.toFixed(2)} m
-            </div>
-          )}
+        )}
+      </div>
+      {!compact && !readOnly && !outlineBar && (
+        <div data-testid="hold-legend" className="pointer-events-none absolute bottom-3 left-3">
+          <div className={`${GLASS} flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-xs`}>
+            <Legend color={ROLE_COLORS.start} label="Start" />
+            <Legend color={ROLE_COLORS.finish} label="Finish" />
+            <Legend color={ROLE_COLORS.route} label="Route" />
+            <Legend color={ROLE_COLORS['off-route']} label="Off route" dashed />
+            <span className="text-stone-400">dotted = feet only · tick = facing</span>
+          </div>
         </div>
       )}
-      {!compact && !readOnly && (
-        <>
-          <div className="pointer-events-none absolute top-3 left-3 grid justify-items-start gap-2">
-            <div role="toolbar" aria-label="Photo tools" className={`${GLASS} pointer-events-auto flex gap-0.5 p-0.5`}>
-              {toolButtons}
-            </div>
-            {outlineBar}
-          </div>
-          <div data-testid="hold-legend" className="pointer-events-none absolute bottom-3 left-3">
-            <div className={`${GLASS} flex flex-wrap gap-x-3 gap-y-1 px-3 py-2 text-xs`}>
-              <Legend color={ROLE_COLORS.start} label="Start" />
-              <Legend color={ROLE_COLORS.finish} label="Finish" />
-              <Legend color={ROLE_COLORS.route} label="Route" />
-              <Legend color={ROLE_COLORS['off-route']} label="Off route" dashed />
-              <span className="text-stone-400">dotted = feet only · tick = facing</span>
-            </div>
-          </div>
-        </>
-      )}
-
-      {compact && outlineBar && <div className="pointer-events-none absolute inset-x-2 bottom-2">{outlineBar}</div>}
-      {(compact || coarse) && selectedHold && !readOnly && !pickMode && tool !== 'outline' && (
-        <div className={`${GLASS} absolute right-3 bottom-3 border-rose-400/50! bg-rose-950/75! p-0.5`}>
-          <ToolButton
-            onClick={() => {
-              apply((r) => removeHold(r, selectedHold.id))
-              onSelect(null)
-            }}
-            title="Delete the selected hold"
-          >
-            Delete hold {selectedHold.label}
-          </ToolButton>
-        </div>
-      )}
-    </div>
+      {outlineBar && <div className="pointer-events-none absolute inset-x-2 bottom-2">{outlineBar}</div>}
     </div>
   )
 }
@@ -789,9 +803,7 @@ const HoldMarker = memo(function HoldMarker({
   canvasWidth,
   coarse,
   minHitRadius,
-  movable,
-  resizable,
-  readOnly,
+  editable,
   onPress,
   onPressHandle,
 }: {
@@ -806,9 +818,7 @@ const HoldMarker = memo(function HoldMarker({
   canvasWidth: number
   coarse: boolean
   minHitRadius: number
-  movable: boolean
-  resizable: boolean
-  readOnly: boolean
+  editable: boolean
   onPress: HoldHandler
   onPressHandle: HoldHandler
 }) {
@@ -843,15 +853,15 @@ const HoldMarker = memo(function HoldMarker({
   const labelX = c.x + r * 0.72 + 4
   const labelY = c.y - r * 0.72 - 4
   const badge = isStart ? `S ${hold.label}` : isFinish ? `F ${hold.label}` : null
-  // Off-route labels are only needed to match the hold list while editing.
-  const showLabel = !offRoute || selected || !readOnly
+  // A photo can have many holds of other colors, and their numbers would hide it.
+  const showLabel = !offRoute || selected
 
   return (
     <g
       data-testid={`hold-${hold.id}`}
       data-role={role}
       onPointerDown={(e) => onPress(e, hold)}
-      style={{ cursor: movable ? 'move' : undefined }}
+      style={{ cursor: editable ? (selected ? 'move' : 'pointer') : undefined }}
       opacity={offRoute && !selected ? 0.75 : 1}
     >
       <circle cx={c.x} cy={c.y} r={Math.max(r, minHitRadius)} fill="transparent" />
@@ -909,7 +919,7 @@ const HoldMarker = memo(function HoldMarker({
           </text>
         )
       )}
-      {selected && resizable && (
+      {selected && editable && (
         <g style={{ cursor: 'ew-resize' }} onPointerDown={(e) => onPressHandle(e, hold)}>
           {coarse && (
             <>
@@ -951,7 +961,7 @@ function FloorLine({
   imgW: number
   imgH: number
   disabled: boolean
-  onDragStart: (pointerId: number, session: string) => void
+  onDragStart: (e: ReactPointerEvent, session: string) => void
   capture: (e: ReactPointerEvent) => void
 }) {
   const y = normalizedToScreen(t, image, { u: 0, v: floorV }).y
@@ -964,7 +974,7 @@ function FloorLine({
         onPointerDown={(e) => {
           if (e.button !== 0 || disabled) return
           e.stopPropagation()
-          onDragStart(e.pointerId, `floor:${++sessionCounter}`)
+          onDragStart(e, `floor:${++sessionCounter}`)
           capture(e)
         }}
         style={{ cursor: disabled ? undefined : 'ns-resize' }}
@@ -978,14 +988,12 @@ function FloorLine({
 }
 
 function ToolButton({
-  active,
   onClick,
   title,
   label,
   disabled,
   children,
 }: {
-  active?: boolean
   onClick: () => void
   title: string
   /** Accessible name, for buttons that show only a symbol. */
@@ -998,12 +1006,9 @@ function ToolButton({
       type="button"
       title={title}
       aria-label={label}
-      aria-pressed={active}
       disabled={disabled}
       onClick={onClick}
-      className={`min-h-11 min-w-11 shrink-0 rounded-[14px] px-2 text-sm font-semibold whitespace-nowrap disabled:opacity-40 md:px-3 ${
-        active ? 'bg-amber-500 text-stone-950' : 'text-white hover:bg-white/10'
-      }`}
+      className="min-h-11 min-w-11 shrink-0 rounded-[14px] px-2 text-sm font-semibold whitespace-nowrap text-white hover:bg-white/10 disabled:opacity-40 md:px-3"
     >
       {children}
     </button>
