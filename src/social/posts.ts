@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { createId } from '../model/route'
+import { videoRefSchema, type VideoRef } from '../media/videoRef'
 import type { Route } from '../model/schema'
 import { betasFromSession } from '../model/session'
 import { planStamp } from '../planner/stamp'
@@ -17,7 +18,7 @@ export const profileSchema = z.object({
 })
 export type Profile = z.infer<typeof profileSchema>
 
-const postSchema = z.object({
+export const postSchema = z.object({
   id: z.string().min(1).max(100),
   /** The author when posted. A local profile with the same ID has the current name and bio. */
   author: profileSchema,
@@ -34,6 +35,8 @@ const postSchema = z.object({
   holds: z
     .array(z.object({ id: z.string(), label: z.string(), u: z.number().min(0).max(1), v: z.number().min(0).max(1) }))
     .max(2000),
+  /** The real climb, stored on this device only. Missing on posts made before videos existed. */
+  video: videoRefSchema.nullable().optional(),
 })
 export type Post = z.infer<typeof postSchema>
 
@@ -52,7 +55,7 @@ export const emptyBoard: Board = { profiles: [], posts: [], activity: [] }
 export type Change = { [K in keyof Board]: { table: K; value: Board[K][number]; remove?: boolean } }[keyof Board]
 
 /** A post of the route as it is now, with its selected beta if that plan is still current. */
-export function snapshot(route: Route, author: Profile): Post {
+export function snapshot(route: Route, author: Profile, video: VideoRef | null = null): Post {
   const s = route.session
   const plan = s && s.stamp === planStamp(route, s.climber) ? betasFromSession(s)[s.betaIndex] : null
   return {
@@ -71,6 +74,7 @@ export function snapshot(route: Route, author: Profile): Post {
         const contact = step.limb && step.contacts[step.limb]
         return { title: step.title, target: typeof contact === 'string' ? contact : contact?.kind === 'hold' ? contact.id : null }
       }) ?? [],
+    video,
   }
 }
 
@@ -84,7 +88,8 @@ export function toggle(board: Board, user: string, kind: Exclude<Activity['kind'
   }
 }
 
-export const shareSchema = z.object({ format: z.literal('crux-post-1'), post: postSchema })
+/** Parsing drops the video on both export and import, because its ID means nothing on another device. */
+export const shareSchema = z.object({ format: z.literal('crux-post-1'), post: postSchema.omit({ video: true }) })
 
 const summary = (post: Post) =>
   [

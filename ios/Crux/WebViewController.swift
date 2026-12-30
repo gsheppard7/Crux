@@ -19,13 +19,19 @@ final class WebViewController: UIViewController {
         loadApp()
     }
 
-    private func setUpWebView() {
-        let webRoot = Bundle.main.bundleURL.appendingPathComponent("web", isDirectory: true)
+    static func makeConfiguration(webRoot: URL) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.setURLSchemeHandler(BundleSchemeHandler(root: webRoot), forURLScheme: AppOrigin.scheme)
+        // Climb videos play inside their post, not full screen. Only sound needs a tap to start.
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = .audio
+        return configuration
+    }
 
-        webView = WKWebView(frame: .zero, configuration: configuration)
+    private func setUpWebView() {
+        let webRoot = Bundle.main.bundleURL.appendingPathComponent("web", isDirectory: true)
+        webView = WKWebView(frame: .zero, configuration: Self.makeConfiguration(webRoot: webRoot))
         webView.navigationDelegate = self
         webView.allowsLinkPreview = false
         webView.isOpaque = false
@@ -107,6 +113,7 @@ extension WebViewController: WKNavigationDelegate {
         guard let url = navigationAction.request.url else { return .cancel }
         if url.scheme?.lowercased() == "blob" {
             // JSON export: the page clicks an <a download> that points at a blob it created.
+            // Blob images and videos inside the page are not navigations, so they never get here.
             return AppOrigin.ownsBlob(url) && navigationAction.shouldPerformDownload ? .download : .cancel
         }
         return AppOrigin.contains(url) && !navigationAction.shouldPerformDownload ? .allow : .cancel

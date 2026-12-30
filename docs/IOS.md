@@ -43,7 +43,7 @@ To run it on a simulator that is already installed:
 xcrun simctl list devices available
 xcrun simctl boot "<device name>"
 xcrun simctl install booted ios/build/Build/Products/Debug-iphonesimulator/Crux.app
-xcrun simctl launch booted com.example.crux
+xcrun simctl launch booted com.gshep.crux
 ```
 
 The simulator uses the Mac's network, so disconnect the Mac to test offline use.
@@ -61,6 +61,7 @@ The simulator uses the Mac's network, so disconnect the Mac to test offline use.
 - **The origin `crux://app` must not change.** Saved climbs belong to it. Changing the bundle ID also starts with empty storage, because iOS treats it as another app.
 - Page navigation is limited to the bundled origin. The host does not block other network requests made by a page, and there is no Content Security Policy. The app is offline because its code makes no such requests.
 - JSON exports are handed to the iOS share sheet.
+- Videos play inside the page (`allowsInlineMediaPlayback`), and only sound needs a tap to start (`mediaTypesRequiringUserActionForPlayback = .audio`). The navigation rules refuse to open a blob as a page. They should not affect a blob used by a video inside the page. `testLoadsMetadataOfABlobVideo` checks this in a simulator; it has no recorded run.
 - The page sets `viewport-fit=cover` and handles safe areas in CSS (`src/index.css`). The host adds no insets of its own.
 - If the web process stops, a retry screen reloads the page.
 
@@ -71,6 +72,8 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Data | Where |
 |---|---|
 | Saved climbs: photo, holds, climber profile, last beta, thumbnail | IndexedDB database `crux` |
+| Profiles, posts, likes, saves, follows and comments | IndexedDB database `crux-community` |
+| Climb videos, each with a small poster image, stored as Blobs | IndexedDB database `crux-media` |
 | Current draft, with its photo if it fits, or a fingerprint of the photo if not | localStorage `crux:draft:v1` |
 | A climb that was left before its latest edits were saved, removed once they are | localStorage `crux:unsaved:v1:<climb ID>` |
 | Climber profile: name, height, wingspan, weight, age, strength | localStorage `crux:climber:v1` |
@@ -93,6 +96,13 @@ Everything is in the web view's persistent storage, inside the app's own contain
 - HEIC depends on iOS converting or decoding the file. Not tested.
 - Detection and planning run on the phone. No photo is uploaded.
 - **Exports contain personal data.** "Export without photo" still includes the climber's name, height, weight, age and strength settings, plus the photo's file name.
+
+## Videos
+
+- A post can have a second page with a video that the user picks or records. Posts store only a reference to it.
+- Files over 500 MB, files that do not decode, and full storage each give their own message. The earlier video and the text of the post stay as they were.
+- Videos are stored as iOS supplies them. Unlike photos, they are not re-encoded, so location data may remain in them. They are never uploaded, and shared post files leave them out.
+- Deleting a post keeps its video, because a climb may use it too. `deleteUnusedVideos` in `src/media/videoStore.ts` frees the space, but **nothing calls it yet**. The caller must list the videos of all posts, climbs and drafts.
 
 ## Known limits
 
@@ -160,6 +170,16 @@ Do these with the Mac offline. **None have been done.**
 - [ ] With camera access denied, the app stays usable, and works again after access is allowed in Settings.
 - [ ] With photo access denied, the same. The iOS picker may never ask; note what happens.
 
+**Videos**
+- [ ] Record video opens the camera, asks for camera and microphone access, and saves a video with sound.
+- [ ] With microphone access denied, the app stays usable.
+- [ ] Choose video opens the library. HEVC, HDR and slow-motion videos save, show a thumbnail and play the right way up.
+- [ ] A video of several hundred MB saves without the app restarting. One over 500 MB gives a clear message. Note the time taken.
+- [ ] With storage nearly full, a clear message appears and the post keeps its text and earlier video.
+- [ ] The video plays inside the post, not full screen. It starts muted, the sound button works, and note what the silent switch does.
+- [ ] It pauses when swiped or scrolled away. Swiping between the pages never changes the tab.
+- [ ] After a force quit and a phone restart, a posted video still plays.
+
 **Layout and touch**
 - [ ] Nothing sits under the notch, Dynamic Island or home indicator, in portrait and both landscape directions.
 - [ ] Rotating during editing, playback and an open dialog loses nothing.
@@ -189,7 +209,7 @@ Do these with the Mac offline. **None have been done.**
 None of this is started. Check Apple's current rules when submitting.
 
 - [ ] **Signing:** a developer account, team and distribution profile.
-- [ ] **Bundle ID:** replace the placeholder `com.example.crux` before anyone saves climbs they want to keep.
+- [x] **Bundle ID:** set to `com.gshep.crux`. Do not change it, or saved climbs are lost.
 - [ ] **Icons:** there is no asset catalog or app icon. The launch screen is blank.
 - [ ] **Privacy manifest:** there is no `PrivacyInfo.xcprivacy`. Decide what it must declare.
 - [ ] **Privacy labels:** the code sends no data to a server and has no analytics, which points to "Data Not Collected". Confirm against the final build.

@@ -502,6 +502,145 @@ button:disabled {
   color: var(--ink);
   box-shadow: 0 0 0 3px var(--accent), 0 0 22px var(--accent);
 }
+/* Two-page posts */
+.slides {
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-behavior: smooth;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.slides::-webkit-scrollbar {
+  display: none;
+}
+/* The photo keeps its own height, because its markers are placed relative to it. The video fills the page. */
+.slide {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.slide > .wall {
+  flex: none;
+}
+.slide > .video {
+  display: grid;
+  flex: 1 0 240px;
+  place-items: center;
+}
+.compose .slide > .video {
+  width: 100%;
+}
+.video p {
+  padding: 0 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.video video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.play:active:enabled {
+  transform: none;
+}
+.play span,
+.sound {
+  display: grid;
+  place-items: center;
+  border: 1px solid #ffffff2e;
+  border-radius: 50%;
+  background: var(--glass);
+  color: white;
+}
+.play span {
+  width: 64px;
+  height: 64px;
+  transition: opacity 0.2s;
+}
+.play.playing:not(:focus-visible) span {
+  opacity: 0;
+}
+.sound {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  width: 44px;
+  height: 44px;
+}
+.dots {
+  display: flex;
+  justify-content: center;
+}
+.dots button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 8px;
+  background: #ffffff4d;
+  transition: width 0.2s, background-color 0.2s;
+}
+.dots [aria-current] span {
+  width: 20px;
+  background: var(--accent);
+}
+
+/* Video picker */
+.video-picker {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.video-picker button {
+  flex: 1;
+}
+.clip.line {
+  justify-content: flex-start;
+}
+.thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--raised);
+  color: var(--accent);
+}
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.clip-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: var(--text);
+}
+.problem {
+  color: var(--coral);
+}
+
 .reactions {
   gap: 4px;
 }
