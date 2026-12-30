@@ -72,3 +72,5 @@ export {
   type PhotoEvaluation,
   type PhotoLabel,
 } from './metrics'
+
+export { segmentHoldAt } from './segmentAt'

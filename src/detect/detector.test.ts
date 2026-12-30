@@ -282,3 +282,32 @@ describe('route grouping (G-005)', () => {
     expect(overlapSameRes.routes[1]!.holdIds).toHaveLength(5)
   })
 })
+
+describe('multi-scale detection', () => {
+  it('separates touching colors and skips tiny neutral bolt holes', async () => {
+    const image = createImageData(960, 640, { r: 174, g: 174, b: 174 })
+    fillEllipse(image, 350, 240, 11, 10, { r: 215, g: 30, b: 35 })
+    fillEllipse(image, 372, 240, 11, 10, { r: 30, g: 85, b: 225 })
+    fillEllipse(image, 600, 240, 2, 2, { r: 15, g: 15, b: 15 })
+    const result = await classicalDetector.detect(image, { color: null })
+    expect(result.holds).toHaveLength(2)
+    const xs = result.holds.map(h => h.center.u * image.width)
+    expect(Math.abs(Math.min(...xs) - 350)).toBeLessThan(2)
+    expect(Math.abs(Math.max(...xs) - 372)).toBeLessThan(2)
+  })
+
+  it('recovers a low-contrast requested chip with or without the other colors, without duplicating holds', async () => {
+    const image = createImageData(480, 600, { r: 204, g: 127, b: 165 })
+    fillRect(image, 110, 120, 4, 4, { r: 215, g: 140, b: 175 })
+    fillEllipse(image, 200, 345, 24, 19, { r: 40, g: 100, b: 225 })
+    const all = await classicalDetector.detect(image, { color: null })
+    expect(all.holds).toHaveLength(1)
+    for (const color of ['pink', { rgb: { r: 215, g: 140, b: 175 } }] as const) {
+      const only = await classicalDetector.detect(image, { color })
+      const both = await classicalDetector.detect(image, { color, includeOtherColors: true })
+      expect(only.holds).toHaveLength(1)
+      expect(only.holds[0].center.u).toBeCloseTo(112 / 480, 2)
+      expect(both.holds).toEqual([...all.holds, ...only.holds])
+    }
+  })
+})

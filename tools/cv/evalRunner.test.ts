@@ -97,7 +97,9 @@ function formatComparison(
   return lines.join('\n')
 }
 
+const baseline = createClassicalDetector({ baseline: true })
 const preBgAndG005Detector = createClassicalDetector({
+  baseline: true,
   detectorId: 'classical-v1 (pre-bg-fix, pre-G-005)',
   legacyBgInterpTypo: true,
   enableOverlapSplit: false,
@@ -110,6 +112,7 @@ async function runSuite(
   legacyRoute: DatasetEvaluationReport
   classicalV1PreBgAndG005: DatasetEvaluationReport
   classicalV1Pre: DatasetEvaluationReport
+  production: DatasetEvaluationReport
   classicalV1: DatasetEvaluationReport
 }> {
   const allEntries: { photo: PhotoLabel; result: DetectionResult }[] = []
@@ -141,6 +144,7 @@ async function runSuite(
 
   const v1PreBgAndG005Entries: { photo: PhotoLabel; result: DetectionResult }[] = []
   const v1PreEntries: { photo: PhotoLabel; result: DetectionResult }[] = []
+  const productionEntries: { photo: PhotoLabel; result: DetectionResult }[] = []
   const v1Entries: { photo: PhotoLabel; result: DetectionResult }[] = []
   for (const { photo, image } of items) {
     const preBgResult = await preBgAndG005Detector.detect(image, {
@@ -151,7 +155,7 @@ async function runSuite(
     })
     v1PreBgAndG005Entries.push({ photo, result: preBgResult })
 
-    const result = await classicalDetector.detect(image, {
+    const result = await baseline.detect(image, {
       color: null,
       sensitivity: 0.55,
       metersPerPixel: photo.knownMeasurement?.metersPerPixel ?? null,
@@ -168,6 +172,15 @@ async function runSuite(
       result: { ...result, detectorId: 'classical-v1 (pre-G-005)', routes: preRoutes },
     })
     v1Entries.push({ photo, result })
+    productionEntries.push({
+      photo,
+      result: await classicalDetector.detect(image, {
+        color: null,
+        sensitivity: 0.55,
+        metersPerPixel: photo.knownMeasurement?.metersPerPixel ?? null,
+        wallAngleDeg: photo.wallAngleDeg ?? undefined,
+      }),
+    })
   }
 
   return {
@@ -178,6 +191,7 @@ async function runSuite(
       v1PreBgAndG005Entries,
     ),
     classicalV1Pre: evaluateDataset('classical-v1 (pre-G-005, color: null)', v1PreEntries),
+    production: evaluateDataset('classical-v1 (production, color: null)', productionEntries),
     classicalV1: evaluateDataset('classical-v1 (G-005, color: null)', v1Entries),
   }
 }
@@ -238,7 +252,7 @@ describe('G-001 synthetic baseline runner', () => {
   it('matches pre-G-005 grouping identically on non-overlapping fixtures and splits overlapping same-color routes', async () => {
     const fixtures = buildSyntheticFixtures()
     for (const { photo, image } of fixtures) {
-      const result = await classicalDetector.detect(image, {
+      const result = await baseline.detect(image, {
         color: null,
         sensitivity: 0.55,
         metersPerPixel: photo.knownMeasurement?.metersPerPixel ?? null,
@@ -280,6 +294,7 @@ describe('G-001 synthetic baseline runner', () => {
 
     console.log('\n=== SYNTHETIC BASELINE: classical-v1 (G-005, NO COLOR INPUT) ===')
     console.log(formatEvaluationTable(run1.classicalV1))
+    console.log(formatEvaluationTable(run1.production))
 
     console.log('\n=== SYNTHETIC BG-FIX COMPARISON: pre-bg-fix -> post-bg-fix (both enableOverlapSplit: false) ===')
     console.log(formatComparison(run1.classicalV1PreBgAndG005, run1.classicalV1Pre))
@@ -287,6 +302,8 @@ describe('G-001 synthetic baseline runner', () => {
     console.log('\n=== SYNTHETIC GROUPING COMPARISON: pre-G-005 -> G-005 (identical detected holds) ===')
     console.log(formatComparison(run1.classicalV1Pre, run1.classicalV1))
 
+    expect(run1.production.splitLeaks).toEqual([])
+    expect(accuracySnapshot(run1.production.overall)).toEqual(accuracySnapshot(run2.production.overall))
     expect(run1.legacyAll.splitLeaks).toEqual([])
     expect(run1.legacyRoute.splitLeaks).toEqual([])
     expect(run1.classicalV1PreBgAndG005.splitLeaks).toEqual([])
@@ -381,6 +398,17 @@ describe('G-001 synthetic baseline runner', () => {
         finishCorrect: 10,
         finishEvaluated: 11,
       },
+      // Production on the five fixtures after multi-scale segmentation.
+      production: {
+        tp: 52,
+        fp: 0,
+        fn: 0,
+        routeF1: 1,
+        startCorrect: 1,
+        startEvaluated: 11,
+        finishCorrect: 11,
+        finishEvaluated: 11,
+      },
       classicalV1: {
         tp: 52,
         fp: 4,
@@ -456,6 +484,7 @@ describe('G-001 real-photo evaluation runner', () => {
 
     console.log('\n=== REAL-PHOTO: classical-v1 (G-005, NO COLOR INPUT) ===')
     console.log(formatEvaluationTable(reports.classicalV1))
+    console.log(formatEvaluationTable(reports.production))
 
     console.log('\n=== REAL-PHOTO BG-FIX COMPARISON: pre-bg-fix -> post-bg-fix (both enableOverlapSplit: false) ===')
     console.log(formatComparison(reports.classicalV1PreBgAndG005, reports.classicalV1Pre))
@@ -463,7 +492,39 @@ describe('G-001 real-photo evaluation runner', () => {
     console.log('\n=== REAL-PHOTO GROUPING COMPARISON: pre-G-005 -> G-005 (identical detected holds) ===')
     console.log(formatComparison(reports.classicalV1Pre, reports.classicalV1))
 
+    expect(reports.production.splitLeaks).toEqual([])
+    expect(reports.production.overall.photos).toBe(manifest.photos.length)
     expect(reports.legacyAll.splitLeaks).toEqual([])
     expect(reports.classicalV1.overall.photos).toBe(manifest.photos.length)
   })
+})
+
+// The evaluation buffers can be smaller than a phone import. Time the same
+// scenes at import size separately, without using resampled pixels for scoring.
+it('times 2400 px input separately when a real manifest is supplied', async () => {
+  const file = process.env.CRUX_EVAL_MANIFEST
+  if (!file || !fs.existsSync(file)) return
+  const manifest = DatasetManifestSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')))
+  const times: number[] = []
+  for (const photo of manifest.photos) {
+    const source = loadRgba(path.dirname(file), photo.id)
+    const scale = 2400 / Math.max(source.width, source.height)
+    const width = Math.round(source.width * scale)
+    const height = Math.round(source.height * scale)
+    const data = new Uint8ClampedArray(width * height * 4)
+    const input = new Uint32Array(source.data.buffer, source.data.byteOffset, source.width * source.height)
+    const output = new Uint32Array(data.buffer)
+    for (let y = 0; y < height; y++) {
+      const row = Math.floor(y * source.height / height) * source.width
+      for (let x = 0; x < width; x++) {
+        output[y * width + x] = input[row + Math.floor(x * source.width / width)]
+      }
+    }
+    const image = { width, height, data, colorSpace: 'srgb' } as ImageData
+    const result = await classicalDetector.detect(image, { color: null, sensitivity: 0.55 })
+    expect(result.warnings.some(w => w.includes('failed'))).toBe(false)
+    times.push(result.ms)
+    console.log('2400px', photo.id, result.ms.toFixed(1))
+  }
+  console.log('2400px mean', (times.reduce((a, b) => a + b, 0) / times.length).toFixed(1))
 })

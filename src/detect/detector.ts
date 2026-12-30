@@ -5,12 +5,13 @@ import {
   type DetectionResult,
   type HoldDetector,
 } from '../contracts/detection'
-import type { HoldType } from '../model/schema'
-import { deltaE, matchesNamedColor, matchesSample, rgbToHex, rgbToLab, type Lab, type Rgb } from './color'
+import { deltaE, hexToRgb, rgbToHex, rgbToLab, type Lab, type Rgb } from './color'
 import { groupHoldsIntoRoutes } from './routes'
 import { detectFloorV, downscaleToImageData } from './segment'
 
-const MAX_DIM = 640
+import { findRegions, guessHoldType, matchesRequestedColor, type Frame } from './regions'
+
+const MAX_DIM = 960
 
 function clamp01(n: number): number {
   if (!Number.isFinite(n)) return 0
@@ -207,38 +208,6 @@ function buildOutline(
   return pts.length >= 3 ? pts : null
 }
 
-function guessHoldType(
-  areaFrac: number,
-  widthFrac: number,
-  elongation: number,
-  orientationDeg: number,
-  solidity: number,
-): { types: { type: HoldType; p: number }[]; usage: { hand: boolean; foot: boolean } } {
-  const horiz = elongation >= 1.85 && (orientationDeg < 35 || orientationDeg > 145)
-  const vert = elongation >= 1.85 && orientationDeg >= 55 && orientationDeg <= 125
-  if (areaFrac >= 0.01 && solidity >= 0.62 && elongation < 2.4) {
-    return { types: [{ type: 'volume', p: 0.45 }, { type: 'sloper', p: 0.25 }], usage: { hand: true, foot: true } }
-  }
-  if (widthFrac < 0.016) {
-    return { types: [{ type: 'foot-chip', p: 0.4 }, { type: 'edge', p: 0.25 }], usage: { hand: false, foot: true } }
-  }
-  if (horiz) {
-    return { types: [{ type: 'edge', p: 0.35 }, { type: 'crimp', p: 0.25 }], usage: { hand: true, foot: true } }
-  }
-  if (vert) {
-    return { types: [{ type: 'sidepull', p: 0.32 }, { type: 'pinch', p: 0.25 }], usage: { hand: true, foot: true } }
-  }
-  if (widthFrac > 0.032) {
-    return { types: [{ type: 'jug', p: 0.35 }, { type: 'sloper', p: 0.25 }], usage: { hand: true, foot: true } }
-  }
-  return { types: [{ type: 'unknown', p: 0.4 }, { type: 'edge', p: 0.2 }], usage: { hand: true, foot: true } }
-}
-
-function matchesRequestedColor(rgb: Rgb, color: NonNullable<DetectRequest['color']>): boolean {
-  if (typeof color === 'string') return matchesNamedColor(rgb, color)
-  return matchesSample(color.rgb, rgb, color.tolerance ?? 22)
-}
-
 function emptyResult(detectorId: string, warning: string, ms: number): DetectionResult {
   return {
     detectorId,
@@ -251,6 +220,8 @@ function emptyResult(detectorId: string, warning: string, ms: number): Detection
 }
 
 export interface ClassicalDetectorOptions {
+  /** Frozen G-005 segmentation for comparisons in tools/cv. */
+  baseline?: boolean
   /** Override detectorId on returned DetectionResults (default: 'classical-v1'). */
   detectorId?: string
   /**
@@ -279,10 +250,10 @@ export function createClassicalDetector(options: ClassicalDetectorOptions = {}):
     async detect(image: ImageData, request: DetectRequest): Promise<DetectionResult> {
       const t0 = performance.now()
       try {
-        const { data: scaled } = downscaleToImageData(image, MAX_DIM)
+        if (!image.width || !image.height) return emptyResult(detectorId, 'Empty image.', performance.now() - t0)
+        const { data: scaled } = downscaleToImageData(image, options.baseline ? 640 : MAX_DIM)
         const { width: W, height: H, data: buf } = scaled
         const n = W * H
-        if (n === 0) return emptyResult(detectorId, 'Empty image.', performance.now() - t0)
 
         const sensitivity = Math.max(0, Math.min(1, request.sensitivity ?? 0.55))
         const L = new Float32Array(n)
@@ -308,238 +279,57 @@ export function createClassicalDetector(options: ClassicalDetectorOptions = {}):
           legacyBgInterpTypo,
         )
 
-      const floorV = detectFloorV(scaled, globalWallLab)
-      const floorRow = floorV != null ? Math.floor(floorV * H) : H
+        const floorV = detectFloorV(scaled, globalWallLab)
+        const floorRow = floorV != null ? Math.floor(floorV * H) : H
 
-      // Compute weighted Lab residual emphasizing chromatic holds over gray chalk smears.
-      const residual = new Float32Array(n)
-      const sample: number[] = []
-      const sampleStep = Math.max(1, Math.floor(Math.sqrt((W * floorRow) / 4000)))
-      for (let y = 0; y < floorRow; y++) {
-        const row = y * W
-        for (let x = 0; x < W; x++) {
-          const i = row + x
-          const dL = L[i]! - bgL[i]!
-          const da = A[i]! - bgA[i]!
-          const db = B[i]! - bgB[i]!
-          const chromaDist = Math.hypot(da, db)
-          // Mild boost on saturation makes colored holds pop on chalky dark/light plywood.
-          const r = Math.hypot(dL, 1.35 * chromaDist)
-          residual[i] = r
-          if (y % sampleStep === 0 && x % sampleStep === 0) sample.push(r)
+        const warnings: string[] = []
+        if (floorV == null) {
+          warnings.push('No mat/floor band detected; using the bottom of the photo as the floor.')
         }
-      }
+        const frame = { image: scaled, L, A, B, bgL, bgA, bgB, floorRow }
+        const holds = options.baseline
+          ? baselineHolds(frame, sensitivity, warnings)
+          : findRegions(frame, sensitivity, request.color)
 
-      sample.sort((a, b) => a - b)
-      const q25 = quantileOf(sample, 0.25)
-      const q50 = quantileOf(sample, 0.5)
-      const sigma = Math.max(2.0, (q50 - q25) * 1.4826)
-      // Higher sensitivity lowers multiplier k.
-      const k = 2.8 - sensitivity * 1.45
-      const threshold = Math.max(7.5, Math.min(28, q50 + k * sigma))
-
-      const rawMask = new Uint8Array(n)
-      for (let y = 0; y < floorRow; y++) {
-        const row = y * W
-        for (let x = 0; x < W; x++) {
-          const i = row + x
-          if (residual[i]! >= threshold) rawMask[i] = 1
-        }
-      }
-      const mask = cleanMask(rawMask, W, H)
-
-      const minArea = Math.max(14, Math.round(n * (0.00018 - sensitivity * 0.00009)))
-      const maxArea = Math.round(n * 0.065)
-      const visited = new Uint8Array(n)
-      const holds: DetectedHold[] = []
-      const warnings: string[] = []
-      if (floorV == null) {
-        warnings.push('No mat/floor band detected; using the bottom of the photo as the floor.')
-      }
-
-      let droppedLarge = false
-      let holdSeq = 1
-      const queue = new Int32Array(n)
-
-      for (let start = 0; start < floorRow * W; start++) {
-        if (!mask[start] || visited[start]) continue
-        let qHead = 0
-        let qTail = 0
-        queue[qTail++] = start
-        visited[start] = 1
-
-        let minX = W
-        let maxX = 0
-        let minY = H
-        let maxY = 0
-        let sumX = 0
-        let sumY = 0
-        let sumRes = 0
-        let sumXX = 0
-        let sumYY = 0
-        let sumXY = 0
-        let touchesTopSkylight = false
-        const pixels: number[] = []
-
-        while (qHead < qTail) {
-          const idx = queue[qHead++]!
-          pixels.push(idx)
-          const x = idx % W
-          const y = (idx - x) / W
-          if (x < minX) minX = x
-          if (x > maxX) maxX = x
-          if (y < minY) minY = y
-          if (y > maxY) maxY = y
-          if (y === 0 && L[idx]! > 88) touchesTopSkylight = true
-          sumX += x
-          sumY += y
-          sumXX += x * x
-          sumYY += y * y
-          sumXY += x * y
-          sumRes += residual[idx]!
-
-          // 4-connected flood fill keeps neighboring holds slightly better separated.
-          if (x > 0 && mask[idx - 1] && !visited[idx - 1]) { visited[idx - 1] = 1; queue[qTail++] = idx - 1 }
-          if (x + 1 < W && mask[idx + 1] && !visited[idx + 1]) { visited[idx + 1] = 1; queue[qTail++] = idx + 1 }
-          if (y > 0 && mask[idx - W] && !visited[idx - W]) { visited[idx - W] = 1; queue[qTail++] = idx - W }
-          if (y + 1 < floorRow && mask[idx + W] && !visited[idx + W]) { visited[idx + W] = 1; queue[qTail++] = idx + W }
+        // Apply optional color filtering only if caller explicitly asked to exclude other colors.
+        let outputHolds = holds
+        if (request.color != null && !request.includeOtherColors) {
+          outputHolds = holds.filter((h) => h.color != null && matchesRequestedColor(hexToRgb(h.color), request.color!))
         }
 
-        const area = pixels.length
-        if (area < minArea) continue
-        const bw = maxX - minX + 1
-        const bh = maxY - minY + 1
-        if (area > maxArea || (bw / W > 0.42 && bh / H > 0.42)) {
-          droppedLarge = true
-          continue
-        }
-        // Reject blown-out skylight/window polygons along the top edge.
-        if (touchesTopSkylight && area > n * 0.004) continue
-
-        const cx = sumX / area
-        const cy = sumY / area
-        const mu20 = Math.max(0.01, sumXX / area - cx * cx)
-        const mu02 = Math.max(0.01, sumYY / area - cy * cy)
-        const mu11 = sumXY / area - cx * cy
-        const disc = Math.sqrt(Math.max(0, (mu20 - mu02) * (mu20 - mu02) + 4 * mu11 * mu11))
-        const l1 = Math.max(0.01, (mu20 + mu02 + disc) * 0.5)
-        const l2 = Math.max(0.01, (mu20 + mu02 - disc) * 0.5)
-        const elongation = Math.sqrt(l1 / l2)
-        const minorPx = Math.sqrt(l2) * 2
-        // Reject thin panel seams / tape lines.
-        if (elongation > 6.5 && minorPx < 4.5) continue
-
-        const solidity = area / Math.max(1, bw * bh)
-        // Reject very hollow/noisy chalk smears and panel-edge L-shapes.
-        if (solidity < 0.24 && area > n * 0.001) continue
-
-        // Extract core RGB (brighter/more-saturated subset avoids dark rim shadow & bolt hole).
-        const coreRs: number[] = []
-        const coreGs: number[] = []
-        const coreBs: number[] = []
-        const pixStep = Math.max(1, Math.floor(area / 80))
-        let maxCoreC = 0
-        for (let pi = 0; pi < area; pi += pixStep) {
-          const idx = pixels[pi]!
-          const c = Math.hypot(A[idx]!, B[idx]!)
-          if (c > maxCoreC) maxCoreC = c
-        }
-        const cGate = maxCoreC * 0.45
-        for (let pi = 0; pi < area; pi += pixStep) {
-          const idx = pixels[pi]!
-          const c = Math.hypot(A[idx]!, B[idx]!)
-          if (maxCoreC >= 12 && c < cGate) continue
-          const rgb = samplePixelRgb(buf, idx * 4)
-          coreRs.push(rgb.r)
-          coreGs.push(rgb.g)
-          coreBs.push(rgb.b)
-        }
-        const rgb: Rgb = {
-          r: Math.round(medianOf(coreRs)),
-          g: Math.round(medianOf(coreGs)),
-          b: Math.round(medianOf(coreBs)),
-        }
-        const hex = rgbToHex(rgb).toLowerCase()
-
-        // Drop low-contrast pale chalk smudges that match wall hue closely.
-        const coreLab = rgbToLab(rgb)
-        const localCenterIdx = Math.min(H - 1, Math.max(0, Math.round(cy))) * W + Math.min(W - 1, Math.max(0, Math.round(cx)))
-        const bgAtCenter: Lab = { L: bgL[localCenterIdx]!, a: bgA[localCenterIdx]!, b: bgB[localCenterIdx]! }
-        const coreChroma = Math.hypot(coreLab.a, coreLab.b)
-        const coreBgChroma = Math.hypot(bgAtCenter.a, bgAtCenter.b)
-        if (deltaE(coreLab, bgAtCenter) < threshold * 0.85 && Math.abs(coreChroma - coreBgChroma) < 8) {
-          continue
-        }
-
-        const orientRad = 0.5 * Math.atan2(2 * mu11, mu20 - mu02)
-        const orientationDeg = ((orientRad * 180) / Math.PI + 180) % 180
-        const areaFrac = area / n
-        const widthFrac = Math.max(bw / W, (2 * Math.sqrt(area / Math.PI)) / W)
-        const radius = Math.max(0.004, Math.min(0.45, Math.max(bw, bh) * 0.5 / W))
-        const outline = buildOutline(pixels, W, H, cx, cy, 20)
-        const { types, usage } = guessHoldType(areaFrac, widthFrac, elongation, orientationDeg, solidity)
-
-        const meanRes = sumRes / area
-        const contrastScore = clamp01((meanRes / threshold - 0.8) / 1.8)
-        const shapeScore = clamp01(solidity * 0.75 + 0.25)
-        const score = clamp01(0.65 * contrastScore + 0.35 * shapeScore)
-
-        holds.push({
-          id: `dh-${holdSeq++}`,
-          center: { u: clamp01((cx + 0.5) / W), v: clamp01((cy + 0.5) / H) },
-          radius,
-          outline,
-          color: hex,
-          score,
-          types,
-          facing: null,
-          usage,
+        const routes = groupHoldsIntoRoutes(outputHolds, {
+          floorV,
+          imageHeight: image.height,
+          metersPerPixel: request.metersPerPixel ?? null,
+          enableOverlapSplit,
         })
-      }
 
-      if (droppedLarge) {
-        warnings.push('Dropped one or more wall-sized or window-sized regions.')
-      }
+        const result: DetectionResult = {
+          detectorId,
+          holds: outputHolds,
+          routes,
+          wall: { floorV, angleDeg: null, metersPerPixel: null, homography: null },
+          warnings,
+          ms: Math.max(0, performance.now() - t0),
+        }
 
-      // Apply optional color filtering only if caller explicitly asked to exclude other colors.
-      let outputHolds = holds
-      if (request.color != null && !request.includeOtherColors) {
-        outputHolds = holds.filter((h) => h.color != null && matchesRequestedColor(sampleHexRgb(h.color), request.color!))
-      }
-
-      const routes = groupHoldsIntoRoutes(outputHolds, {
-        floorV,
-        imageHeight: image.height,
-        metersPerPixel: request.metersPerPixel ?? null,
-        enableOverlapSplit,
-      })
-
-      const result: DetectionResult = {
-        detectorId,
-        holds: outputHolds,
-        routes,
-        wall: { floorV, angleDeg: null, metersPerPixel: null, homography: null },
-        warnings,
-        ms: Math.max(0, performance.now() - t0),
-      }
-
-      const parsed = DetectionResultSchema.safeParse(result)
-      if (!parsed.success) {
+        const parsed = DetectionResultSchema.safeParse(result)
+        if (!parsed.success) {
+          return emptyResult(
+            detectorId,
+            `classical-v1 output failed contract validation: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
+            performance.now() - t0,
+          )
+        }
+        return parsed.data
+      } catch (err) {
         return emptyResult(
           detectorId,
-          `classical-v1 output failed contract validation: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
+          `classical-v1 failed: ${err instanceof Error ? err.message : String(err)}`,
           performance.now() - t0,
         )
       }
-      return parsed.data
-    } catch (err) {
-      return emptyResult(
-        detectorId,
-        `classical-v1 failed: ${err instanceof Error ? err.message : String(err)}`,
-        performance.now() - t0,
-      )
-    }
-  },
+    },
   }
 }
 
@@ -551,11 +341,177 @@ export function createClassicalDetector(options: ClassicalDetectorOptions = {}):
  */
 export const classicalDetector: HoldDetector = createClassicalDetector()
 
-function sampleHexRgb(hex: string): Rgb {
-  const s = hex.replace('#', '')
-  return {
-    r: parseInt(s.slice(0, 2), 16),
-    g: parseInt(s.slice(2, 4), 16),
-    b: parseInt(s.slice(4, 6), 16),
+/** Original 640 px G-005 mask and filters. Keep this path frozen for evaluation. */
+function baselineHolds(frame: Frame, sensitivity: number, warnings: string[]): DetectedHold[] {
+  const { image: { width: W, height: H, data: buf }, L, A, B, bgL, bgA, bgB, floorRow } = frame
+  const n = W * H
+  // Compute weighted Lab residual emphasizing chromatic holds over gray chalk smears.
+  const residual = new Float32Array(n)
+  const sample: number[] = []
+  const sampleStep = Math.max(1, Math.floor(Math.sqrt((W * floorRow) / 4000)))
+  for (let y = 0; y < floorRow; y++) {
+    const row = y * W
+    for (let x = 0; x < W; x++) {
+      const i = row + x
+      const dL = L[i]! - bgL[i]!
+      const da = A[i]! - bgA[i]!
+      const db = B[i]! - bgB[i]!
+      const chromaDist = Math.hypot(da, db)
+      // Mild boost on saturation makes colored holds pop on chalky dark/light plywood.
+      const r = Math.hypot(dL, 1.35 * chromaDist)
+      residual[i] = r
+      if (y % sampleStep === 0 && x % sampleStep === 0) sample.push(r)
+    }
   }
+  sample.sort((a, b) => a - b)
+  const q25 = quantileOf(sample, 0.25)
+  const q50 = quantileOf(sample, 0.5)
+  const sigma = Math.max(2.0, (q50 - q25) * 1.4826)
+  // Higher sensitivity lowers multiplier k.
+  const k = 2.8 - sensitivity * 1.45
+  const threshold = Math.max(7.5, Math.min(28, q50 + k * sigma))
+  const rawMask = new Uint8Array(n)
+  for (let y = 0; y < floorRow; y++) {
+    const row = y * W
+    for (let x = 0; x < W; x++) {
+      const i = row + x
+      if (residual[i]! >= threshold) rawMask[i] = 1
+    }
+  }
+  const mask = cleanMask(rawMask, W, H)
+  const minArea = Math.max(14, Math.round(n * (0.00018 - sensitivity * 0.00009)))
+  const maxArea = Math.round(n * 0.065)
+  const visited = new Uint8Array(n)
+  const holds: DetectedHold[] = []
+  let droppedLarge = false
+  let holdSeq = 1
+  const queue = new Int32Array(n)
+  for (let start = 0; start < floorRow * W; start++) {
+    if (!mask[start] || visited[start]) continue
+    let qHead = 0
+    let qTail = 0
+    queue[qTail++] = start
+    visited[start] = 1
+    let minX = W
+    let maxX = 0
+    let minY = H
+    let maxY = 0
+    let sumX = 0
+    let sumY = 0
+    let sumRes = 0
+    let sumXX = 0
+    let sumYY = 0
+    let sumXY = 0
+    let touchesTopSkylight = false
+    const pixels: number[] = []
+    while (qHead < qTail) {
+      const idx = queue[qHead++]!
+      pixels.push(idx)
+      const x = idx % W
+      const y = (idx - x) / W
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+      if (y === 0 && L[idx]! > 88) touchesTopSkylight = true
+      sumX += x
+      sumY += y
+      sumXX += x * x
+      sumYY += y * y
+      sumXY += x * y
+      sumRes += residual[idx]!
+      // 4-connected flood fill keeps neighboring holds slightly better separated.
+      if (x > 0 && mask[idx - 1] && !visited[idx - 1]) { visited[idx - 1] = 1; queue[qTail++] = idx - 1 }
+      if (x + 1 < W && mask[idx + 1] && !visited[idx + 1]) { visited[idx + 1] = 1; queue[qTail++] = idx + 1 }
+      if (y > 0 && mask[idx - W] && !visited[idx - W]) { visited[idx - W] = 1; queue[qTail++] = idx - W }
+      if (y + 1 < floorRow && mask[idx + W] && !visited[idx + W]) { visited[idx + W] = 1; queue[qTail++] = idx + W }
+    }
+    const area = pixels.length
+    if (area < minArea) continue
+    const bw = maxX - minX + 1
+    const bh = maxY - minY + 1
+    if (area > maxArea || (bw / W > 0.42 && bh / H > 0.42)) {
+      droppedLarge = true
+      continue
+    }
+    // Reject blown-out skylight/window polygons along the top edge.
+    if (touchesTopSkylight && area > n * 0.004) continue
+    const cx = sumX / area
+    const cy = sumY / area
+    const mu20 = Math.max(0.01, sumXX / area - cx * cx)
+    const mu02 = Math.max(0.01, sumYY / area - cy * cy)
+    const mu11 = sumXY / area - cx * cy
+    const disc = Math.sqrt(Math.max(0, (mu20 - mu02) * (mu20 - mu02) + 4 * mu11 * mu11))
+    const l1 = Math.max(0.01, (mu20 + mu02 + disc) * 0.5)
+    const l2 = Math.max(0.01, (mu20 + mu02 - disc) * 0.5)
+    const elongation = Math.sqrt(l1 / l2)
+    const minorPx = Math.sqrt(l2) * 2
+    // Reject thin panel seams / tape lines.
+    if (elongation > 6.5 && minorPx < 4.5) continue
+    const solidity = area / Math.max(1, bw * bh)
+    // Reject very hollow/noisy chalk smears and panel-edge L-shapes.
+    if (solidity < 0.24 && area > n * 0.001) continue
+    // Extract core RGB (brighter/more-saturated subset avoids dark rim shadow & bolt hole).
+    const coreRs: number[] = []
+    const coreGs: number[] = []
+    const coreBs: number[] = []
+    const pixStep = Math.max(1, Math.floor(area / 80))
+    let maxCoreC = 0
+    for (let pi = 0; pi < area; pi += pixStep) {
+      const idx = pixels[pi]!
+      const c = Math.hypot(A[idx]!, B[idx]!)
+      if (c > maxCoreC) maxCoreC = c
+    }
+    const cGate = maxCoreC * 0.45
+    for (let pi = 0; pi < area; pi += pixStep) {
+      const idx = pixels[pi]!
+      const c = Math.hypot(A[idx]!, B[idx]!)
+      if (maxCoreC >= 12 && c < cGate) continue
+      const rgb = samplePixelRgb(buf, idx * 4)
+      coreRs.push(rgb.r)
+      coreGs.push(rgb.g)
+      coreBs.push(rgb.b)
+    }
+    const rgb: Rgb = {
+      r: Math.round(medianOf(coreRs)),
+      g: Math.round(medianOf(coreGs)),
+      b: Math.round(medianOf(coreBs)),
+    }
+    const hex = rgbToHex(rgb).toLowerCase()
+    // Drop low-contrast pale chalk smudges that match wall hue closely.
+    const coreLab = rgbToLab(rgb)
+    const localCenterIdx = Math.min(H - 1, Math.max(0, Math.round(cy))) * W + Math.min(W - 1, Math.max(0, Math.round(cx)))
+    const bgAtCenter: Lab = { L: bgL[localCenterIdx]!, a: bgA[localCenterIdx]!, b: bgB[localCenterIdx]! }
+    const coreChroma = Math.hypot(coreLab.a, coreLab.b)
+    const coreBgChroma = Math.hypot(bgAtCenter.a, bgAtCenter.b)
+    if (deltaE(coreLab, bgAtCenter) < threshold * 0.85 && Math.abs(coreChroma - coreBgChroma) < 8) {
+      continue
+    }
+    const orientRad = 0.5 * Math.atan2(2 * mu11, mu20 - mu02)
+    const orientationDeg = ((orientRad * 180) / Math.PI + 180) % 180
+    const areaFrac = area / n
+    const widthFrac = Math.max(bw / W, (2 * Math.sqrt(area / Math.PI)) / W)
+    const radius = Math.max(0.004, Math.min(0.45, Math.max(bw, bh) * 0.5 / W))
+    const outline = buildOutline(pixels, W, H, cx, cy, 20)
+    const { types, usage } = guessHoldType(areaFrac, widthFrac, elongation, orientationDeg, solidity)
+    const meanRes = sumRes / area
+    const contrastScore = clamp01((meanRes / threshold - 0.8) / 1.8)
+    const shapeScore = clamp01(solidity * 0.75 + 0.25)
+    const score = clamp01(0.65 * contrastScore + 0.35 * shapeScore)
+    holds.push({
+      id: `dh-${holdSeq++}`,
+      center: { u: clamp01((cx + 0.5) / W), v: clamp01((cy + 0.5) / H) },
+      radius,
+      outline,
+      color: hex,
+      score,
+      types,
+      facing: null,
+      usage,
+    })
+  }
+  if (droppedLarge) {
+    warnings.push('Dropped one or more wall-sized or window-sized regions.')
+  }
+  return holds
 }
