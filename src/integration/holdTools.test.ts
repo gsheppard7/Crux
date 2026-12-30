@@ -1,7 +1,12 @@
-import { describe, expect, it } from 'vitest'
-import { createEmptyRoute, createHold, DEFAULT_HOLD_RADIUS, newRouteFromPhoto, removeHold, toggleInRoute, toggleStart } from '../model/route'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { DetectedHold } from '../contracts/detection'
+import { createEmptyRoute, createHold, DEFAULT_HOLD_RADIUS, moveHold, newRouteFromPhoto, removeHold, toggleInRoute, toggleStart } from '../model/route'
 import type { Hold, Route } from '../model/schema'
-import { addTappedHold, chooseColorRoute, holdsOfColor, segmentTap } from './holdTools'
+import { detectClient } from './detectClient'
+import { addTappedHold, chooseColorRoute, circleAt, holdsOfColor, segmentTap, shapeTappedHold, TAP_LIMIT_MS } from './holdTools'
+
+/** Has its own tests. */
+vi.mock('./detectClient', () => ({ detectClient: { detect: vi.fn(), segment: vi.fn() } }))
 
 const IMAGE = { name: 'wall.jpg', width: 1000, height: 1500, dataUrl: 'data:image/png;base64,AAAA' }
 const PINK = '#ec4899'
@@ -26,7 +31,71 @@ const scanned = (): Route => ({
 })
 const members = (r: Route) => r.holds.filter((h) => h.inRoute).map((h) => h.id)
 
+/** A hold the detector finds near (0.5, 0.5). */
+const SHAPE: DetectedHold = {
+  id: 'tap',
+  center: { u: 0.51, v: 0.49 },
+  radius: 0.04,
+  outline: [
+    { u: 0.47, v: 0.49 },
+    { u: 0.51, v: 0.46 },
+    { u: 0.55, v: 0.49 },
+    { u: 0.51, v: 0.52 },
+  ],
+  color: '#ec4899',
+  score: 0.8,
+  types: [{ type: 'jug', p: 0.5 }],
+  facing: null,
+  usage: { hand: true, foot: true },
+}
+const TAP = { u: 0.5, v: 0.5 }
+
+beforeEach(() => {
+  vi.mocked(detectClient.segment).mockReset().mockResolvedValue(null)
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
 describe('segmentTap', () => {
+  it('returns the outlined hold that is under the finger', async () => {
+    vi.mocked(detectClient.segment).mockResolvedValue(SHAPE)
+    expect(await segmentTap(IMAGE, TAP, [])).toEqual({ u: 0.51, v: 0.49, radius: 0.04, outline: SHAPE.outline, color: '#ec4899' })
+    expect(detectClient.segment).toHaveBeenCalledWith(IMAGE.dataUrl, TAP, expect.any(AbortSignal))
+  })
+
+  it.each([
+    ['nothing is found', () => Promise.resolve(null)],
+    ['the shape has no outline', () => Promise.resolve({ ...SHAPE, outline: null })],
+    ['the shape is as big as a wall', () => Promise.resolve({ ...SHAPE, radius: 0.6 })],
+    ['the search fails', () => Promise.reject(new Error('Out of memory'))],
+  ])('keeps the circle when %s', async (_name, answer) => {
+    vi.mocked(detectClient.segment).mockImplementation(answer)
+    expect(await segmentTap(IMAGE, TAP, [])).toEqual(circleAt(IMAGE, TAP, []))
+  })
+
+  it('keeps the circle when the answer is slow, and cancels the search', async () => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    vi.mocked(detectClient.segment).mockImplementation((_photo, _point, given) => {
+      signal = given
+      return new Promise(() => {})
+    })
+    const result = segmentTap(IMAGE, TAP, [])
+    await vi.advanceTimersByTimeAsync(TAP_LIMIT_MS)
+    expect(await result).toEqual(circleAt(IMAGE, TAP, []))
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('does not outline a hold that is already there a second time', async () => {
+    vi.mocked(detectClient.segment).mockResolvedValue(SHAPE)
+    const holds = [found('there', 0.515, 0.49, PINK, true, 0.04)]
+    expect(await segmentTap(IMAGE, TAP, holds)).toEqual(circleAt(IMAGE, TAP, holds))
+    // A small hold on a big volume is another hold.
+    const volume = [found('volume', 0.6, 0.55, PINK, true, 0.2)]
+    expect((await segmentTap(IMAGE, TAP, volume)).outline).toEqual(SHAPE.outline)
+  })
+
   it('returns a circle under the finger with the size of the holds nearby', async () => {
     const holds = [
       ...[0.02, 0.022, 0.024].map((radius, i) => found(`near${i}`, 0.5 + i * 0.05, 0.5, PINK, true, radius)),
@@ -38,6 +107,32 @@ describe('segmentTap', () => {
 
   it('uses the normal size on an empty photo', async () => {
     expect((await segmentTap(IMAGE, { u: 0.1, v: 0.9 }, [])).radius).toBe(DEFAULT_HOLD_RADIUS)
+  })
+})
+
+describe('shapeTappedHold', () => {
+  const hold = createHold({ id: 'new', ...circleAt(IMAGE, TAP, []) })
+  const shape = { u: 0.51, v: 0.49, radius: 0.04, outline: SHAPE.outline, color: SHAPE.color }
+  const withHold = () => addTappedHold(scanned(), scanned().holds, hold)
+
+  it('gives the circle its shape, and changes nothing else about it', () => {
+    const shaped = shapeTappedHold(withHold(), hold, shape)
+    expect(shaped.holds).toHaveLength(7)
+    expect(shaped.holds[6]).toEqual({ ...withHold().holds[6], ...shape })
+    // Taken out of the route in the meantime, it stays out.
+    expect(shapeTappedHold(toggleInRoute(withHold(), 'new'), hold, shape).holds[6]).toMatchObject({ inRoute: false, outline: SHAPE.outline })
+  })
+
+  it('leaves a hold that was moved or deleted in the meantime alone', () => {
+    const moved = moveHold(withHold(), 'new', { u: 0.6, v: 0.6 })
+    expect(shapeTappedHold(moved, hold, shape)).toBe(moved)
+    const deleted = removeHold(withHold(), 'new')
+    expect(shapeTappedHold(deleted, hold, shape)).toBe(deleted)
+  })
+
+  it('leaves the circle when no shape was found', () => {
+    const route = withHold()
+    expect(shapeTappedHold(route, hold, circleAt(IMAGE, TAP, []))).toBe(route)
   })
 })
 

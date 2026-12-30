@@ -12,19 +12,35 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
 | C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
-| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell |
-| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI |
+| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts. Left: screenshots at 390x844, simulator and iPhone checks |
+| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker. Left: stepping through uncertain holds, timing a typical correction |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
 | C-010 | Claude | P2 | READY | C-004 | M | Every profile input matters; fatigue |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
 | C-012 | Claude | P2 | REVIEW | - | S | Climber in the 3D view. Retired, not built: the app is now 2D only |
 | G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |
 | G-002 | Gemini | P0 | DONE | - | S | Dataset, model, and license research |
-| G-003 | Gemini | P1 | REVIEW | G-001 | M | Better classical detector, route proposals |
+| G-003 | Codex (from Gemini) | P1 | REVIEW | G-001 | M | Better classical detector, route proposals. Measured below |
 | G-004 | Gemini | P1 | BLOCKED | G-001, G-002 | L | In-browser segmentation model |
 | G-005 | Gemini | P1 | REVIEW | G-003 | M | Route grouping and start/finish |
 | G-006 | Gemini | P2 | BLOCKED | G-004 | L | Hold type and facing classifier |
 | G-007 | Gemini | P2 | REVIEW | G-001 | M | Perspective and scale |
+
+## Climb creation mission, 2026-12-30
+
+**Reassignment:** for this mission only, `src/detect/**` and `tools/cv/**` moved from Gemini to Codex (vector). Claude did the rest. Ownership returns to [AGENTS.md](AGENTS.md) afterwards.
+
+Detection on 19 real photos with 1,688 labeled holds, copied from [tools/cv/README.md](tools/cv/README.md):
+
+| | Recall | Precision |
+|---|---|---|
+| All photos (goal: recall at least 65%, precision at least 50%) | 37.4% → **65.9%** | 50.0% → **52.2%** |
+| Held-out gym, 2 photos, 128 labels (goal: higher recall) | 46.1% → **73.4%** | 81.9% → **77.7%** |
+
+- All three goals were met. The margins on all photos are small, that figure includes the gym used for tuning, and precision on the held-out gym fell. 575 holds are still missed and 1,020 reports are wrong.
+- Tap correction outlined 49 of 126 difficult misses well enough (IoU at least 0.50). A wrong or missing outline still gives a hold.
+- Mean time went from 39 to 204 ms per photo on the development Mac. **The goal of about 2 seconds on a phone is not measured.**
+- Not yet done, on an iPhone 16: detection speed, the worker under `crux://app`, camera, recording, blob video playback, gestures and app kill. See [docs/IOS.md](docs/IOS.md#physical-iphone-checks).
 
 ## External blockers
 

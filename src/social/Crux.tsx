@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
-import App from '../App'
+import App, { type PostActions, type StudioHandle } from '../App'
 import { Modal } from '../components/Modal'
+import { cleanUpVideos } from '../media/videoCleanup'
 import { createId } from '../model/route'
 import { loadClimber } from '../climber/profile'
 import { emptyBoard, shareSchema, snapshot, toggle, type Board, type Change, type Post, type Profile } from './posts'
 import { localBoard } from './store'
 import { Avatar, PostCard } from './PostCard'
 import { Composer } from './Composer'
+import { DraftsSection } from './DraftsSection'
 import { Icon } from './Icon'
 import './social.css'
 
@@ -128,7 +130,9 @@ export function Crux() {
   const [origin, setOrigin] = useState<Tab>('Feed')
   const [direction, setDirection] = useState<'forward' | 'back'>('forward')
   const [following, setFollowing] = useState(false)
-  const [draft, setDraft] = useState<Post | null>(null)
+  /** The post being composed, and the way back to the climb it is made from. */
+  const [draft, setDraft] = useState<{ post: Post; climb: PostActions } | null>(null)
+  const studio = useRef<StudioHandle>(null)
   const [edit, setEdit] = useState<Profile | null>(null)
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const start = useRef<{ x: number; y: number } | null>(null)
@@ -141,6 +145,8 @@ export function Crux() {
       .then(setBoard)
       .catch(() => setNotice({ text: 'Unable to open local storage.', error: true }))
       .finally(() => setReady(true))
+    // The iOS app has one window, so nothing else can be using a video that an earlier launch left behind.
+    if (window.location.protocol === 'crux:') void cleanUpVideos({ leftovers: true })
   }, [])
   useEffect(() => {
     if (!notice || notice.error) return
@@ -176,6 +182,12 @@ export function Crux() {
   function visit(p: Profile) {
     if (!view) setOrigin(tab)
     navigate('Profile', p.id === user ? '' : p.id)
+  }
+
+  /** Open the climb first, so the studio does not show the last one for a moment. */
+  async function resume(id: string) {
+    await studio.current?.openClimb(id)
+    navigate('Climb')
   }
 
   /** Open the feed at the top, where a new post is. */
@@ -285,7 +297,11 @@ export function Crux() {
       {toast}
       {/* Stays mounted when hidden, so the open climb survives a tab change. */}
       <div className="studio-space" data-direction={direction} hidden={tab !== 'Climb'}>
-        <App active={tab === 'Climb' && !draft} onPost={(r) => setDraft(snapshot(r, me))} />
+        <App
+          ref={studio}
+          active={tab === 'Climb' && !draft}
+          onPost={(route, climb) => setDraft({ post: snapshot(route, me, route.video ?? null), climb })}
+        />
       </div>
 
       {tab !== 'Climb' && (
@@ -388,6 +404,8 @@ export function Crux() {
               </section>
             )}
 
+            {tab === 'Profile' && mine && <DraftsSection onOpen={(id) => void resume(id)} />}
+
             {posts.length === 0 && (
               <section className="empty">
                 <h2>{empty.title}</h2>
@@ -418,10 +436,12 @@ export function Crux() {
 
       {draft && (
         <Composer
-          draft={draft}
+          draft={draft.post}
           close={() => setDraft(null)}
+          onVideoChange={draft.climb.saveVideo}
           publish={async (value) => {
             if (!(await write([{ table: 'posts', value }]))) return false
+            draft.climb.markPosted(value.id)
             setDraft(null)
             showNewest('Climb posted on this device.')
             return true

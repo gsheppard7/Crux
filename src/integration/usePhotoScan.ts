@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Route, RouteImage } from '../model/schema'
-import { classicalDetector } from './classicalDetector'
+import { detectClient } from './detectClient'
 import { detectionToHolds, type DetectedRoute } from './detectionToHolds'
-import { loadImageData, runDetector } from './runDetector'
 import type { DetectionSource } from '../components/DetectPanel'
 
 /** `choices` means holds were found, but on more than one possible route. */
@@ -43,24 +42,26 @@ export function usePhotoScan(route: Route, revision: number, commit: Commit) {
 
   useEffect(() => {
     if (!scanning || !request || !photo) return
-    let cancelled = false
+    const cancel = new AbortController()
     const finish = (status: ScanStatus) => {
       setOutcome({ routeId: id, photo, status })
       setRequest(null)
     }
     const start = async () => {
       try {
-        const pixels = await loadImageData(photo)
-        if (cancelled) return
-        const result = await runDetector(classicalDetector, pixels, {
-          color: null,
-          sensitivity: 0.55,
-          // Kept off-route, so choosing another color later needs no new detection.
-          includeOtherColors: true,
-          metersPerPixel,
-          wallAngleDeg: angleDeg,
-        })
-        if (cancelled) return
+        const result = await detectClient.detect(
+          photo,
+          {
+            color: null,
+            sensitivity: 0.55,
+            // Kept off-route, so choosing another color later needs no new detection.
+            includeOtherColors: true,
+            metersPerPixel,
+            wallAngleDeg: angleDeg,
+          },
+          cancel.signal,
+        )
+        if (cancel.signal.aborted) return
         const best = result.routes.reduce((top, r, i) => (r.confidence > result.routes[top].confidence ? i : top), 0)
         const found = result.routes.length > 0 ? detectionToHolds(result, best, true) : null
         if (!found?.holds.length) {
@@ -70,13 +71,13 @@ export function usePhotoScan(route: Route, revision: number, commit: Commit) {
         commit(found.holds, result.wall.floorV, true, { ...found, source: { routeId: id, photo, revision } })
         finish(result.routes.length > 1 ? 'choices' : 'found')
       } catch {
-        if (!cancelled) finish('failed')
+        if (!cancel.signal.aborted) finish('failed')
       }
     }
-    // Lets the photo appear before detection keeps the main thread busy.
+    // Lets the photo appear first, because decoding it, or detection without a worker, keeps the main thread busy.
     const timer = window.setTimeout(() => void start(), 50)
     return () => {
-      cancelled = true
+      cancel.abort()
       window.clearTimeout(timer)
     }
   }, [scanning, request, photo, id, revision, metersPerPixel, angleDeg, commit])

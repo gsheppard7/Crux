@@ -4,11 +4,13 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-27. The author had file tools only, so the descriptions below come from reading the code. The latest recorded web result is a **pass on commit `ffa79d3`**, the end of the tenth repair: Citadel ran `npm run check` on 2026-12-27 and it exited with 0. QA reports that it included 24 motion and 14 detection measurement tests. Later commits have no recorded run. The ninth and eighth repairs also passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+Updated 2026-12-30. The author had file tools only, so the descriptions below come from reading the code. On 2026-12-30 the new detector, the four-step studio, drafts, several routes per photo and two-page video posts were joined into one flow. **That work has no check result recorded here yet**, and nothing in it has run on an iPhone.
+
+The latest recorded web result is a **pass on commit `ffa79d3`**, the end of the tenth repair: Citadel ran `npm run check` on 2026-12-27 and it exited with 0. QA reports that it included 24 motion and 14 detection measurement tests. Later commits have no recorded run. The ninth and eighth repairs also passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | **Passed on `ffa79d3`**, 2026-12-27 |
+| Web check | Types, lint, tests and web build pass | **Passed on `ffa79d3`**, 2026-12-27. Not recorded for the current code |
 | Compiled | Swift compiles and the web files are in the app | **Not recorded** |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
@@ -62,6 +64,7 @@ The simulator uses the Mac's network, so disconnect the Mac to test offline use.
 - Page navigation is limited to the bundled origin. The host does not block other network requests made by a page, and there is no Content Security Policy. The app is offline because its code makes no such requests.
 - JSON exports are handed to the iOS share sheet.
 - Videos play inside the page (`allowsInlineMediaPlayback`), and only sound needs a tap to start (`mediaTypesRequiringUserActionForPlayback = .audio`). The navigation rules refuse to open a blob as a page. They should not affect a blob used by a video inside the page. `testLoadsMetadataOfABlobVideo` checks this in a simulator; it has no recorded run.
+- Hold detection runs in a module worker loaded from `crux://app`. Whether WKWebView starts one from a custom scheme is **not proven on a device**. If it does not start within 4 seconds or fails, the same code runs on the main thread. The answer is the same, but the screen does not respond while it works.
 - The page sets `viewport-fit=cover` and handles safe areas in CSS (`src/index.css`). The host adds no insets of its own.
 - If the web process stops, a retry screen reloads the page.
 
@@ -71,7 +74,8 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 | Data | Where |
 |---|---|
-| Saved climbs: photo, holds, climber profile, last beta, thumbnail | IndexedDB database `crux` |
+| Saved climbs and drafts: holds, studio step, progress, climber profile, last beta, thumbnail, reference to a video | IndexedDB database `crux` |
+| Wall photos. Each is stored once, however many routes use it, and deleted with the last of them | IndexedDB database `crux`, store `photos` |
 | Profiles, posts, likes, saves, follows and comments | IndexedDB database `crux-community` |
 | Climb videos, each with a small poster image, stored as Blobs | IndexedDB database `crux-media` |
 | Current draft, with its photo if it fits, or a fingerprint of the photo if not | localStorage `crux:draft:v1` |
@@ -80,6 +84,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
+- **Drafts:** a climb started from a photo is a draft until it is posted. Drafts are listed on the user's own profile and under Climbs, and open at the step where they were left. Climbs saved before drafts existed still open and are not listed as drafts.
 - **Which copy opens:** the draft and the saved climb both store when they were last edited. If the saved climb is newer, because the draft could not be written, it opens instead of the draft. Until the two are compared, the library is not written. Edits made in that time go to the draft, which keeps its old edit time. If the saved climb then proves newer, those edits are first saved as a separate climb named "… (unsaved edits)", and a message says so. This also works after a relaunch. If that copy cannot be written, the draft stays open with the warning below.
 - **If they cannot be compared:** a warning offers Try again and Keep this version. Until one of them settles it, the library is not written and no other climb can be opened. Edits go to the draft only. If localStorage is also full, they are not stored, and the app says that autosave failed.
 - **Samples:** each time a sample is loaded it becomes a new climb in the library, so an edited copy is never replaced. Unwanted copies must be deleted by hand.
@@ -99,16 +104,16 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Videos
 
-- A post can have a second page with a video that the user picks or records. Posts store only a reference to it.
+- A post can have a second page with a video that the user picks or records, in the Post step or while writing the post. The climb and the post store only a reference to it.
 - Files over 500 MB, files that do not decode, and full storage each give their own message. The earlier video and the text of the post stay as they were.
 - Videos are stored as iOS supplies them. Unlike photos, they are not re-encoded, so location data may remain in them. They are never uploaded, and shared post files leave them out.
-- Deleting a post keeps its video, because a climb may use it too. `deleteUnusedVideos` in `src/media/videoStore.ts` frees the space, but **nothing calls it yet**. The caller must list the videos of all posts, climbs and drafts.
+- A video that was replaced, or whose climb or post was deleted, is removed only when no saved climb, open or parked route, undo step or post refers to it (`src/media/videoCleanup.ts`). If any of these cannot be read, nothing is deleted. The iPhone app also checks every stored video at launch, to remove those left by a save that was cut off.
 
 ## Known limits
 
 - Planning freezes the screen for up to about 8 seconds, its time limit (C-006). It ran for 1.7 s on the samples on the development Mac; there is no iPhone figure. If a slower phone reaches the limit, it can return a different beta from the Mac.
 - Beta is an estimate. It does not show that a move is safe or possible.
-- Detection has no new real-photo measurements since the route grouping change. Expect to correct holds.
+- Detection finds 65.9% of the labeled holds on 19 real photos, and 52.2% of what it reports is a hold. On the held-out gym (two photos, 128 labels) these are 73.4% and 77.7%. It takes about 0.2 s per photo on the development Mac; **there is no iPhone figure**. Expect to correct holds. See [tools/cv/README.md](../tools/cv/README.md).
 - The route and beta view is 2D only, so depth is not shown.
 - Photos are treated as flat and front-on.
 
@@ -162,6 +167,17 @@ Do these with the Mac offline. **None have been done.**
 ## Physical iPhone checks
 
 **Not done.** These need a signed build, which is outside this work. Record the iPhone model, iOS version and commit. Include the smallest and oldest iPhone available.
+
+**Climb creation, on an iPhone 16**
+- [ ] Detection time from choosing a 12 MP photo to seeing the holds. The goal is about 2 seconds at most.
+- [ ] The detection worker starts under `crux://app`. In Safari's Web Inspector, `detectWorker` is listed as a worker, and the photo can be pinched while holds are being found.
+- [ ] A tap on a missed hold adds it at once, and its outline follows. Note how often the outline is wrong.
+- [ ] Take a photo and record a video with the camera from inside the app.
+- [ ] A stored video plays from its blob in the Post step and on page 2 of the post, also after a relaunch.
+- [ ] Pinch, two-finger pan, undo and redo work in Holds, Size, Beta and Post. Dragging and pinching the climber in Size does not move the photo.
+- [ ] The photo takes at least 60% of the screen height in every step, and every control is easy to hit.
+- [ ] Force quit in each step, reopen, and open the draft from Profile. It resumes at that step with its holds, size, beta and video.
+- [ ] Make a second route on the same photo, then post the first. Only the posted one leaves Drafts.
 
 **Photos and permissions**
 - [ ] A HEIC photo from the camera roll opens, the right way up.

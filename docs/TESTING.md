@@ -9,9 +9,16 @@
 | One area | `npx vitest run src/planner` |
 | Watch | `npm run test:watch` |
 | See `console.log` from passing tests | `npx vitest run --disable-console-intercept --silent=false <file>` |
+| Whole flow, from a photo to a two-page post | `npx vitest run src/App.flow.test.tsx` |
 | Synthetic detection harness (G-001) | `npm run measure:harness` |
 | Motion before and after C-005, with planning, animation preparation and drawing times | `npm run measure:motion` |
 | Old and new app detector, and route grouping before and after G-005, synthetic images | `npm run measure:detection` |
+
+## The flow test
+
+`src/App.flow.test.tsx` renders the real `Crux` with the real detector, planner and storage (on `fake-indexeddb`). Only what jsdom lacks is stubbed: decoding images and videos, and `Worker`. The worker stub runs the real worker code. The test imports a drawn wall, corrects holds, sizes the climber, finds a beta, makes a second route, restarts twice, resumes from Drafts, adds a video, posts and swipes to it. Two more tests cover full storage and a failing worker.
+
+Unmounting imitates an app kill, but modules stay loaded, so it does not replace the force quit check on a phone. The drawn wall says nothing about detection accuracy.
 
 ## iPhone app
 
@@ -46,9 +53,9 @@ No result is recorded yet for any of them. The web check does have one; see the 
 
 ## Known gaps
 
-- No browser test of the whole flow. Component tests run in jsdom, which has no layout, so they cannot find overlap or safe-area problems.
+- The flow test runs in jsdom, not in a browser. jsdom has no layout, so no test can find overlap or safe-area problems, or show that a real worker starts or a real video plays.
 - Swift tests cover the file server and blob URLs only, not the share sheet, permissions or the retry screen.
-- No real photos in the repository. The G-001 set is kept local, and the current route grouping has not been measured on it.
+- No real photos in the repository, so `npm run check` does not measure detection on them. The G-001 set is kept local. It was measured on 2026-12-30 ([results](../tools/cv/README.md)), but it covers two gyms only, the held-out one has two photos, and start and finish accuracy is not established.
 - No comparison with real climbs. Passing tests show the model is consistent, not that a beta works on the wall.
 - Timings depend on the machine. Report before and after on the same one, with nothing else running.
 - Some tests have time limits, so a busy or sleeping machine can fail them. `vite.config.ts` limits Vitest to a quarter of the cores to reduce this. If tests time out or workers do not start, rerun on an idle, awake machine before looking for a code fault. Do not raise the limits to get a pass.

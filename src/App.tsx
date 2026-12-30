@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import type { Hold, Route, RouteImage, Studio, StudioStep } from './model/schema'
 import { fitView, type Normalized, type ViewState } from './model/coords'
 import {
@@ -45,12 +45,16 @@ import {
   listRoutesForPhoto,
   loadClimb,
   nextEditStamp,
+  onLibraryChange,
   saveClimb,
   savedEditStamp,
   type SaveOptions,
 } from './lib/library'
+import { cleanUpVideos, dropVideo, protectVideos } from './media/videoCleanup'
+import { VideoPicker } from './media/VideoPicker'
+import type { VideoRef } from './media/videoRef'
 import type { Rgb } from './integration/holdColor'
-import { addTappedHold, chooseColorRoute, circleAt, holdsOfColor, segmentTap } from './integration/holdTools'
+import { addTappedHold, chooseColorRoute, circleAt, holdsOfColor, segmentTap, shapeTappedHold } from './integration/holdTools'
 import { EditorCanvas, type CanvasFigure, type Tool } from './components/EditorCanvas'
 import { Kbd } from './components/HoldInspector'
 import type { BetaPlayback } from './components/BetaPanel'
@@ -146,7 +150,34 @@ async function loadLatestClimb(id: string): Promise<Route> {
   return loadClimb(id)
 }
 
-export default function App({ initialRoute, active=true, onPost }: { initialRoute?: () => Route; active?:boolean; onPost?:(route:Route)=>void }) {
+/** What the post composer can change in the climb it was opened for. */
+export interface PostActions {
+  /** Keep the video chosen in the composer with the climb. */
+  saveVideo: (video: VideoRef | null) => void
+  /** The climb has a post now, so it is no longer a draft. */
+  markPosted: (postId: string) => void
+}
+
+/** What the rest of the app can ask of the studio. */
+export interface StudioHandle {
+  /** Open a saved climb at the step where it was left. A failure is shown in the studio, so this never rejects. */
+  openClimb: (id: string) => Promise<void>
+}
+
+/** A second touch this soon after adding a hold is a double tap, not a wish to take the hold out again. */
+const DOUBLE_TAP_MS = 350
+
+export default function App({
+  initialRoute,
+  active = true,
+  onPost,
+  ref,
+}: {
+  initialRoute?: () => Route
+  active?: boolean
+  onPost?: (route: Route, actions: PostActions) => void
+  ref?: Ref<StudioHandle>
+}) {
   // The draft's own climber comes first. The stored one can belong to a climb that was opened just before the app closed.
   const [draftSession] = useState(() => (initialRoute ? null : loadDraftSession()))
   const [climber, setClimber] = useState<ClimberProfile>(() => draftSession?.climber ?? loadClimber())
@@ -170,7 +201,7 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   )
   const withSession = useCallback((r: Route) => sessionWith(r, climber, avatarColor), [climber, avatarColor])
   const editor = useRouteEditor(initialRoute, onNewerCopy, withSession, onPost ? blankRoute : undefined)
-  const { route, routeForSave, revision, editedAt, draftCheck, apply, amend, replace, forget } = editor
+  const { route, routeForSave, revision, editedAt, draftCheck, apply, amend, amendAll, replace, forget, states } = editor
   const reconciling = draftCheck !== 'done'
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [tool, setTool] = useState<Tool>('tap')
@@ -339,16 +370,34 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     resumeParked()
   }
 
+  /** Set to write the next version without the usual delay. */
+  const saveSoon = useRef(false)
   // Debounced library autosave (full bundle: route + session).
   useEffect(() => {
     // An outdated draft must not be saved over the newer climb it is being compared with.
     if (reconciling) return
     const { route: r } = versionForSave
     unsavedClimbs.current.set(r.id, versionForSave)
-    const timer = window.setTimeout(() => void persistClimb(versionForSave, { onlyExisting: looksUntouched(r) }), 1200)
+    const delay = saveSoon.current ? 0 : 1200
+    saveSoon.current = false
+    const timer = window.setTimeout(() => void persistClimb(versionForSave, { onlyExisting: looksUntouched(r) }), delay)
     return () => window.clearTimeout(timer)
   }, [versionForSave, reconciling, persistClimb])
   useEffect(() => onAppHide(flushClimbs), [flushClimbs])
+  // Leaving the studio for another tab, so the drafts listed there are up to date.
+  useEffect(() => {
+    if (active) return
+    const timer = window.setTimeout(flushClimbs, 0)
+    return () => window.clearTimeout(timer)
+  }, [active, flushClimbs])
+
+  // Videos that only this screen still refers to must not be deleted. A save can free one that was replaced.
+  const statesNow = useRef(states)
+  useEffect(() => {
+    statesNow.current = states
+  }, [states])
+  useEffect(() => protectVideos(() => [...statesNow.current, ...[...unsavedClimbs.current.values()].map((version) => version.route)]), [])
+  useEffect(() => onLibraryChange(() => void cleanUpVideos()), [])
 
   const selected = step === 'holds' ? getHold(route, selectedId) : undefined
   const issues = useMemo(() => validateRoute(route), [route])
@@ -464,13 +513,38 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     },
     [blockedByDraftCheck, openId, openName, loadRoute],
   )
+  /** Requests from outside the studio that came while the draft was still being compared with its saved copy. */
+  const afterDraftCheck = useRef<(() => void)[]>([])
+  const openClimbNow = useRef(openClimb)
+  useEffect(() => {
+    openClimbNow.current = openClimb
+    if (draftCheck === 'pending') return
+    for (const proceed of afterDraftCheck.current.splice(0)) proceed()
+  }, [openClimb, draftCheck])
+  useImperativeHandle(
+    ref,
+    () => ({
+      openClimb: async (id) => {
+        if (draftCheck === 'pending') await new Promise<void>((resolve) => void afterDraftCheck.current.push(resolve))
+        try {
+          await openClimbNow.current(id)
+        } catch (e) {
+          setToast({ message: (e as Error | null)?.message || 'Could not open this climb.', tone: 'error' })
+        }
+      },
+    }),
+    [draftCheck],
+  )
 
   const removeClimb = useCallback(
     /** If the climb is open, `next` opens in its place. Without it, that is a blank climb. */
     async (id: string, next?: Route) => {
       deletedClimbs.current.add(id)
       try {
+        // A climb that cannot be read can still be deleted. Its video then stays.
+        const doomed = openNow.current.route.id === id ? openNow.current.route : await loadLatestClimb(id).catch(() => null)
         await deleteClimb(id)
+        dropVideo(doomed?.video)
       } catch (e) {
         deletedClimbs.current.delete(id)
         throw e
@@ -483,6 +557,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
         if (next) adoptSession(next)
       }
       forget(id, next ?? blankRoute())
+      // Undo forgets the climb with the next render. If this runs before that, the next save tries again.
+      window.setTimeout(() => void cleanUpVideos(), 0)
       setToast({ message: 'Climb removed from library', tone: 'warn' })
     },
     [forget, clearFailure, adoptSession, resetStudio],
@@ -558,7 +634,10 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
     apply((r) => chooseColorRoute(r, ids))
     setToast({ message: 'The route is now the holds of this color. Holds you corrected stay as they are', tone: 'ok' })
   }
+  /** The hold added last, and when. */
+  const justAdded = useRef({ id: '', at: 0 })
   const tapHold = (id: string) => {
+    if (id === justAdded.current.id && performance.now() - justAdded.current.at < DOUBLE_TAP_MS) return
     apply((r) => toggleInRoute(r, id))
     setLastTappedId(id)
     if (id !== selectedId) setSelectedId(null)
@@ -566,12 +645,34 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
   const tapPhoto = async (point: Normalized) => {
     const { id, image, holds } = openNow.current.route
     if (!image.dataUrl) return
+    const onThisPhoto = (r: Route) => r.id === id && r.image.dataUrl === image.dataUrl
     setSelectedId(null)
-    const found = await segmentTap(image, point, holds).catch(() => circleAt(image, point, holds))
-    const hold = createHold(found)
-    // Checked here too, because the climb or photo can have changed while the shape was being found.
-    apply((r) => (r.id === id && r.image.dataUrl === image.dataUrl ? addTappedHold(r, holds, hold) : r))
+    // The circle comes at once. Its shape follows, and belongs to the same undo step.
+    const hold = createHold(circleAt(image, point, holds))
+    apply((r) => (onThisPhoto(r) ? addTappedHold(r, holds, hold) : r))
     setLastTappedId(hold.id)
+    justAdded.current = { id: hold.id, at: performance.now() }
+    const shape = await segmentTap(image, point, holds)
+    if (shape.outline) amendAll((r) => (onThisPhoto(r) ? shapeTappedHold(r, hold, shape) : r))
+  }
+
+  /** In every undo state too, because the replaced video may be deleted. */
+  const setVideo = (id: string, video: VideoRef | null) => {
+    const { route: open } = openNow.current
+    if (open.id === id && open.video?.id !== video?.id) dropVideo(open.video)
+    amendAll((r) => (r.id === id ? { ...r, video } : r))
+  }
+  /** The climb whose video is being saved. Its picker stays mounted until then, because it drops a video that finishes after it is gone. */
+  const [savingVideoFor, setSavingVideoFor] = useState<string | null>(null)
+  const postClimb = () => {
+    const { id } = route
+    onPost?.(routeForSave, {
+      saveVideo: (video) => setVideo(id, video),
+      markPosted: (postId) => {
+        saveSoon.current = true
+        amend((r) => (r.id === id ? { ...r, studio: { ...(r.studio ?? { ...NEW_STUDIO, step: 'post' as const }), postId } } : r))
+      },
+    })
   }
 
   const photoReads = useRef(0)
@@ -792,7 +893,8 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
       ? sizeStatus(route, hasWall)
       : null
   const lastTapped = inHolds && !selected && tool === 'tap' && !pickMode ? getHold(route, lastTappedId) : undefined
-  const progress = useMemo(() => (step === 'post' ? draftProgress(routeForSave) : null), [step, routeForSave])
+  const showPost = step === 'post' || savingVideoFor === route.id
+  const progress = useMemo(() => (showPost ? draftProgress(routeForSave) : null), [showPost, routeForSave])
 
   const dims = useMemo(() => bodyDims(climber), [climber])
   const { heightM } = climber
@@ -1106,12 +1208,23 @@ export default function App({ initialRoute, active=true, onPost }: { initialRout
           />
         </div>
         {progress && (
-          <div className="studio-step">
+          <div className="studio-step" hidden={step !== 'post'}>
             <PostStep
               route={route}
               progress={progress}
               apply={apply}
-              onPost={onPost && (() => onPost(routeForSave))}
+              onPost={onPost && postClimb}
+              busy={savingVideoFor === route.id}
+              videoControl={
+                onPost && (
+                  <VideoPicker
+                    key={route.id}
+                    video={route.video ?? null}
+                    onChange={(video) => setVideo(route.id, video)}
+                    onBusyChange={(busy) => setSavingVideoFor((id) => (busy ? route.id : id === route.id ? null : id))}
+                  />
+                )
+              }
               sheetHidden={moreOpen}
             />
           </div>

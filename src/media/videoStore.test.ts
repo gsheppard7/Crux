@@ -1,43 +1,9 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { beforeEachWrite } from '../test/storage'
+import { cloneSharingBlobs, POSTER, stubVideoDecoder as stubDecoder } from '../test/video'
 import { videoRefSchema } from './videoRef'
-import { deleteUnusedVideos, deleteVideo, loadVideo, MAX_VIDEO_BYTES, saveVideo } from './videoStore'
-
-const nativeClone = globalThis.structuredClone
-
-/** Node cannot clone jsdom's Blobs, which fake-indexeddb asks it to. Blobs never change, so sharing them is equivalent. */
-function cloneSharingBlobs(value: unknown): unknown {
-  if (value instanceof Blob) return value
-  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, cloneSharingBlobs(item)]))
-  }
-  return nativeClone(value)
-}
-
-const POSTER = new Blob(['poster'], { type: 'image/jpeg' })
-
-/** jsdom does not decode media, so answer as a browser would. */
-function stubDecoder({ loads = true, seeks = true, width = 1080 } = {}) {
-  const create = document.createElement.bind(document)
-  vi.spyOn(document, 'createElement').mockImplementation(((tag: string) => {
-    const el = create(tag)
-    if (tag !== 'video') return el
-    const fire = (type: string) => queueMicrotask(() => el.dispatchEvent(new Event(type)))
-    Object.defineProperties(el, {
-      load: { value: () => {} },
-      src: { set: () => fire(loads ? 'loadedmetadata' : 'error') },
-      currentTime: { set: () => seeks && fire('seeked') },
-      duration: { value: 12.5 },
-      videoWidth: { value: width },
-      videoHeight: { value: width && 1920 },
-      readyState: { value: 4 },
-    })
-    return el
-  }) as typeof document.createElement)
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as never)
-  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(POSTER))
-}
+import { deleteVideo, listVideoIds, loadVideo, MAX_VIDEO_BYTES, saveVideo } from './videoStore'
 
 function stubEstimate(quota: number, usage: number) {
   Object.defineProperty(navigator, 'storage', { configurable: true, value: { estimate: async () => ({ quota, usage }) } })
@@ -146,12 +112,11 @@ describe('replacing and removing', () => {
     expect(await (await loadVideo(second.id))?.blob.text()).toBe('second')
   })
 
-  it('deletes only the videos that are not in use', async () => {
+  it('lists what is stored', async () => {
     stubDecoder()
-    const [a, b, c] = [await saveVideo(clip('a')), await saveVideo(clip('b')), await saveVideo(clip('c'))]
-    await deleteUnusedVideos([b.id])
-    expect(await loadVideo(a.id)).toBeNull()
-    expect(await (await loadVideo(b.id))?.blob.text()).toBe('b')
-    expect(await loadVideo(c.id)).toBeNull()
+    const [a, b] = [await saveVideo(clip('a')), await saveVideo(clip('b'))]
+    expect((await listVideoIds()).sort()).toEqual([a.id, b.id].sort())
+    await deleteVideo(a.id)
+    expect(await listVideoIds()).toEqual([b.id])
   })
 })

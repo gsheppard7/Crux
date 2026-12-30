@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { listClimbs, loadClimbPhoto, loadNewerClimb, nextEditStamp, readEditStamp, saveClimb } from '../lib/library'
+import { videoIdInRoute } from '../media/videoRef'
 import type { Route, RouteImage } from '../model/schema'
 import { amend, canRedo, canUndo, commit, createHistory, redo, rollback, undo, type History } from '../model/history'
 import { awaitsPhoto, NO_MATCH, withStoredPhoto } from '../model/photo'
@@ -38,6 +39,7 @@ type Action =
   | { type: 'commit'; route: Route; leaving?: Route['session'] }
   | { type: 'apply'; fn: (r: Route) => Route; opts?: CommitOptions }
   | { type: 'amend'; fn: (r: Route) => Route }
+  | { type: 'amend-all'; fn: (r: Route) => Route }
   | { type: 'restore-photo'; routeId: string; photo: RouteImage }
   | { type: 'reconcile'; route: Route }
   | { type: 'forget'; routeId: string; fallback: Route }
@@ -104,11 +106,11 @@ function forgetRoute(state: History<Route>, routeId: string, fallback: Route): H
  * saved plan and climber, the video, the studio step and the post. An older
  * video may be deleted by now, and undoing an edit must not turn a posted climb
  * back into a draft. Sizing the climber is an edit, so if undo changes the wall
- * scale, whether it was set goes back with it.
+ * scale, or how it was set, whether it was set goes back with it.
  */
 function withLatest(state: Route, { session, video, studio, wall }: Route): Route {
   if (!studio) return { ...state, session, video, studio }
-  const sameScale = state.wall.metersPerPixel === wall.metersPerPixel
+  const sameScale = state.wall.metersPerPixel === wall.metersPerPixel && state.wall.scaleSource === wall.scaleSource
   return {
     ...state,
     session,
@@ -149,6 +151,8 @@ function reducer(state: History<Route>, action: Action): History<Route> {
       return sealUnknownPhotos(state.present, commit(state, action.fn(state.present), action.opts))
     case 'amend':
       return amend(state, action.fn(state.present))
+    case 'amend-all':
+      return mapStates(state, action.fn)
     case 'restore-photo':
       return restorePhoto(state, action.routeId, action.photo)
     case 'reconcile':
@@ -305,6 +309,12 @@ export function parkedClimbs(): RouteVersion[] {
   } catch {
     return []
   }
+}
+
+/** The IDs of the videos that the draft and the parked climbs refer to. Throws if any of them cannot be read. */
+export function storedVideoIds(): string[] {
+  const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '')
+  return keys.filter((key) => key === DRAFT_STORAGE_KEY || key.startsWith(PARKED_PREFIX)).flatMap((key) => videoIdInRoute(localStorage.getItem(key)) ?? [])
 }
 
 /** The draft to open. If the app closed just after leaving this climb, the parked version is newer. */
@@ -511,6 +521,8 @@ export function useRouteEditor(
     dispatch({ type: 'apply', fn, opts })
   }, [])
   const amendRoute = useCallback((fn: (r: Route) => Route) => dispatch({ type: 'amend', fn }), [])
+  /** As `amend`, but also in every state that undo and redo return to. `fn` gets the states of other climbs too. */
+  const amendAll = useCallback((fn: (r: Route) => Route) => dispatch({ type: 'amend-all', fn }), [])
   const replace = useCallback((next: Route, leaving?: Route['session']) => dispatch({ type: 'commit', route: next, leaving }), [])
   /** Drop a climb deleted from the library. If it is open, `fallback` replaces it and its draft at once. */
   const forget = useCallback(
@@ -542,6 +554,7 @@ export function useRouteEditor(
       keepDraft,
       apply,
       amend: amendRoute,
+      amendAll,
       replace,
       forget,
       cancelEdit,
@@ -552,6 +565,8 @@ export function useRouteEditor(
       /** The state undo or redo would open. It can belong to another climb. */
       undoTarget: history.past[history.past.length - 1] ?? null,
       redoTarget: history.future[0] ?? null,
+      /** Everything undo, redo or a cancelled gesture can bring back, and the open route. */
+      states: [...history.past, history.present, ...history.future, ...(history.droppedFuture ?? [])],
       draftStatus,
     }),
     [
@@ -564,6 +579,7 @@ export function useRouteEditor(
       keepDraft,
       apply,
       amendRoute,
+      amendAll,
       replace,
       forget,
       cancelEdit,

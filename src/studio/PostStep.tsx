@@ -19,6 +19,7 @@ export function PostStep({
   progress,
   apply,
   onPost,
+  busy = false,
   videoControl,
   sheetHidden,
 }: {
@@ -27,7 +28,9 @@ export function PostStep({
   apply: (fn: (r: Route) => Route, opts?: CommitOptions) => void
   /** Missing outside the social app, where there is nowhere to post. */
   onPost?: () => void
-  /** The place for choosing and lining up a video. */
+  /** A video is being saved, and the post would miss it. */
+  busy?: boolean
+  /** The place for choosing a video. */
   videoControl?: ReactNode
   sheetHidden: boolean
 }) {
@@ -61,7 +64,7 @@ export function PostStep({
           onChange={(e) => apply((r) => setMeta(r, { grade: e.target.value }), { coalesceKey: 'meta:grade' })}
         />
         {onPost && (
-          <BarButton primary label="Post this climb" disabled={!hasPhoto} onClick={onPost}>
+          <BarButton primary label="Post this climb" disabled={!hasPhoto || busy} onClick={onPost}>
             Post
           </BarButton>
         )}

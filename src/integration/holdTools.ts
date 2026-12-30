@@ -2,8 +2,9 @@ import type { DetectedHold } from '../contracts/detection'
 import { hexToRgb, matchesNamedColor, matchesSample, type NamedColorName, type Rgb } from '../detect/color'
 import { groupHoldsIntoRoutes } from '../detect/routes'
 import type { Normalized, Size } from '../model/coords'
-import { addHold, chooseRouteHolds, DEFAULT_HOLD_RADIUS } from '../model/route'
+import { addHold, chooseRouteHolds, DEFAULT_HOLD_RADIUS, MAX_HOLD_RADIUS, MIN_HOLD_RADIUS } from '../model/route'
 import type { Hold, Route, RouteImage } from '../model/schema'
+import { detectClient } from './detectClient'
 
 /** The shape of a hold found under a finger. */
 export type TappedHold = Pick<Hold, 'u' | 'v' | 'radius' | 'outline' | 'color'>
@@ -27,13 +28,43 @@ export function circleAt(photo: Size, point: Normalized, holds: readonly Hold[])
   return { u: point.u, v: point.v, radius, outline: null, color: null }
 }
 
+/** How long to look for the shape of a tapped hold. After this the circle stays. */
+export const TAP_LIMIT_MS = 2000
+
+/** Whether a shape is a hold that is already there. Measured against the smaller one, so a hold on a volume is not. */
+const alreadyThere = (photo: Size, found: DetectedHold, holds: readonly Hold[]) =>
+  holds.some((h) => distance(photo, h, found.center) <= Math.min(h.radius, found.radius) * 0.8)
+
 /**
- * The hold at `point` of the photo. For now this is a circle sized from the
- * holds nearby. It is asynchronous so that real segmentation can replace it
- * without a change to its callers.
+ * The hold at `point` of the photo, with its outline. If no shape is found
+ * there in time, or it belongs to a hold that is already there, this is a circle
+ * sized from the holds nearby. It never rejects, so a tap always gives a hold.
  */
 export async function segmentTap(photo: RouteImage, point: Normalized, holds: readonly Hold[]): Promise<TappedHold> {
-  return circleAt(photo, point, holds)
+  const circle = circleAt(photo, point, holds)
+  if (!photo.dataUrl) return circle
+  const limit = new AbortController()
+  const timer = window.setTimeout(() => limit.abort(), TAP_LIMIT_MS)
+  const tooLate = new Promise<null>((resolve) => limit.signal.addEventListener('abort', () => resolve(null)))
+  try {
+    const found = await Promise.race([detectClient.segment(photo.dataUrl, point, limit.signal), tooLate])
+    if (!found?.outline || found.radius > MAX_HOLD_RADIUS || alreadyThere(photo, found, holds)) return circle
+    return { u: found.center.u, v: found.center.v, radius: Math.max(MIN_HOLD_RADIUS, found.radius), outline: found.outline, color: found.color }
+  } catch {
+    return circle
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+/**
+ * Give a hold that was just tapped in the shape found for it. A hold the user
+ * has moved, resized or deleted since is left alone.
+ */
+export function shapeTappedHold(route: Route, tapped: Hold, shape: TappedHold): Route {
+  const untouched = (h: Hold) => h.id === tapped.id && h.u === tapped.u && h.v === tapped.v && h.radius === tapped.radius && !h.outline
+  if (!shape.outline || !route.holds.some(untouched)) return route
+  return { ...route, holds: route.holds.map((h) => (untouched(h) ? { ...h, ...shape } : h)) }
 }
 
 /**

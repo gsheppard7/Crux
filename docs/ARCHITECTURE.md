@@ -3,7 +3,7 @@
 ## Data flow
 
 ```
-photo ─► imageFile (resize, strip EXIF) ─► HoldDetector ─► DetectionResult
+photo ─► imageFile (resize, strip EXIF) ─► detectClient ─► HoldDetector (worker) ─► DetectionResult
                                                               │ integration/
                                                               ▼
                  editor (user corrections) ◄──────────────► Route (saved, versioned)
@@ -11,15 +11,20 @@ photo ─► imageFile (resize, strip EXIF) ─► HoldDetector ─► Detection
 ClimberProfile ───────────────────────────────► buildContext ─┤
                                                               ▼
           candidates ─► pose ─► loads ─► ranking ─► Beta[] ─► skeletonAt(time) ─► 2D overlay on the photo
+
+Route (a draft until posted) + video reference ─► Composer ─► Post: page 1 beta photo, page 2 video
 ```
+
+A tap on a missed hold adds a circle at once. `segmentTap` then asks the same client for the hold's shape. If there is none, or it takes more than 2 seconds, the circle stays.
 
 ## Modules
 
 | Concern | Location | Owner |
 |---|---|---|
 | Detection contract | `src/contracts/` | Shared |
-| Computer vision | `src/detect/` | Gemini |
+| Computer vision | `src/detect/` | Gemini; Codex for the 2026-12-30 mission |
 | Detection to route holds | `src/integration/` | Claude |
+| Detection worker, and its fallback to the main thread | `src/integration/detectWorker.ts`, `detectClient.ts` | Claude |
 | Holds, routes, coordinates, saved format | `src/model/` | Claude |
 | Wall geometry | `src/model/coords.ts` (`wallFrame`) | Claude |
 | Climber profile and body dimensions | `src/climber/profile.ts` | Claude |
@@ -29,18 +34,22 @@ ClimberProfile ─────────────────────�
 | Search and ranking | `src/planner/search.ts` | Claude |
 | Explanations | `src/planner/explain.ts` | Claude |
 | Skeleton and playback | `src/avatar/skeleton.ts`, `src/state/usePlayback.ts` | Claude |
-| Climb library | `src/lib/library.ts` | Claude |
-| UI | `src/App.tsx`, `src/components/` | Claude |
+| Open route, undo, draft autosave | `src/state/useRouteEditor.ts` | Claude |
+| Climb library, drafts, photos stored once | `src/lib/library.ts` | Claude |
+| Videos: picking, storing, playing, cleanup | `src/media/` | Claude |
+| Studio: canvas and the steps Holds, Size, Beta, Post | `src/App.tsx`, `src/studio/`, `src/components/` | Claude |
+| Feed, profiles, drafts on the profile, composer, posts | `src/social/` | Claude |
 
 ## Decisions
 
 1. **Client-only until proven insufficient.** Detection and planning run in the browser. This keeps photos on the device and hosting simple. Add a backend only if a useful detector cannot run on a phone.
 2. **Detection sits behind a contract.** The UI and planner never import detector internals; the UI gets its color helpers from `src/integration/holdColor.ts`. See [API_CONTRACTS.md](API_CONTRACTS.md).
 3. **`planBeta(route, profile)` stays the planner's entry point** while its stages are separated (C-011).
-4. **Heavy work leaves the main thread.** Planner first (C-006), then the learned detector (G-004).
+4. **Heavy work leaves the main thread.** Detection and tap segmentation run in a module worker, which keeps the pixels of the last photo, so each photo is decoded once. If the worker cannot start or fails, the same code runs on the main thread. The planner still runs on the main thread (C-006).
 5. **Phone web app first, then iPhone.** One web codebase serves both. The iPhone app is a small Swift host that bundles the web build; see [IOS.md](IOS.md).
 6. **Saved routes stay portable.** Format changes follow [route-schema.md](route-schema.md).
 7. **The route and beta view is 2D only.** The climber is drawn over the photo by `AvatarOverlay`. The skeleton keeps its depth values, which the planner and drawing need. The 3D wall preview is retired (C-012).
+8. **A video is deleted only when nothing refers to it.** Saved climbs, open and parked routes, undo steps and posts are all checked. If any of them cannot be read, nothing is deleted.
 
 ## Planner in brief
 

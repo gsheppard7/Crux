@@ -148,6 +148,21 @@ describe('app detector', () => {
     expect(withOthers.holds.every((h) => h.radius <= MAX_HOLD_RADIUS)).toBe(true)
   })
 
+  it('passes the requested color on, so a faint chip of that color is found', async () => {
+    // The same picture as in src/detect/detector.test.ts: a blue hold, and a pink chip that a search for every color misses.
+    const image = createImageData(480, 600, { r: 204, g: 127, b: 165 })
+    for (let y = 120; y < 124; y++) for (let x = 110; x < 114; x++) image.data.set([215, 140, 175, 255], (y * 480 + x) * 4)
+    for (let y = 326; y <= 364; y++) {
+      for (let x = 176; x <= 224; x++) {
+        if (((x - 200) / 24) ** 2 + ((y - 345) / 19) ** 2 <= 1) image.data.set([40, 100, 225, 255], (y * 480 + x) * 4)
+      }
+    }
+    const chip = (r: DetectionResult) => r.holds.filter((h) => Math.abs(h.center.u - 112 / 480) < 0.01 && Math.abs(h.center.v - 122 / 600) < 0.01)
+    expect(chip(await runDetector(classicalDetector, image, { color: null, includeOtherColors: true }))).toHaveLength(0)
+    expect(chip(await runDetector(classicalDetector, image, { color: 'pink' }))).toHaveLength(1)
+    expect(chip(await runDetector(classicalDetector, image, { color: 'pink', includeOtherColors: true }))).toHaveLength(1)
+  })
+
   it('finds nothing for a color that is not on the wall', async () => {
     const result = await runDetector(classicalDetector, wallPhoto(), { color: 'green' })
     expect(result.holds).toEqual([])

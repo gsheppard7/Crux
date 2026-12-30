@@ -1,4 +1,5 @@
 import { useState, type CSSProperties, type FormEvent } from 'react'
+import { cleanUpVideos, dropVideo } from '../media/videoCleanup'
 import { createId } from '../model/route'
 import { share, toggle, type Board, type Change, type Post, type Profile, type ShareResult } from './posts'
 import { Icon } from './Icon'
@@ -68,10 +69,12 @@ export function PostCard({
     setSending(false)
   }
 
-  function remove() {
+  async function remove() {
     if (!window.confirm('Delete this post and its comments?')) return
-    // The video stays, because a climb or another post may use it. See deleteUnusedVideos.
-    void write([{ table: 'posts', value: post, remove: true }, ...actions.map((value) => ({ table: 'activity' as const, value, remove: true }))])
+    if (!(await write([{ table: 'posts', value: post, remove: true }, ...actions.map((value) => ({ table: 'activity' as const, value, remove: true }))]))) return
+    // The video goes only if no climb or other post uses it.
+    dropVideo(post.video)
+    void cleanUpVideos()
   }
 
   return (
@@ -120,7 +123,7 @@ export function PostCard({
           {show ? 'Hide beta' : 'View beta'}
         </button>
         {me.id === author.id && (
-          <button className="push muted" onClick={remove}>
+          <button className="push muted" onClick={() => void remove()}>
             Delete
           </button>
         )}

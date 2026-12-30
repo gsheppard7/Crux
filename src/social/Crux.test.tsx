@@ -1,8 +1,11 @@
 import 'fake-indexeddb/auto'
+import { useImperativeHandle, type Ref } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { PostActions, StudioHandle } from '../App'
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { downloadText } from '../lib/imageFile'
+import { deleteClimb, saveClimb } from '../lib/library'
 import { createEmptyRoute, createHold, setSession } from '../model/route'
 import type { Route } from '../model/schema'
 import type { VideoRef } from '../media/videoRef'
@@ -26,21 +29,36 @@ vi.mock('../lib/imageFile', async (importOriginal) => ({
   downloadText: vi.fn(),
 }))
 
-/** Stands in for the editor, which has its own tests. */
+/** What the studio was told about the climb being posted, and asked to open. */
+const climb = { saveVideo: vi.fn(), markPosted: vi.fn() } satisfies PostActions
+const openClimb = vi.fn(async (_id: string) => {})
+
+/** Stands in for the editor, which has its own tests. App.flow.test.tsx has the two together. */
 vi.mock('../App', () => ({
-  default: ({ active, onPost }: { active?: boolean; onPost?: (route: Route) => void }) => (
-    <div data-testid="studio" data-active={String(active)}>
-      <input aria-label="Draft note" />
-      <div role="toolbar">
-        <span>Tools</span>
+  default: function StudioStandIn({
+    active,
+    onPost,
+    ref,
+  }: {
+    active?: boolean
+    onPost?: (route: Route, actions: PostActions) => void
+    ref?: Ref<StudioHandle>
+  }) {
+    useImperativeHandle(ref, () => ({ openClimb }), [])
+    return (
+      <div data-testid="studio" data-active={String(active)}>
+        <input aria-label="Draft note" />
+        <div role="toolbar">
+          <span>Tools</span>
+        </div>
+        <div data-testid="editor-canvas">
+          <span>Canvas</span>
+        </div>
+        <p>Studio panel</p>
+        <button onClick={() => onPost?.(plannedRoute(), climb)}>Post</button>
       </div>
-      <div data-testid="editor-canvas">
-        <span>Canvas</span>
-      </div>
-      <p>Studio panel</p>
-      <button onClick={() => onPost?.(plannedRoute())}>Post</button>
-    </div>
-  ),
+    )
+  },
 }))
 
 const PHOTO = 'data:image/png;base64,eA=='
@@ -116,6 +134,7 @@ function swipe(el: Element, dx: number, dy = 0) {
 
 beforeEach(async () => {
   vi.mocked(downloadText).mockReset()
+  for (const mock of [climb.saveVideo, climb.markPosted, openClimb]) mock.mockClear()
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.deleteDatabase('crux-community')
     request.onsuccess = () => resolve()
@@ -248,6 +267,24 @@ describe('navigation', () => {
     click('Feed')
     expect(screen.getByRole('main').scrollTop).toBe(0)
   })
+})
+
+it('opens a draft in the studio from your own profile only', async () => {
+  await seed()
+  const studio = { step: 'size' as const, sizeSet: false, figure: null, postId: null }
+  await saveClimb({ ...plannedRoute(), id: 'draft', name: 'Pink line', studio }, { thumbnail: false })
+  render(<Crux />)
+  await enter(/^Bo/)
+  click('Ada')
+  expect(screen.getByRole('region', { name: 'Ada’s profile' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Drafts' })).not.toBeInTheDocument()
+  click('Back')
+  click('Profile')
+  const drafts = await screen.findByRole('region', { name: 'Drafts' })
+  fireEvent.click(within(drafts).getByRole('button', { name: 'Open draft Pink line' }))
+  await waitFor(() => expect(currentTab()).toBe('Climb'))
+  expect(openClimb.mock.calls).toEqual([['draft']])
+  await deleteClimb('draft')
 })
 
 it('puts the welcome page in a scroll container', async () => {
@@ -413,6 +450,10 @@ describe('climb videos', () => {
     click('Post climb')
     await screen.findByRole('article', { name: 'Roof line' })
     expect(deleteVideo).not.toHaveBeenCalled()
+    // The climb keeps the video, and is no longer a draft.
+    const [{ id }] = (await localBoard()).posts
+    expect(climb.saveVideo.mock.calls).toEqual([[video]])
+    expect(climb.markPosted.mock.calls).toEqual([[id]])
     first.unmount()
 
     render(<Crux />)
@@ -437,6 +478,7 @@ describe('climb videos', () => {
     expect(screen.getByLabelText('Caption')).toHaveValue('Finally')
     expect(within(dialog).getByText('send.mov')).toBeInTheDocument()
     expect(deleteVideo).not.toHaveBeenCalled()
+    expect(climb.markPosted).not.toHaveBeenCalled()
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Post climb' })).toBeEnabled())
     click('Post climb')
@@ -458,7 +500,7 @@ describe('climb videos', () => {
     expect(screen.getByLabelText('Caption')).toHaveValue('Finally')
   })
 
-  it('deletes only picked videos that no post uses', async () => {
+  it('returns each change of the video to the climb, and leaves deleting a replaced one to it', async () => {
     render(<Crux />)
     const dialog = await openComposer()
     choose()
@@ -467,11 +509,13 @@ describe('climb videos', () => {
     await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Replace' })).toBeEnabled())
     choose()
     await within(dialog).findByText('better.mov')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Remove' })).toBeEnabled())
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    expect(climb.saveVideo.mock.calls).toEqual([[video], [other], [null]])
+    click('Close')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(climb.markPosted).not.toHaveBeenCalled()
     expect(deleteVideo).not.toHaveBeenCalled()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Post climb' })).toBeEnabled())
-    click('Post climb')
-    await screen.findByRole('article', { name: 'Wall photo 1' })
-    await waitFor(() => expect(vi.mocked(deleteVideo).mock.calls).toEqual([['video_1']]))
   })
 
   it('leaves a sideways swipe to the two pages of a post', async () => {
@@ -497,14 +541,22 @@ describe('climb videos', () => {
     expect(vi.mocked(downloadText).mock.calls[0][1]).not.toContain('video_1')
   })
 
-  it('keeps the video when its post is deleted', async () => {
-    await seedVideo()
+  it('deletes the video with its post, unless a climb still has it', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await localBoard([
+      { table: 'posts', value: { ...arete, video } },
+      { table: 'posts', value: { ...arete, id: 'post_2', title: 'Second post', video: other } },
+    ])
+    await saveClimb({ ...plannedRoute(), id: 'owner', video }, { thumbnail: false })
     render(<Crux />)
     await enter(/^Ada/)
-    click('Delete')
-    await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument())
-    expect(deleteVideo).not.toHaveBeenCalled()
+    for (const name of ['Blue arete', 'Second post']) {
+      fireEvent.click(within(screen.getByRole('article', { name })).getByRole('button', { name: 'Delete' }))
+      await waitFor(() => expect(screen.queryByRole('article', { name })).not.toBeInTheDocument())
+    }
+    await waitFor(() => expect(deleteVideo).toHaveBeenCalled())
+    expect(new Set(vi.mocked(deleteVideo).mock.calls.flat())).toEqual(new Set(['video_2']))
+    await deleteClimb('owner')
   })
 
   it('drops the video reference of an imported post, even a broken one', async () => {

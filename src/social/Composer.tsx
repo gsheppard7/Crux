@@ -1,8 +1,7 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { Modal } from '../components/Modal'
 import { VideoPicker } from '../media/VideoPicker'
 import type { VideoRef } from '../media/videoRef'
-import { deleteVideo } from '../media/videoStore'
 import { PostCarousel } from './PostCarousel'
 import type { Post } from './posts'
 
@@ -24,26 +23,18 @@ export function Composer({
   close: () => void
   /** Resolves to false if the post was not saved. The composer then stays open as it is. */
   publish: (post: Post) => Promise<boolean>
-  /** Pass this to keep the chosen video with the climb. Its owner then also decides when to delete videos. */
-  onVideoChange?: (video: VideoRef | null) => void
+  /** The chosen video also stays with the climb, whether or not this is posted. The climb decides when a replaced one is deleted. */
+  onVideoChange: (video: VideoRef | null) => void
 }) {
   const [post, setPost] = useState(draft)
   const [saving, setSaving] = useState(false)
   const [posting, setPosting] = useState(false)
-  const picked = useRef<string[]>([])
   const video = post.video ?? null
 
-  /** Delete the videos picked here that nothing refers to. */
-  function discard(keep?: string) {
-    if (onVideoChange) return
-    for (const id of picked.current) if (id !== keep) void deleteVideo(id).catch(() => {})
-  }
-
   function changeVideo(next: VideoRef | null) {
-    if (next) picked.current.push(next.id)
     // Saving a video takes a while, so keep what was typed in the meantime.
     setPost((current) => ({ ...current, video: next }))
-    onVideoChange?.(next)
+    onVideoChange(next)
   }
 
   async function submit(e: FormEvent) {
@@ -51,14 +42,12 @@ export function Composer({
     const title = post.title.trim()
     if (!title || saving || posting) return
     setPosting(true)
-    if (await publish({ ...post, title })) discard(video?.id)
+    await publish({ ...post, title })
     setPosting(false)
   }
 
   function cancel() {
-    if (posting) return
-    discard()
-    close()
+    if (!posting) close()
   }
 
   return (

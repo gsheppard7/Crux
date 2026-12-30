@@ -1,11 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { DetectionResult, RouteProposal } from '../contracts/detection'
 import type { Hold, Route } from '../model/schema'
-import { classicalDetector } from '../integration/classicalDetector'
+import { detectClient } from '../integration/detectClient'
 import { detectionToHolds } from '../integration/detectionToHolds'
 import { hexToRgb, matchesNamedColor, NAMED_COLORS, type NamedColorName, type Rgb } from '../integration/holdColor'
 import { holdsOfColor } from '../integration/holdTools'
-import { loadImageData, runDetector } from '../integration/runDetector'
 import { BarButton, StepBar, StudioSheet } from '../studio/StudioSteps'
 import { Button, Field, Toggle } from './form'
 
@@ -160,8 +159,7 @@ export function DetectPanel({
     setBusy(true)
     dismiss()
     try {
-      const image = await loadImageData(source.photo)
-      const result = await runDetector(classicalDetector, image, {
+      const result = await detectClient.detect(source.photo, {
         color: sampledColor ? { rgb: sampledColor, tolerance: 18 } : named,
         sensitivity,
         includeOtherColors: includeOther,

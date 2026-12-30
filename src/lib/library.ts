@@ -1,3 +1,4 @@
+import { videoIdInRoute } from '../media/videoRef'
 import { photoSignature, withStoredPhoto } from '../model/photo'
 import type { Route, RouteImage, StudioStep } from '../model/schema'
 import { parseRouteJson, serializeRoute, type ParseResult } from '../model/serialize'
@@ -215,6 +216,35 @@ async function getMeta(db: IDBDatabase, id: string): Promise<ClimbMeta | undefin
   return idbReq(db.transaction(CLIMBS_STORE, 'readonly').objectStore(CLIMBS_STORE).get(id))
 }
 
+const listeners = new Set<() => void>()
+
+/** Run `fn` after a climb is saved or deleted, by any part of the app. Returns a function that stops it. */
+export function onLibraryChange(fn: () => void): () => void {
+  listeners.add(fn)
+  return () => void listeners.delete(fn)
+}
+const libraryChanged = () => {
+  for (const fn of [...listeners]) fn()
+}
+
+/** The IDs of the videos that saved climbs refer to. Rejects if any climb cannot be read, so that no video is taken for unused by mistake. */
+export async function savedVideoIds(): Promise<string[]> {
+  const db = await openDb()
+  try {
+    const tx = db.transaction([CLIMBS_STORE, CLIMB_DATA_STORE], 'readonly')
+    const [ids, dataIds, climbs] = await Promise.all([
+      idbReq(tx.objectStore(CLIMBS_STORE).getAllKeys()),
+      idbReq(tx.objectStore(CLIMB_DATA_STORE).getAllKeys()),
+      idbReq<unknown[]>(tx.objectStore(CLIMB_DATA_STORE).getAll()),
+    ])
+    const readable = new Set(dataIds)
+    if (ids.some((id) => !readable.has(id))) throw new Error('A saved climb has no data.')
+    return climbs.flatMap((json) => videoIdInRoute(json) ?? [])
+  } finally {
+    db.close()
+  }
+}
+
 export async function listClimbs(): Promise<ClimbMeta[]> {
   const db = await openDb()
   try {
@@ -379,6 +409,7 @@ export async function saveClimb(route: Route, opts: SaveOptions = {}): Promise<C
       release()
       throw e
     }
+    libraryChanged()
     return meta
   } finally {
     db.close()
@@ -446,6 +477,7 @@ export async function deleteClimb(id: string): Promise<void> {
       release()
       throw e
     }
+    libraryChanged()
   } finally {
     db.close()
   }

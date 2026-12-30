@@ -119,6 +119,35 @@
   border-radius: 50%;
   color: var(--muted, #a4acb9);
 }
+/* The video in the Post step: one row, so it hides little of the photo. */
+.studio-panel .video-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.studio-panel .video-picker .line {
+  flex: 1 0 auto;
+}
+.studio-panel .video-picker .clip {
+  min-width: 0;
+  flex: 1 1 8rem;
+}
+.studio-panel .video-picker .soft {
+  padding: 0 14px;
+}
+.studio-panel .video-picker .problem {
+  flex-basis: 100%;
+}
+.studio-panel .thumb {
+  width: 44px;
+  height: 44px;
+}
+.studio-panel .clip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* The sheet sizes the scroller. Only .inspector scrolls, so the sheet's title stays in reach. */
 .inspector {
   min-height: 0;

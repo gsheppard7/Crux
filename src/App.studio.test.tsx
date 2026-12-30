@@ -192,6 +192,17 @@ describe('fixing holds', () => {
     expect(holdCount()).toBe(0)
   })
 
+  it('keeps a hold in the route when the tap that added it was a double tap', async () => {
+    await scanPhoto('tap-double')
+    await tap(400, 300)
+    await tapHold(4)
+    expect(inRoute()).toEqual([true, true, false, false, true])
+    // A later tap is meant.
+    await pause(400)
+    await tapHold(4)
+    expect(inRoute()).toEqual([true, true, false, false, false])
+  })
+
   it('puts a hold in or out with one tap each, and opens details only when asked', async () => {
     await scanPhoto('tap-toggle')
     await tapHold(2)

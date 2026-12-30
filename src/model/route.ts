@@ -464,7 +464,7 @@ export function validateRoute(route: Route): RouteIssue[] {
   }
   const routeHolds = route.holds.filter((h) => h.inRoute)
   if (route.holds.length === 0) {
-    issues.push({ level: 'info', message: 'No holds yet. Use the Add tool or double-click the photo.' })
+    issues.push({ level: 'info', message: 'No holds yet. Tap the photo to add one.' })
   } else {
     if (route.startHoldIds.length === 0) issues.push({ level: 'warning', message: 'No start hold selected.' })
     if (route.finishHoldIds.length === 0) issues.push({ level: 'warning', message: 'No finish hold selected.' })

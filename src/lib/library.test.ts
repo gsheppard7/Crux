@@ -18,7 +18,9 @@ import {
   listRoutesForPhoto,
   loadClimb,
   loadClimbPhoto,
+  onLibraryChange,
   saveClimb,
+  savedVideoIds,
   type ClimbMeta,
   type DraftProgress,
 } from './library'
@@ -455,5 +457,39 @@ describe('drafts', () => {
 
   it('does not take a climb without studio data for a draft', async () => {
     expect(isDraft(await mustSave(minimalRoute()))).toBe(false)
+  })
+
+  it('lists the videos of saved climbs, and refuses when a climb cannot be read', async () => {
+    await saveClimb({ ...minimalRoute('r_video'), video })
+    await saveClimb(minimalRoute('r_silent'))
+    expect(await savedVideoIds()).toEqual(['v1'])
+
+    const db = await openRaw()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('climbData', 'readwrite')
+      tx.objectStore('climbData').put('{ damaged', 'r_silent')
+      tx.onabort = () => reject(tx.error)
+      tx.oncomplete = () => resolve()
+    })
+    db.close()
+    await expect(savedVideoIds()).rejects.toThrow()
+  })
+
+  it('tells listeners about each save and delete that was written, until they stop', async () => {
+    const listener = vi.fn()
+    const stop = onLibraryChange(listener)
+    try {
+      await saveClimb(minimalRoute())
+      expect(listener).toHaveBeenCalledTimes(1)
+      failNextWrite('Storage is full')
+      await expect(saveClimb(minimalRoute())).rejects.toThrow('Storage is full')
+      expect(listener).toHaveBeenCalledTimes(1)
+      await deleteClimb(minimalRoute().id)
+      expect(listener).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+    }
+    await saveClimb(minimalRoute())
+    expect(listener).toHaveBeenCalledTimes(2)
   })
 })

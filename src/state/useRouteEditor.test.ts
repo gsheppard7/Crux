@@ -94,6 +94,26 @@ describe('undo in the studio', () => {
     expect(result.current.route.studio?.sizeSet).toBe(true)
   })
 
+  it('takes back accepting the size when that did not change the scale', () => {
+    const start = (): Route => ({ ...setWall(inStudio(), { scaleSource: 'default' }), studio })
+    const { result } = renderHook(() => useRouteEditor(start))
+    act(() => result.current.apply((r) => ({ ...setWall(r, { scaleSource: 'climber' }), studio: { ...studio, sizeSet: true } })))
+    act(() => result.current.undo())
+    expect(result.current.route).toMatchObject({ wall: { scaleSource: 'default' }, studio: { sizeSet: false } })
+  })
+
+  it('can change every state at once, without a new undo step', () => {
+    const { result } = renderHook(() => useRouteEditor(inStudio))
+    act(() => result.current.apply((r) => setMeta(r, { name: 'Edited' })))
+    act(() => result.current.apply((r) => setMeta(r, { name: 'Edited twice' })))
+    act(() => result.current.undo())
+    expect(result.current.states).toHaveLength(3)
+    act(() => result.current.amendAll((r) => ({ ...r, video })))
+    expect(result.current.states.map((r) => r.video)).toEqual([video, video, video])
+    act(() => result.current.undo())
+    expect(result.current.canUndo).toBe(false)
+  })
+
   it('gives every state of a climb its latest video when history moves to another climb', () => {
     const { result } = renderHook(() => useRouteEditor(inStudio))
     const first = result.current.route

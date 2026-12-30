@@ -177,22 +177,12 @@ export async function loadVideo(id: string): Promise<{ blob: Blob; poster: Blob 
   return record ? { blob: record.blob, poster: record.poster } : null
 }
 
-/** Only for a video that no draft or post uses. */
+/** Only for a video that no climb or post uses. See videoCleanup.ts. */
 export async function deleteVideo(id: string): Promise<void> {
   await run('readwrite', (store) => store.delete(id))
 }
 
-/**
- * Delete every video whose ID is not listed. The list must cover all posts, all
- * saved climbs and drafts, and anything open in the editor or composer.
- */
-export async function deleteUnusedVideos(usedIds: Iterable<string>): Promise<void> {
-  const used = new Set(usedIds)
-  await run('readwrite', (store) => {
-    const keys = store.getAllKeys()
-    keys.onsuccess = () => {
-      for (const key of keys.result) if (!used.has(String(key))) store.delete(key)
-    }
-    return keys
-  })
+/** The IDs of all stored videos, used or not. */
+export async function listVideoIds(): Promise<string[]> {
+  return (await run('readonly', (store) => store.getAllKeys())).map(String)
 }
