@@ -10,12 +10,12 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-002 | Claude | P0 | DONE | C-001 | M | Search stopping and ranking |
 | C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
 | C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
-| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry |
+| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry. Written: phases of a move, the same motion in posts. Left: a recorded check run with figures, watching both samples, comparison with real climbers |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
-| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts. Left: screenshots at 390x844, simulator and iPhone checks |
-| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker. Left: stepping through uncertain holds, timing a typical correction |
+| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts, replay in posts. Left: a recorded check run, screenshots at 390x844, simulator and iPhone checks |
+| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker, a chooser for overlapping holds, stepping through uncertain holds. Left: a recorded check run, timing a typical correction on a phone |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
-| C-010 | Claude | P2 | READY | C-004 | M | Every profile input matters; fatigue |
+| C-010 | Claude | P2 | REVIEW | C-004 | M | Every profile input matters; fatigue. Written, not merged; check run pending |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
 | C-012 | Claude | P2 | REVIEW | - | S | Climber in the 3D view. Retired, not built: the app is now 2D only |
 | G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |

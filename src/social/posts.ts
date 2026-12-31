@@ -72,7 +72,9 @@ export function snapshot(route: Route, author: Profile, video: VideoRef | null =
   const current = s && s.stamp === planStamp(route, s.climber) ? s : null
   const betas = betasFromSession(current)
   // The studio shows the last beta if the index is too high.
-  const plan = current && betas[Math.min(current.betaIndex, betas.length - 1)]
+  const chosen = current && betas[Math.min(current.betaIndex, betas.length - 1)]
+  // A damaged plan is left out, and the climb can still be posted.
+  const plan = chosen?.steps?.every((step) => step?.contacts) ? chosen : null
   // A failed plan can have steps, but they do not reach the top, so there is no climb to replay.
   const complete = current !== null && isPlanResult(current.plan) && current.plan.ok
   const replay = plan && complete ? captureReplay(plan, buildContext(route, current.climber), current.avatarColor) : null

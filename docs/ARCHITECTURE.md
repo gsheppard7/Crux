@@ -12,8 +12,12 @@ ClimberProfile ─────────────────────�
                                                               ▼
           candidates ─► pose ─► loads ─► ranking ─► Beta[] ─► skeletonAt(time) ─► 2D overlay on the photo
 
-Route (a draft until posted) + video reference ─► Composer ─► Post: page 1 beta photo, page 2 video
+Route (a draft until posted) + video reference ─► Composer ─► Post: page 1 beta photo with replay, page 2 video
 ```
+
+A post holds a recording of the chosen beta, not the plan. It plays the same after the climb is edited or deleted, and for another climber. See [API_CONTRACTS.md](API_CONTRACTS.md#replay-in-a-post).
+
+A tap is matched against every hold under it (`src/components/holdHits.ts`), not only the one painted on top. If it can mean several, `HoldChooser` asks, and nothing changes until one is chosen.
 
 A tap on a missed hold adds a circle at once. `segmentTap` then asks the same client for the hold's shape. If there is none, or it takes more than 2 seconds, the circle stays.
 
@@ -33,7 +37,9 @@ A tap on a missed hold adds a circle at once. `segmentTap` then asks the same cl
 | Pose solving and loads | `src/planner/body.ts` | Claude |
 | Search and ranking | `src/planner/search.ts` | Claude |
 | Explanations | `src/planner/explain.ts` | Claude |
-| Skeleton and playback | `src/avatar/skeleton.ts`, `src/state/usePlayback.ts` | Claude |
+| Skeleton, pace and playback | `src/avatar/skeleton.ts`, `src/avatar/timing.ts`, `src/state/usePlayback.ts` | Claude |
+| Replay in posts | `src/social/replay.ts`, `src/social/PostReplay.tsx` | Claude |
+| Which hold a tap or key means | `src/components/holdHits.ts`, `src/components/HoldChooser.tsx` | Claude |
 | Open route, undo, draft autosave | `src/state/useRouteEditor.ts` | Claude |
 | Climb library, drafts, photos stored once | `src/lib/library.ts` | Claude |
 | Videos: picking, storing, playing, cleanup | `src/media/` | Claude |
@@ -53,9 +59,9 @@ A tap on a missed hold adds a circle at once. `segmentTap` then asks the same cl
 
 ## Planner in brief
 
-A search node is four contacts (two hands, two feet) plus a body pose. Each step moves one limb, or swaps both feet. For each move the planner solves a pose, estimates load on each hand as a share of bodyweight, and compares it with that climber's capacity on that hold. **Effort** is load divided by capacity; 1.0 means the estimated limit. Cost combines effort, move type, stance, and style.
+A search node is four contacts (two hands, two feet) plus a body pose. Each step moves one limb, or swaps both feet. For each move the planner solves a pose, estimates load on each hand as a share of bodyweight, and compares it with that climber's capacity on that hold. **Effort** is load divided by capacity; 1.0 means the estimated limit. Cost combines effort, move type, stance, and style. It also counts support before a release, how well holds suit the hand or foot, and tiredness in each hand.
 
-All capacities, cones, and costs are hand-set estimates.
+All capacities, cones, and costs are hand-set estimates. See [MOVEMENT_EVIDENCE.md](MOVEMENT_EVIDENCE.md).
 
 ## Limits
 

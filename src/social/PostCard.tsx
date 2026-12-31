@@ -220,7 +220,8 @@ export function PostCard({
       )}
       {post.caption && <p>{post.caption}</p>}
 
-      {me.id === author.id && (
+      {/* An imported post has no author on this device, so anyone here can remove it. */}
+      {(me.id === author.id || post.author.id.startsWith('import:')) && (
         <div className="line">
           <button className="push muted" onClick={() => void remove()}>
             Delete

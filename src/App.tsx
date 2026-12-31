@@ -722,7 +722,14 @@ export default function App({
 
   const handleJsonFile = useCallback(
     async (file: File) => {
-      const text = await file.text()
+      let text: string
+      try {
+        text = await file.text()
+      } catch {
+        // For example a file that is still in iCloud.
+        setToast({ message: `“${file.name}” could not be read. Make sure it is on this device, then import it again.`, tone: 'error' })
+        return
+      }
       const result = parseRouteJson(text)
       if (!result.ok) {
         setImportErrors(result.errors)
@@ -1132,8 +1139,8 @@ export default function App({
           )}
           {lastTapped && (
             <div className="studio-details">
-              <Button className="bg-stone-950/80! backdrop-blur-xl" aria-label={`Details for hold ${lastTapped.label}`} onClick={() => setSelectedId(lastTapped.id)}>
-                Hold {lastTapped.label} · Details
+              <Button className="max-w-full bg-stone-950/80! backdrop-blur-xl" aria-label={`Details for hold ${lastTapped.label}`} onClick={() => setSelectedId(lastTapped.id)}>
+                <span className="truncate">Hold {lastTapped.label} · Details</span>
               </Button>
             </div>
           )}
@@ -1220,7 +1227,7 @@ export default function App({
           <BetaStep
             route={route}
             climber={climber}
-            visible={step === 'beta'}
+            visible={active && step === 'beta'}
             sheetHidden={moreOpen}
             onSheetOpen={() => setMoreOpen(false)}
             onEditClimber={openClimber}

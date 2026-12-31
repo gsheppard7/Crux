@@ -7,6 +7,7 @@ import { planStamp } from '../planner/stamp'
 import type { Beta, BetaStep, PlanResult } from '../planner/types'
 import type { Route } from '../model/schema'
 import { usePlayback } from '../state/usePlayback'
+import { onAppHide } from '../state/useRouteEditor'
 import { BarButton, StepBar, StudioSheet } from '../studio/StudioSteps'
 import { Button } from './form'
 
@@ -30,7 +31,7 @@ export function BetaPanel({
   sheetHidden = false,
   onSheetOpen,
 }: {
-  /** False while another step is open. Playback then waits. */
+  /** False while another step or tab is open. Playback then waits. */
   visible?: boolean
   /** Something else is using the space over the photo. */
   sheetHidden?: boolean
@@ -166,6 +167,9 @@ function BetaResult({
   const durations = useMemo(() => (beta && ctx ? moveDurations(beta, ctx) : undefined), [beta, ctx])
   // Without steps the clock stands still, and goes on from the same time later.
   const playback = usePlayback(visible ? count : 0, speed, durations)
+  const { setPlaying } = playback
+  // iOS stops the frames in the background, and the first one afterwards would skip all that time.
+  useEffect(() => onAppHide(() => setPlaying(false)), [setPlaying])
   const step = beta?.steps[playback.stepIndex]
   const atStart = playback.time <= 0
   const atEnd = playback.time >= count

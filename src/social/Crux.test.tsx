@@ -631,6 +631,21 @@ describe('existing data', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose a Crux post file')
     expect((await localBoard()).posts).toHaveLength(1)
   })
+
+  it('lets anyone on this device delete an imported post, but not the post of another local climber', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await seed()
+    render(<Crux />)
+    await enter(/^Bo/)
+    const text = JSON.stringify({ format: 'crux-post-1', post: { ...arete, id: 'post_2', title: 'Imported slab' } })
+    fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    const imported = await screen.findByRole('article', { name: 'Imported slab' })
+    expect(within(screen.getByRole('article', { name: 'Blue arete' })).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    fireEvent.click(within(imported).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Imported slab' })).not.toBeInTheDocument())
+    expect((await localBoard()).posts.map((p) => p.id)).toEqual(['post_1'])
+    vi.restoreAllMocks()
+  })
 })
 
 // jsdom has no layout, so these check the source. They do not replace a look at a 390 px screen.

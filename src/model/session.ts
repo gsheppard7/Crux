@@ -22,17 +22,28 @@ export function emptySession(climber: ClimberProfile, avatarColor = DEFAULT_AVAT
   return { climber, avatarColor, plan: null, betaIndex: 0, stamp: '' }
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
+
 export function isPlanResult(v: unknown): v is PlanResult {
-  if (!v || typeof v !== 'object') return false
-  const o = v as PlanResult
-  return typeof o.ok === 'boolean' && Array.isArray((o as { warnings?: unknown }).warnings)
+  return isRecord(v) && typeof v.ok === 'boolean' && Array.isArray(v.warnings) && (!v.ok || Array.isArray(v.betas))
 }
 
-export function parseClimbSession(raw: unknown): ClimbSession | null {
-  const p = ClimbSessionSchema.safeParse(raw)
-  if (!p.success) return null
-  if (p.data.plan != null && !isPlanResult(p.data.plan)) return { ...p.data, plan: null }
-  return p.data
+const isPlayableBeta = (beta: unknown) =>
+  isRecord(beta) &&
+  Array.isArray(beta.caveats) &&
+  Array.isArray(beta.steps) &&
+  beta.steps.length > 0 &&
+  beta.steps.every((s: unknown) => isRecord(s) && isRecord(s.contacts) && isRecord(s.pose) && isRecord(s.statics) && Array.isArray(s.detail))
+
+/**
+ * The saved plan if the studio can show it, or null. A plan is stored without
+ * a schema, and a damaged one would otherwise stop the app at every launch.
+ */
+export function playablePlan(session: ClimbSession | null | undefined): PlanResult | null {
+  const plan: unknown = session?.plan
+  if (!isPlanResult(plan) || !isRecord(plan.stats)) return null
+  const playable = plan.ok ? plan.betas.every(isPlayableBeta) : Array.isArray(plan.diagnostics) && (!plan.partial || isPlayableBeta(plan.partial))
+  return playable ? plan : null
 }
 
 export function sessionFromParts(

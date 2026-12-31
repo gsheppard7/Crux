@@ -4,7 +4,7 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-30. The author had file tools only, so the descriptions below come from reading the code. On 2026-12-30 the new detector, the four-step studio, drafts, several routes per photo and two-page video posts were joined into one flow. **That work has no check result recorded here yet**, and nothing in it has run on an iPhone.
+Updated 2026-12-31. The author had file tools only, so the descriptions below come from reading the code. On 2026-12-30 the new detector, the four-step studio, drafts, several routes per photo and two-page video posts were joined into one flow. **That work has no check result recorded here yet**, and nothing in it has run on an iPhone. The same is true of the work of 2026-12-31: the chooser for overlapping holds, the check of uncertain holds, the new movement model, and the replay in posts.
 
 The latest recorded web result is a **pass on commit `ffa79d3`**, the end of the tenth repair: Citadel ran `npm run check` on 2026-12-27 and it exited with 0. QA reports that it included 24 motion and 14 detection measurement tests. Later commits have no recorded run. The ninth and eighth repairs also passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
 
@@ -80,7 +80,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 | Climb videos, each with a small poster image, stored as Blobs | IndexedDB database `crux-media` |
 | Current draft, with its photo if it fits, or a fingerprint of the photo if not | localStorage `crux:draft:v1` |
 | A climb that was left before its latest edits were saved, removed once they are | localStorage `crux:unsaved:v1:<climb ID>` |
-| Climber profile: name, height, wingspan, weight, age, strength | localStorage `crux:climber:v1` |
+| Climber profile: name, height, wingspan, strength. Older ones can still have weight and age | localStorage `crux:climber:v1` |
 | Avatar color | localStorage `crux:avatar-color:v1` |
 
 - **Saving:** the draft is saved 0.4 s after a change and the climb after 1.2 s. Both are also saved when the app goes to the background, but iOS can stop the app before the climb is written.
@@ -100,7 +100,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 - Files over 40 MB are refused. Others are scaled to at most 2400 px on the long edge and re-encoded as JPEG, which drops metadata such as GPS location. The file name is kept.
 - HEIC depends on iOS converting or decoding the file. Not tested.
 - Detection and planning run on the phone. No photo is uploaded.
-- **Exports contain personal data.** "Export without photo" still includes the climber's name, height, weight, age and strength settings, plus the photo's file name.
+- **Exports contain personal data.** "Export without photo" still includes the climber's name, height and strength settings, plus the photo's file name. A profile from an older version can also have weight and age.
 
 ## Videos
 
@@ -119,7 +119,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and change 25 from the thirteenth, and changes 26 to 29 from the fourteenth; they have no recorded run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and change 25 from the thirteenth, changes 26 to 29 from the fourteenth, and changes 30 to 36 from 2026-12-31; they have no recorded run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -152,6 +152,13 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 27 | Replacing a photo while the original was still loading meant undo could not bring the original back | Changed, with a regression test |
 | 28 | If a save failed or was cut off and another climb was opened, closing the app lost the first climb's edits | Changed: they are stored separately until the library has them. With regression tests |
 | 29 | After a relaunch, a draft could get the climber of another climb, or an older version of its own climber | Changed: the draft stores its climber, and a climber change counts as an edit. With regression tests |
+| 30 | Beta playback in the studio ran on while another tab or the composer was open | Changed, with a regression test |
+| 31 | Playback skipped ahead after the app came back from the background | Changed: it pauses, as posts do. With a regression test |
+| 32 | Importing a route file that could not be read, such as one still in iCloud, gave no message | Changed, with a regression test |
+| 33 | A damaged saved beta stopped the app at every launch, and stopped the climb from being posted | Changed: the climb opens and posts without it. With regression tests |
+| 34 | An imported post could not be deleted by anyone | Changed, with a regression test |
+| 35 | At 390 px, the button of a hold with a long label could cover the one that checks uncertain holds | Changed, with a test of the CSS only |
+| 36 | In the hold list, Enter on a start or finish button also opened the hold, and Space did not open one | Changed, with a regression test |
 
 ## Simulator checks
 
@@ -218,6 +225,9 @@ Do these with the Mac offline. **None have been done.**
 - [ ] Record planning time on both samples and on a climb with 30 or more holds. The app is not closed by iOS during a long run.
 - [ ] Lock the phone or switch apps while planning, then return.
 - [ ] Playback is smooth, and the climber and controls are visible together.
+- [ ] Play in the studio, go home for a minute and return: it is paused where it was. Repeat with an open post.
+- [ ] Tap a small hold inside a volume. "Which hold?" fits on the screen, and each choice highlights the right hold.
+- [ ] Post the second beta, force quit, reopen, and step through it. The figure stays on the holds, also after rotating the phone.
 - [ ] Note heat and battery use after 15 minutes.
 
 ## Remaining App Store work

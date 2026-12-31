@@ -2,7 +2,7 @@
 
 `npm run check` runs typecheck, lint, tests, and build, then `npm run measure`. It must pass before every commit.
 
-`npm run measure` reruns three test files one after another with their output shown, so the before and after tables end the log in a fixed order: the G-001 harness, motion on both samples, then the app detector and route grouping. All detection figures there come from synthetic images.
+`npm run measure` runs four measurements one after another with their output shown, so the before and after tables end the log in a fixed order: the G-001 harness, the planner's movement model, motion, then the app detector and route grouping. All detection figures there come from synthetic images.
 
 | Need | Command |
 |---|---|
@@ -11,12 +11,15 @@
 | See `console.log` from passing tests | `npx vitest run --disable-console-intercept --silent=false <file>` |
 | Whole flow, from a photo to a two-page post | `npx vitest run src/App.flow.test.tsx` |
 | Synthetic detection harness (G-001) | `npm run measure:harness` |
+| Planner with and without the movement model, on every movement fixture | `npm run measure:planner` |
 | Motion before and after C-005 on both samples, and before and after the phases of a move on all movement fixtures, with times | `npm run measure:motion` |
 | Old and new app detector, and route grouping before and after G-005, synthetic images | `npm run measure:detection` |
 
 ## The flow test
 
 `src/App.flow.test.tsx` renders the real `Crux` with the real detector, planner and storage (on `fake-indexeddb`). Only what jsdom lacks is stubbed: decoding images and videos, and `Worker`. The worker stub runs the real worker code. The test imports a drawn wall, corrects holds, sizes the climber, finds a beta, makes a second route, restarts twice, resumes from Drafts, adds a video, posts and swipes to it. Two more tests cover full storage and a failing worker.
+
+Another test covers overlapping holds and the replay. It opens a sample, outlines a large hold around a small one, chooses the large one in "Which hold?" and takes it out. It then posts the second beta, restarts, and steps through the replay. At each step the figure must change, and each planted hand and foot must be within 6 mm of its contact in the stored climb.
 
 Unmounting imitates an app kill, but modules stay loaded, so it does not replace the force quit check on a phone. The drawn wall says nothing about detection accuracy.
 

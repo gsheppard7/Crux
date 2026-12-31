@@ -71,6 +71,8 @@
   position: absolute;
   right: 12px;
   bottom: 12px;
+  /* The button for uncertain holds is on the left. A label can have 40 characters. */
+  max-width: calc(50% - 18px);
 }
 
 .studio .hold-canvas:focus-visible {

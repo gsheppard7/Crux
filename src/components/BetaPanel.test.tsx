@@ -171,6 +171,21 @@ describe('beta player', () => {
     expect(position()).toBe(0.25)
   })
 
+  it('pauses when the app goes to the background, instead of skipping ahead on return', () => {
+    const runFrame = stubFrames()
+    render(<Harness current={route} />)
+    click('Play')
+    runFrame(0)
+    runFrame(250)
+    const before = position()
+    expect(before).toBeGreaterThan(0)
+    fireEvent(window, new Event('pagehide'))
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    // Frames stop in the background. The next one comes a minute later.
+    runFrame(60_000)
+    expect(position()).toBe(before)
+  })
+
   it('jumps to a move from the list, which has no scroll area of its own', () => {
     render(<Harness current={route} />)
     openDetails()

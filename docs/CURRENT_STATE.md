@@ -4,13 +4,15 @@ Audited 2026-12-24 at commit `d3f8aa1` (branch `realism`). **Measured** means it
 
 ## Since the audit
 
-Added 2026-12-26 from reading the code at `cd3bebe`. The rest of this page is the original audit and is not updated. These changes are written, but no check, simulator or iPhone result is recorded for them.
+Added 2026-12-26 from reading the code at `cd3bebe`, and updated the same way on 2026-12-31. The rest of this page is the original audit and is not updated. These changes are written, but no check, simulator or iPhone result is recorded for them.
 
 | Area | Now in the code | Still missing |
 |---|---|---|
-| Animation (C-005) | Limbs move continuously; depth matches the planner | Measured before and after figures |
-| Phone UI (C-007) | One photo view with an Edit mode, pinch zoom, larger touch areas, safe areas | Screenshots and a real phone test |
-| Detection (C-008, G-005) | Color is optional; the user chooses between routes | Stepping through uncertain holds; real-photo measurements |
+| Animation (C-005) | Hips shift, then a limb lets go, reaches in a curve, lands and settles, at a pace that fits the move | Figures for this motion; comparison with real climbers |
+| Planner (C-010) | Support before a release, hold and foot quality, tiredness in each hand, confidence and doubts. Weight and age are no longer used or asked for | Before and after figures; comparison with real climbers |
+| Phone UI (C-007) | Four-step studio, drafts, several routes per photo, pinch zoom, larger touch areas, safe areas | Screenshots and a real phone test |
+| Posts | Photo and video pages. Anyone can step through the posted beta with the climber drawn on the photo | A real phone test |
+| Detection (C-008, G-005) | Color is optional; overlapping holds can each be chosen; uncertain holds are checked one by one | Timing a typical correction. Real-photo figures are in [TASKS.md](../TASKS.md) |
 | 3D view (C-012) | Retired on 2026-12-28. The route and beta view is 2D only | The unused `@react-three/drei` and `@react-three/fiber` packages are still installed. `three` is used by one test |
 | iPhone app | Unsigned Swift host with bundled web files | Build evidence, device tests, App Store work. See [IOS.md](IOS.md) |
 

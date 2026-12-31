@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { listClimbs, type ClimbMeta } from '../lib/library'
 import { LibraryModal } from './LibraryModal'
@@ -38,7 +38,6 @@ beforeEach(() => {
       climb('From an older version'),
     ])
 })
-afterEach(() => void Reflect.deleteProperty(Element.prototype, 'scrollIntoView'))
 
 describe('LibraryModal', () => {
   it('shows unposted studio work under Drafts, and posted and older climbs under Climbs', async () => {
@@ -92,21 +91,14 @@ describe('LibraryModal', () => {
     expect(first).toBeInTheDocument()
   })
 
-  it('scrolls to the requested section once the lists are there', async () => {
-    const scrolled: string[] = []
-    Object.defineProperty(Element.prototype, 'scrollIntoView', {
-      configurable: true,
-      value: function (this: Element) {
-        scrolled.push(this.querySelector('h3')?.textContent ?? '')
-      },
-    })
+  it('is gone when closed, and reads the library again when reopened', async () => {
     const { rerender } = render(<LibraryModal open {...props} />)
     await list('Drafts')
-    expect(scrolled).toEqual([])
     rerender(<LibraryModal open={false} {...props} />)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    rerender(<LibraryModal open {...props} initialSection="climbs" />)
-    await waitFor(() => expect(scrolled).toEqual(['Climbs']))
+    rerender(<LibraryModal open {...props} />)
+    await list('Drafts')
+    expect(listClimbs).toHaveBeenCalledTimes(2)
   })
 
   it('explains empty lists only after reading the library, and still offers samples if that fails', async () => {

@@ -81,6 +81,16 @@ describe('snapshot', () => {
     expect(snapshot({ ...route, holds: route.holds.slice(1) }, ada).moves).toEqual([])
   })
 
+  it.each([
+    ['no list of betas', { ok: true, warnings: [] }],
+    ['a step without contacts', { ok: true, warnings: [], betas: [{ steps: [{ title: 'Start', limb: 'LH' }] }] }],
+  ])('posts the climb without its beta when the saved plan has %s', (_name, plan) => {
+    const route = planned()
+    const result = snapshot({ ...route, session: { ...route.session!, plan } }, ada)
+    expect(result).toMatchObject({ title: 'Blue arete', photo: post.photo, moves: [] })
+    expect(result.holds).toHaveLength(2)
+  })
+
   it('takes an optional video', () => {
     expect(snapshot(planned(), ada, video).video).toEqual(video)
     expect(snapshot(planned(), ada).video).toBeNull()
