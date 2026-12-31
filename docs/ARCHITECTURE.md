@@ -36,6 +36,7 @@ A tap on a missed hold adds a circle at once. `segmentTap` then asks the same cl
 | Grip and foot capacity | `src/planner/grip.ts` | Claude |
 | Pose solving and loads | `src/planner/body.ts` | Claude |
 | Search and ranking | `src/planner/search.ts` | Claude |
+| Planner worker, and its fallback to the main thread | `src/planner/planner.worker.ts`, `planClient.ts` | Claude (C-006: Mr. Meeseeks / Gemini for this mission only) |
 | Explanations | `src/planner/explain.ts` | Claude |
 | Skeleton, pace and playback | `src/avatar/skeleton.ts`, `src/avatar/timing.ts`, `src/state/usePlayback.ts` | Claude |
 | Replay in posts | `src/social/replay.ts`, `src/social/PostReplay.tsx` | Claude |
@@ -51,7 +52,7 @@ A tap on a missed hold adds a circle at once. `segmentTap` then asks the same cl
 1. **Client-only until proven insufficient.** Detection and planning run in the browser. This keeps photos on the device and hosting simple. Add a backend only if a useful detector cannot run on a phone.
 2. **Detection sits behind a contract.** The UI and planner never import detector internals; the UI gets its color helpers from `src/integration/holdColor.ts`. See [API_CONTRACTS.md](API_CONTRACTS.md).
 3. **`planBeta(route, profile)` stays the planner's entry point** while its stages are separated (C-011).
-4. **Heavy work leaves the main thread.** Detection and tap segmentation run in a module worker, which keeps the pixels of the last photo, so each photo is decoded once. If the worker cannot start or fails, the same code runs on the main thread. The planner still runs on the main thread (C-006).
+4. **Heavy work leaves the main thread.** Detection and tap segmentation run in a module worker, which keeps the pixels of the last photo, so each photo is decoded once. Beta planning also runs in a module worker (`src/planner/planner.worker.ts`, via `src/planner/planClient.ts`), receiving the route without `image.dataUrl` or `session`. If either worker cannot start or fails, the same code runs on the main thread.
 5. **Phone web app first, then iPhone.** One web codebase serves both. The iPhone app is a small Swift host that bundles the web build; see [IOS.md](IOS.md).
 6. **Saved routes stay portable.** Format changes follow [route-schema.md](route-schema.md).
 7. **The route and beta view is 2D only.** The climber is drawn over the photo by `AvatarOverlay`. The skeleton keeps its depth values, which the planner and drawing need. The 3D wall preview is retired (C-012).
