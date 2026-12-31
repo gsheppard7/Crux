@@ -5,7 +5,6 @@ import {
   bodyDims,
   formatFeetInches,
   inchesToM,
-  kgToLb,
   mToInches,
   saveClimber,
   type ClimberProfile,
@@ -130,20 +129,6 @@ export function ClimberModal({
             />
           )}
         </Field>
-        <Field label="Weight" hint={`${Math.round(kgToLb(draft.weightKg))} lb`}>
-          {(id) => (
-            <div className="flex items-center gap-1">
-              <NumberInput id={id} value={Math.round(draft.weightKg)} min={30} max={160} step={1} onChange={(v) => v != null && set('weightKg', v)} />
-              <span className="text-xs text-stone-500">kg</span>
-            </div>
-          )}
-        </Field>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Age">
-          {(id) => <NumberInput id={id} value={draft.ageYears} min={6} max={90} step={1} onChange={(v) => v != null && set('ageYears', v)} />}
-        </Field>
         <Field label="Hardest V-grade sent">
           {(id) => <NumberInput id={id} value={draft.maxGrade} min={0} max={17} step={1} onChange={(v) => v != null && set('maxGrade', v)} />}
         </Field>
@@ -161,6 +146,7 @@ export function ClimberModal({
         )}
       </Field>
 
+      <p className="text-xs leading-snug text-stone-400">Set strength for your own body weight: 50% finger strength means one hand holds about 60% of it on a 20 mm edge.</p>
       {(
         [
           ['fingerStrength', 'Finger strength'],

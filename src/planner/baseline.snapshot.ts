@@ -11,3 +11,11 @@ export const PRE_CHANGE_BASELINE: { name: string; ok: boolean; ms: number; expan
   { name: 'sloper-high', ok: false, ms: 12, expanded: 49 },
   { name: 'volume', ok: false, ms: 10, expanded: 36 },
 ]
+
+/**
+ * The V4 sample as recorded under C-004 in tasks/CLAUDE_TASKS.md, for the
+ * default climber. movement.test.ts prints it beside the rerun baseline, as a
+ * check that `movement: false` still ranks like that planner. It is printed and
+ * not asserted, because the sample or planner may have changed since.
+ */
+export const C004_V4 = { cost: 54.4, effort: 1.18, moves: 13 }

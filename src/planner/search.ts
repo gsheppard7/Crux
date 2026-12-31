@@ -1,12 +1,42 @@
 import type { Route } from '../model/schema'
 import { dynamicGain, type ClimberProfile } from '../climber/profile'
 import { buildContext } from './context'
-import { centerOfMass, contactPoint, evaluateStatics, hipPos, isHand, limbReach, shoulderPos, shiftPose, side, solvePose, stanceGate, type PoseResult } from './body'
-import { smearEffectiveness } from './grip'
-import { describeMove, effortLabel, holdName, stanceLabel } from './explain'
+import {
+  centerOfMass,
+  contactPoint,
+  evaluateStatics,
+  hipPos,
+  isHand,
+  limbReach,
+  prepareRelease,
+  pullQuality,
+  shoulderPos,
+  shiftPose,
+  side,
+  solvePose,
+  stanceGate,
+  type PoseResult,
+} from './body'
+import { contactRegion, smearEffectiveness, tire, tiredEffort } from './grip'
+import { describeMove, describePrep, effortLabel, explainCrux, findDoubts, holdName, stanceLabel } from './explain'
 import { handPatch, handTarget, holdIdOf, primaryPatch } from './patches'
 import { skeletonFromPose } from '../avatar/skeleton'
-import type { Beta, BetaStep, Contacts, FootContact, FootLimb, Limb, MoveKind, PlannerContext, PlannerHold, PlanResult, Pose, StanceId, Statics } from './types'
+import type {
+  Beta,
+  BetaStep,
+  Contacts,
+  FootContact,
+  FootLimb,
+  HandFatigue,
+  Limb,
+  MoveKind,
+  PlannerContext,
+  PlannerHold,
+  PlanResult,
+  Pose,
+  StanceId,
+  Statics,
+} from './types'
 
 function lookup(ctx: PlannerContext, ref: string | null | undefined): PlannerHold | undefined {
   const id = holdIdOf(ref)
@@ -66,6 +96,30 @@ export interface PlanOptions {
   timeBudgetMs?: number
 }
 
+export interface PlanBetaOptions extends PlanOptions {
+  /** False ranks moves as before the movement model, to measure against it. */
+  movement?: boolean
+}
+
+/**
+ * Tuned prices of the movement model, in the same units as a move, which costs
+ * about 1. They rank sequences and never rule one out. See docs/MOVEMENT_EVIDENCE.md.
+ */
+const PRICE = {
+  /** Per unit of strain above `easyStrain` when the limb lets go. */
+  strain: 2,
+  easyStrain: 0.65,
+  maxStrain: 1.5,
+  /** A hold too narrow for the hand, or a pull it does not face, the latter by the weight on the hands. */
+  narrow: 1,
+  offPull: 0.8,
+  /** A foothold that carries less than `goodFoot` of what a foot can. */
+  poorFoot: 0.8,
+  goodFoot: 0.75,
+}
+
+const FRESH: HandFatigue = { LH: 0, RH: 0 }
+
 /**
  * Utilization allowed while a limb is moving. Capacity is a ~5 s sustainable
  * grip; a ~1 s move can briefly draw ~20% more.
@@ -95,6 +149,10 @@ interface Node {
   depth: number
   parent: Node | null
   move: Move | null
+  /** Fresh when missing. */
+  fatigue?: HandFatigue
+  /** Worst effort of the move that led here, with tiredness. */
+  effort?: number
 }
 
 /** At least one foot on a hold (a volume counts). The other may smear or flag; both on the wall is illegal. */
@@ -130,8 +188,11 @@ export class Planner {
   private releaseCache = new Map<string, PoseResult>()
   /** Expanded positions by hand pair, so a failure can be explained from every foot position tried. */
   private tried = new Map<string, Map<string, Node>>()
+  private strains = new WeakMap<Node, Partial<Record<Limb, number>>>()
   expanded = 0
   strategy: BetaStrategy = 'straight'
+  /** Whether support, contact quality and fatigue count in the ranking. */
+  movement = true
   private readonly gain: number
   readonly finishTop: number
 
@@ -618,6 +679,51 @@ export class Planner {
     return null
   }
 
+  /** How hard it is to let go of `limb` here, after the best weight shift. The same for every target. */
+  private strain(node: Node, limb: Limb): number {
+    let known = this.strains.get(node)
+    if (!known) this.strains.set(node, (known = {}))
+    return (known[limb] ??= prepareRelease(node.pose, node.contacts, this.ctx, limb, true).strain)
+  }
+
+  /** What the movement model adds to a move's cost. */
+  private movementCost(node: Node, limb: Limb, contacts: Contacts, pose: Pose, after: Statics): number {
+    const { ctx } = this
+    let cost = PRICE.strain * Math.min(PRICE.maxStrain, Math.max(0, this.strain(node, limb) - PRICE.easyStrain))
+    if (isHand(limb)) {
+      const spot = handPatch(lookup(ctx, contacts[limb])!, contacts[limb])
+      const shared = holdIdOf(contacts.LH) === holdIdOf(contacts.RH)
+      if (spot) cost += PRICE.narrow * (1 - contactRegion(spot.widthM, shared ? 2 : 1))
+      cost += PRICE.offPull * (1 - pullQuality(contacts, limb, pose, ctx)) * after.handShare
+      return cost
+    }
+    for (const foot of after.feet) {
+      const now = contacts[foot.limb]
+      if (now?.kind !== 'hold' || footKey(now) === footKey(node.contacts[foot.limb])) continue
+      cost += PRICE.poorFoot * Math.max(0, PRICE.goodFoot - foot.effectiveness)
+    }
+    return cost
+  }
+
+  /**
+   * Tiredness after a move, and the efforts of the move with the tiredness from
+   * before it. A hand first holds on, or rests in the air, while the limb moves,
+   * and then takes its share of the settled position.
+   */
+  private tiring(node: Node, limb: Limb, after: Statics, uMid: number): { fatigue: HandFatigue; settled: number; moving: number } {
+    const before = node.fatigue ?? FRESH
+    const fatigue = { ...before }
+    let settled = after.uMax
+    let moving = uMid
+    for (const hand of after.hands) {
+      const mid = hand.limb === limb ? 0 : isHand(limb) || !(after.uMax > 0) ? uMid : (uMid * hand.u) / after.uMax
+      fatigue[hand.limb] = tire(tire(before[hand.limb], mid), hand.u)
+      settled = Math.max(settled, tiredEffort(hand.u, before[hand.limb]))
+      moving = Math.max(moving, tiredEffort(mid, before[hand.limb]))
+    }
+    return { fatigue, settled, moving }
+  }
+
   private price(
     node: Node,
     limb: Limb,
@@ -700,7 +806,9 @@ export class Planner {
     if (maxStretch > 0.97) cost += (maxStretch - 0.97) / 0.03
     const offHold = [contacts.LF, contacts.RF].filter((f) => f?.kind !== 'hold').length
     cost += offHold * 0.85
-    cost += 1.6 * after.uMax ** 2 + 1.2 * uMid ** 2
+    const { fatigue, settled, moving } = this.tiring(node, limb, after, uMid)
+    if (this.movement) cost += 1.6 * settled ** 2 + 1.2 * moving ** 2 + this.movementCost(node, limb, contacts, pr.pose, after)
+    else cost += 1.6 * after.uMax ** 2 + 1.2 * uMid ** 2
     return {
       key: contactsKey(contacts),
       contacts,
@@ -712,6 +820,8 @@ export class Planner {
       depth: node.depth + 1,
       parent: node,
       move: { kind, limb, uMid, dynamic },
+      fatigue,
+      effort: Math.max(settled, moving),
     }
   }
 
@@ -931,9 +1041,12 @@ export class Planner {
       for (const node of frontier) {
         if (node.g >= goalCost()) continue
         this.expanded++
-        const hands = `${node.contacts.LH}|${node.contacts.RH}`
-        if (!this.tried.has(hands)) this.tried.set(hands, new Map())
-        this.tried.get(hands)!.set(node.key, node)
+        // A failure is always explained from the plain pass, which runs last.
+        if (!this.movement) {
+          const hands = `${node.contacts.LH}|${node.contacts.RH}`
+          if (!this.tried.has(hands)) this.tried.set(hands, new Map())
+          this.tried.get(hands)!.set(node.key, node)
+        }
         const consider = (child: Node | string) => {
           if (typeof child === 'string') return
           if (this.isGoal(child.contacts)) {
@@ -1022,6 +1135,9 @@ function toBeta(goal: Node, ctx: PlannerContext, id: string, label: string): Bet
       pose: n.pose,
     })
     const prev = chain[index - 1]
+    const ready = prev && limb ? prepareRelease(prev.pose, prev.contacts, ctx, limb) : null
+    const prep = ready?.feasible ? { pose: ready.pose, support: ready.support, shiftM: ready.shiftM } : undefined
+    const prepLine = prev && prep && limb ? describePrep(prev.pose, prep, prev.contacts, limb) : null
     const footFreed =
       prev && limb && isHand(limb) && (['LF', 'RF'] as const).some((f) => footKey(n.contacts[f]) !== footKey(prev.contacts[f]))
     const swapped =
@@ -1040,7 +1156,7 @@ function toBeta(goal: Node, ctx: PlannerContext, id: string, label: string): Bet
           ? 'Step the left foot out to the left, and put the right foot on the hold it left.'
           : 'Trade footholds so the left foot stays left and the right foot stays right.'
     }
-    const detail = swapDetail ? [swapDetail, ...text.detail] : text.detail
+    const detail = [swapDetail, prepLine, ...text.detail].filter((line) => line !== null)
     const title = swapped ? 'Swap the feet' : text.title
     const caveats = footFreed ? [...text.caveats, 'Smeared or flagged a foot to make the reach.'] : [...text.caveats]
     const drawn = skeletonFromPose(n.contacts, n.pose, ctx, { flag: n.statics.flag })
@@ -1059,9 +1175,12 @@ function toBeta(goal: Node, ctx: PlannerContext, id: string, label: string): Bet
       title,
       detail,
       caveats,
+      ...(prep && { prep }),
+      fatigue: n.fatigue ?? FRESH,
+      effort: n.effort ?? n.statics.uMax,
     }
   })
-  const effort = (s: BetaStep) => Math.max(s.statics.uMax, s.uMid ?? 0)
+  const effort = (s: BetaStep) => s.effort ?? Math.max(s.statics.uMax, s.uMid ?? 0)
   let cruxStep = 0
   steps.forEach((s, i) => {
     if (effort(s) > effort(steps[cruxStep])) cruxStep = i
@@ -1077,7 +1196,21 @@ function toBeta(goal: Node, ctx: PlannerContext, id: string, label: string): Bet
     `Crux: step ${cruxStep}, ${steps[cruxStep].title.toLowerCase()} (${stanceLabel(steps[cruxStep].pose.stance)}) at ~${Math.round(maxEffort * 100)}% of your grip capacity (${effortLabel(maxEffort)}).`,
     `${verdict}.`,
   ].join(' ')
-  return { id, label, steps, cost: goal.g, cruxStep, maxEffort, summary, verdict, caveats: [] }
+  const { doubts, low } = findDoubts(steps, ctx)
+  return {
+    id,
+    label,
+    steps,
+    cost: goal.g,
+    cruxStep,
+    maxEffort,
+    summary,
+    verdict,
+    caveats: [],
+    crux: explainCrux(steps, cruxStep, ctx),
+    confidence: low ? 'low' : 'fair',
+    doubts,
+  }
 }
 
 const STRATEGIES: { id: BetaStrategy; title: string; blurb: string }[] = [
@@ -1114,7 +1247,10 @@ function remember(penalty: Map<string, number>, beta: Beta, amount: number) {
   }
 }
 
-export function planBeta(route: Route, profile: ClimberProfile, options: PlanOptions = {}): PlanResult {
+/** Share of the remaining time the movement model gets before the plain ranking has its turn. */
+const MOVEMENT_TIME_SHARE = 0.6
+
+export function planBeta(route: Route, profile: ClimberProfile, { movement = true, ...options }: PlanBetaOptions = {}): PlanResult {
   const t0 = Date.now()
   const opts: Required<PlanOptions> = { beamWidth: 80, perHandPair: 5, maxDepth: 48, maxBetas: 3, timeBudgetMs: 8000, ...options }
   const ctx = buildContext(route, profile)
@@ -1146,6 +1282,21 @@ export function planBeta(route: Route, profile: ClimberProfile, options: PlanOpt
   } else if (startHandY < ctx.dims.hipHeight) startCaveats.push('Low start: likely a sit start.')
 
   const deadline = t0 + opts.timeBudgetMs
+  /**
+   * The search keeps only the best few positions, so any new preference could
+   * drop the ones that lead to the top. If it finds nothing, the plain ranking
+   * tries, so preferences do not cost a climber a route within the time limit.
+   */
+  const searchBoth = (penalty: Map<string, number>) => {
+    if (movement) {
+      planner.movement = true
+      const now = Date.now()
+      const found = planner.search(penalty, now + MOVEMENT_TIME_SHARE * (deadline - now))
+      if (found.goal || Date.now() >= deadline) return { ...found, plain: false }
+    }
+    planner.movement = false
+    return { ...planner.search(penalty, deadline), plain: movement }
+  }
   const betas: Beta[] = []
   const penalty = new Map<string, number>()
   let lastBest: Node | null = null
@@ -1154,12 +1305,16 @@ export function planBeta(route: Route, profile: ClimberProfile, options: PlanOpt
     planner.strategy = strat.id
     let found: Beta | null = null
     for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
-      const { goal, best } = planner.search(penalty, deadline)
+      const { goal, best, plain } = searchBoth(penalty)
       lastBest ??= best
       if (!goal) break
       const letter = String.fromCharCode(65 + betas.length)
       const beta = toBeta(goal, ctx, `beta-${strat.id}`, `Beta ${letter} · ${strat.title}`)
       beta.summary = `${strat.blurb} ${beta.summary}`
+      if (plain) {
+        beta.confidence = 'low'
+        beta.doubts = ['It only came up after setting aside balance and tiredness, so expect some awkward moves.', ...(beta.doubts ?? [])]
+      }
       if (betas.some((b) => samePlan(b, beta))) {
         remember(penalty, beta, 10)
         continue
@@ -1174,6 +1329,7 @@ export function planBeta(route: Route, profile: ClimberProfile, options: PlanOpt
 
   const stats = { expanded: planner.expanded, ms: Date.now() - t0 }
   if (betas.length === 0) {
+    planner.movement = false
     const diagnostics = lastBest ? planner.diagnose(lastBest) : []
     const partial = lastBest ? toBeta(lastBest, ctx, 'partial', 'Furthest progress') : null
     const top = lastBest ? Math.max(...[lastBest.contacts.LH, lastBest.contacts.RH].map((id) => lookup(ctx, id!)!.y)) : 0

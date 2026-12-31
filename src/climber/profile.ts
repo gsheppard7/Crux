@@ -10,8 +10,13 @@ export const ClimberProfileSchema = z.object({
   heightM: z.number().min(1.2).max(2.3),
   /** Fingertip to fingertip, arms out. Equal to height = ape index 0. */
   wingspanM: z.number().min(1.1).max(2.5),
-  weightKg: z.number().min(30).max(160),
-  ageYears: z.number().int().min(6).max(90),
+  /**
+   * No longer asked for or read. Strength is already a share of bodyweight, so
+   * weight would count twice, and age says nothing the strength inputs do not.
+   * Older profiles and sessions still have both, and must keep loading.
+   */
+  weightKg: z.number().min(30).max(160).optional(),
+  ageYears: z.number().int().min(6).max(90).optional(),
   /** Hardest V-grade sent. */
   maxGrade: z.number().int().min(0).max(17),
   /** 0–1. 0.5 ≈ can hang ~60% bodyweight per hand on a 20 mm edge. */
@@ -32,7 +37,6 @@ export type ClimbStyle = ClimberProfile['style']
 
 export const inchesToM = (inches: number) => inches * 0.0254
 export const mToInches = (m: number) => m / 0.0254
-export const kgToLb = (kg: number) => kg * 2.20462
 
 export function formatFeetInches(m: number): string {
   const total = Math.round(mToInches(m))
@@ -40,16 +44,14 @@ export function formatFeetInches(m: number): string {
 }
 
 /**
- * Default: 5′11″, ape index 0, ~160 lb, 20 years old, sends V4–V5. Strong
- * for the grade but not exceptional.
+ * Default: 5′11″, ape index 0, sends V4–V5. Strong for the grade but not
+ * exceptional.
  */
 export const DEFAULT_CLIMBER: ClimberProfile = {
   version: 1,
   name: 'You',
   heightM: inchesToM(71),
   wingspanM: inchesToM(71),
-  weightKg: 72.5,
-  ageYears: 20,
   maxGrade: 5,
   fingerStrength: 0.5,
   pullStrength: 0.62,
