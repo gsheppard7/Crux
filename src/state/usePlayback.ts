@@ -3,6 +3,12 @@ import { useMediaQuery } from '../ui/useMediaQuery'
 
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
 
+/**
+ * The step to name and highlight at a playback time. A whole time shows a
+ * settled pose, which belongs to the step that ends there, as in a post.
+ */
+export const stepAt = (time: number, stepCount: number) => Math.max(0, Math.min(stepCount - 1, Math.ceil(time) - 1))
+
 /** Seconds that step `i` takes at normal speed. */
 function secondsOf(durations: readonly number[] | undefined, i: number): number {
   const seconds = durations?.[i] ?? 1
@@ -86,8 +92,8 @@ export function usePlayback(stepCount: number, speed = 1, durations?: readonly n
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, stepCount, speed, reducedMotion])
 
-  const stepIndex = Math.min(Math.max(0, stepCount - 1), Math.max(0, Math.floor(time)))
-  /** Go to the start of step `i`. `stepCount` is the end of the last step. */
+  const stepIndex = stepAt(time, stepCount)
+  /** Go to the start of step `i`, which is the settled end of the one before. `stepCount` is the end of the last step. */
   const setStep = useCallback(
     (i: number) => {
       setPlaying(false)
@@ -113,8 +119,9 @@ export function usePlayback(stepCount: number, speed = 1, durations?: readonly n
     play,
     pause,
     toggle: () => (playing ? pause() : play()),
-    next: () => setStep(stepIndex + 1),
-    prev: () => setStep(time >= stepCount ? stepCount - 1 : stepIndex - 1),
+    /** To the settled end of the next step, or of the one before. */
+    next: () => setStep(stepIndex + 2),
+    prev: () => setStep(stepIndex),
     first: () => setStep(0),
     last: () => setStep(stepCount),
   }

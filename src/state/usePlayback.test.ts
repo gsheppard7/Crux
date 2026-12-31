@@ -142,6 +142,22 @@ describe('usePlayback', () => {
     expect(result.current.time).toBe(1)
   })
 
+  it('names the step that a settled pose ends, and goes from one settled pose to the next', () => {
+    const { result } = renderHook(() => usePlayback(4))
+    const at = () => [result.current.time, result.current.stepIndex]
+    act(() => result.current.next())
+    expect(at()).toEqual([2, 1])
+    act(() => result.current.next())
+    expect(at()).toEqual([3, 2])
+    // From halfway through a move, back to where it began.
+    act(() => result.current.setTime(2.5))
+    expect(at()).toEqual([2.5, 2])
+    act(() => result.current.prev())
+    expect(at()).toEqual([2, 1])
+    act(() => result.current.prev())
+    expect(at()).toEqual([1, 0])
+  })
+
   it('stays at zero when there is nothing to play', () => {
     const { result } = renderHook(() => usePlayback(0))
     act(() => result.current.last())

@@ -335,6 +335,8 @@ interface Move extends Schedule {
   to: Trunk
   last: Record<Limb, Vec3 | null>
   next: Record<Limb, Vec3 | null>
+  /** Limbs whose contact the plan itself puts out of reach, before or after. Only a deadpoint does that. */
+  short: Limb[]
   bow: Partial<Record<Limb, Vec3>>
 }
 
@@ -355,17 +357,11 @@ function prepareMove(a: Settled, b: Settled, ctx: PlannerContext): Move {
     const end = limbTarget(ctx, b.contacts, b.pose.stance, to, limb, b.statics.flag)
     bow[limb] = bowOf(ctx, limb, start, end, mix(ready[ROOT[limb]], to[ROOT[limb]], 0.5))
   }
-  return {
-    ...plan,
-    a,
-    b,
-    from,
-    ready,
-    to,
-    last: perLimb((limb) => contactTarget(ctx, a.contacts, limb)),
-    next: perLimb((limb) => contactTarget(ctx, b.contacts, limb)),
-    bow,
-  }
+  const last = perLimb((limb) => contactTarget(ctx, a.contacts, limb))
+  const next = perLimb((limb) => contactTarget(ctx, b.contacts, limb))
+  const beyond = (trunk: Trunk, limb: Limb, point: Vec3 | null) => point !== null && len(sub(point, trunk[ROOT[limb]])) > OVERSTRETCHED * limbMax(ctx, limb)
+  const short = LIMBS.filter((limb) => beyond(from, limb, last[limb]) || beyond(to, limb, next[limb]))
+  return { ...plan, a, b, from, ready, to, last, next, short, bow }
 }
 
 interface Tether {
@@ -387,28 +383,34 @@ function inReach(trunk: Trunk, tethers: Tether[], ctx: PlannerContext): boolean 
 /**
  * Slide the trunk along the wall by the least that keeps planted limbs in
  * reach. Settled plans are already in reach, except where a deadpoint may be
- * caught at a stretch. If no position reaches every contact, the limb stays
- * flagged as overstretched.
+ * caught at a stretch. If no position reaches every contact, the limbs that are
+ * `short` in the plan give way, so that the others stay on, and are flagged as
+ * overstretched.
  */
-function fitTrunk(trunk: Trunk, tethers: Tether[], ctx: PlannerContext): Trunk {
+function fitTrunk(trunk: Trunk, tethers: Tether[], ctx: PlannerContext, short: Limb[]): Trunk {
   let dx = 0
   let dy = 0
-  for (let pass = 0; pass < 120; pass++) {
-    let moved = false
-    for (const tether of tethers) {
-      const { limb, point } = tether
-      const root = trunk[ROOT[limb]]
-      const r = tetherRadius(ctx, tether, root)
-      const ex = root.x + dx - point.x
-      const ey = root.y + dy - point.y
-      const d = Math.hypot(ex, ey)
-      if (d <= r + 1e-7) continue
-      dx -= ex * (1 - r / d)
-      dy -= ey * (1 - r / d)
-      moved = true
+  /** False if some limb is still out of reach at the end. */
+  const slide = (active: Tether[]): boolean => {
+    for (let pass = 0; pass < 120; pass++) {
+      let moved = false
+      for (const tether of active) {
+        const { limb, point } = tether
+        const root = trunk[ROOT[limb]]
+        const r = tetherRadius(ctx, tether, root)
+        const ex = root.x + dx - point.x
+        const ey = root.y + dy - point.y
+        const d = Math.hypot(ex, ey)
+        if (d <= r + 1e-7) continue
+        dx -= ex * (1 - r / d)
+        dy -= ey * (1 - r / d)
+        moved = true
+      }
+      if (!moved) return true
     }
-    if (!moved) break
+    return false
   }
+  if (!slide(tethers) && short.length > 0) slide(tethers.filter(({ limb }) => !short.includes(limb)))
   return dx === 0 && dy === 0 ? trunk : mapTrunk((key) => add(trunk[key], { x: dx, y: dy, z: 0 }))
 }
 
@@ -471,7 +473,7 @@ function skeletonDuring(move: Move, ctx: PlannerContext, u: number): Skeleton {
   // The trunk stays between its three poses, so a contact that all three reach is reached throughout.
   const path = mapTrunk((key) => mix(mix(move.from[key], move.ready[key], s), move.to[key], q))
   /** The trunk `k` of the way from where the move started to where it would be now. */
-  const trunkAt = (k: number) => fitTrunk(k === 1 ? path : mapTrunk((key) => mix(move.from[key], path[key], k)), tethers, ctx)
+  const trunkAt = (k: number) => fitTrunk(k === 1 ? path : mapTrunk((key) => mix(move.from[key], path[key], k)), tethers, ctx, move.short)
   let trunk = trunkAt(1)
   // The body sets off before the last limb lets go. At full stretch, turning toward the next position can put the
   // old contact out of reach, so the body waits as far along as it still reaches. Half way through the reach, the

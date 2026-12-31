@@ -10,12 +10,12 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-002 | Claude | P0 | DONE | C-001 | M | Search stopping and ranking |
 | C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
 | C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
-| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry. Written: phases of a move, the same motion in posts. Left: a recorded check run with figures, watching both samples, comparison with real climbers |
+| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry. Written: phases of a move, the same motion in posts. Check passed on `7841193`. Left: a check of Repair 3, the full motion table, watching both samples, comparison with real climbers |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
-| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts, replay in posts. Left: a recorded check run, screenshots at 390x844, simulator and iPhone checks |
-| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker, a chooser for overlapping holds, stepping through uncertain holds. Left: a recorded check run, timing a typical correction on a phone |
+| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts, replay in posts. Check and simulator build passed on `7841193`. Left: a check of Repair 3, screenshots at 390x844, running it in a simulator and on an iPhone |
+| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker, a chooser for overlapping holds, stepping through uncertain holds. Check passed on `7841193`. Left: a check of Repair 3, timing a typical correction on a phone |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
-| C-010 | Claude | P2 | REVIEW | C-004 | M | Every profile input matters; fatigue. Written, not merged; check run pending |
+| C-010 | Claude | P2 | REVIEW | C-004 | M | Every profile input matters; fatigue. Written, not merged; check passed on `7841193`. The before and after table is not recorded |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
 | C-012 | Claude | P2 | REVIEW | - | S | Climber in the 3D view. Retired, not built: the app is now 2D only |
 | G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |
@@ -45,6 +45,41 @@ Detection on 19 real photos with 1,688 labeled holds, copied from [tools/cv/READ
 ### Repair 3 · REVIEW
 
 **Result** — In Node, transferred pixels and pixels from another JavaScript realm passed the original-size and half-size checks without a canvas. The flow test now waits for the draft thumbnail and all four progress labels together. The orchestrator's full check is pending.
+
+## Real beta and replay mission, 2026-12-31
+
+Covers C-005, C-007, C-008 and C-010. The figures are those quoted by the review of `7841193` (Repair 2). It did not include the full tables.
+
+| Check | Result on `7841193` |
+|---|---|
+| `npm ci` | Passed, 329 packages |
+| `npm run check` | Passed |
+| Unsigned iOS simulator build | Succeeded, with the web files inside `Crux.app`. The app was not started |
+| Motion | 148 tests passed, 20 of 20 fixtures solved. V4 alternatives: largest joint move per frame 6.6–6.8 cm (limit 10 cm), no planted error, no overstretched frames |
+| Replay against the studio | Within 0.4% of the photo's longer side, with the same move times. Contacts within 6 mm after a reload |
+| Detection | 15 measurement tests passed, no regression reported |
+
+Before C-005, the largest joint move per frame was 102.0–152.9 cm, and 28.8–56.7% of frames were overstretched. Both were measured in earlier runs, listed under C-005.
+
+### Repair 3 of this mission · REVIEW
+
+**Not checked yet.** It was written with file tools only, so every row above has to be run again.
+
+| Finding | Change | Test |
+|---|---|---|
+| Importing a post could replace a stored one that the feed cannot read | Imports only insert, and change nothing if the ID is taken | `src/social/Crux.test.tsx`, `src/social/posts.test.ts` |
+| An imported post could disappear because its author ID became too long | Refused with a message, before anything is stored | `src/social/Crux.test.tsx` |
+| Delete in an open hold's details worked while the chooser highlighted another hold | That press only closes the chooser | `src/App.studio.test.tsx` |
+| Damaged steps, contacts or texts in a saved beta could stop playback or posting | All of them are checked. The climb stays and the beta is left out | `src/model/session.test.ts`, `src/social/posts.test.ts` |
+| The motion test left out moves next to a catch past reach | Every overstretched frame now counts toward the 2% limit. Drift leaves out only the limb that the plan puts past its reach | `src/avatar/motion.test.ts` |
+| The studio slider stopped between poses with reduced motion, and a chosen move showed its starting pose | Settled poses only, and the title, limb and pose belong to the same move, as in posts | `src/components/BetaPanel.test.tsx`, `src/state/usePlayback.test.ts` |
+
+Other files changed: `src/social/Crux.tsx`, `src/social/store.ts`, `src/social/posts.ts`, `src/components/HoldChooser.tsx`, `src/components/BetaPanel.tsx`, `src/components/AvatarOverlay.tsx`, `src/state/usePlayback.ts`, `src/model/session.ts`, `src/avatar/skeleton.ts`, `src/test/storage.ts`, `src/App.session.test.tsx`, this file, `tasks/CLAUDE_TASKS.md`, `docs/CURRENT_STATE.md`, `docs/IOS.md` and `docs/MOVEMENT_EVIDENCE.md`.
+
+**Remaining risks**
+- The stricter motion test can fail if a fixture's plan catches a hold past reach, because the figure then stays marked as overstretched. If it does, report the fixture and the value. Do not loosen the limit.
+- Not recorded: the motion and planner tables, replay sizes, and planning time on a phone.
+- Nothing was run in a simulator, on an iPhone or with a real climber. Manual steps are in [docs/IOS.md](docs/IOS.md#manual-repros).
 
 ## External blockers
 

@@ -7,7 +7,8 @@ import type { Route } from '../model/schema'
 import { planStamp } from '../planner/stamp'
 import type { VideoRef } from '../media/videoRef'
 import { emptyBoard, postSchema, share, shareSchema, snapshot, toggle, type Activity, type Post, type Profile } from './posts'
-import { localBoard } from './store'
+import { storedPosts } from '../test/storage'
+import { localBoard, RecordExistsError } from './store'
 
 vi.mock('../lib/imageFile', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/imageFile')>()),
@@ -84,6 +85,11 @@ describe('snapshot', () => {
   it.each([
     ['no list of betas', { ok: true, warnings: [] }],
     ['a step without contacts', { ok: true, warnings: [], betas: [{ steps: [{ title: 'Start', limb: 'LH' }] }] }],
+    ['steps that are not a list', { ok: true, warnings: [], betas: [{ steps: { 0: 'Start' } }] }],
+    ['a beta that is null', { ok: true, warnings: [], betas: [null] }],
+    ['a hand on an object', { ok: true, warnings: [], betas: [{ steps: [{ title: 'Start', limb: null, contacts: { LH: {}, RH: 'b', LF: null, RF: null } }] }] }],
+    ['a foothold without an ID', { ok: true, warnings: [], betas: [{ steps: [{ title: 'Start', limb: 'LF', contacts: { LH: 'a', RH: 'b', LF: { kind: 'hold' }, RF: null } }] }] }],
+    ['a title that is not text', { ok: true, warnings: [], betas: [{ steps: [{ title: {}, limb: null, contacts: { LH: 'a', RH: 'b', LF: null, RF: null } }] }] }],
   ])('posts the climb without its beta when the saved plan has %s', (_name, plan) => {
     const route = planned()
     const result = snapshot({ ...route, session: { ...route.session!, plan } }, ada)
@@ -142,18 +148,29 @@ describe('local board', () => {
     expect(board.profiles).toEqual([ada])
     expect(board.activity).toHaveLength(1)
 
-    const stored = await new Promise<unknown[]>((resolve, reject) => {
-      const request = indexedDB.open('crux-community')
-      request.onerror = () => reject(request.error)
-      request.onsuccess = () => {
-        const all = request.result.transaction('posts').objectStore('posts').getAll()
-        all.onsuccess = () => {
-          request.result.close()
-          resolve(all.result)
-        }
-      }
-    })
+    const stored = await storedPosts()
     for (const record of Object.values(raw)) expect(stored).toContainEqual(record)
+  })
+
+  it('never replaces a record with an insert, readable or not, and takes back the changes made with it', async () => {
+    const unreadable = { id: 'broken', created: 'yesterday' }
+    await localBoard([
+      { table: 'posts', value: post },
+      { table: 'posts', value: unreadable as unknown as Post },
+    ])
+    for (const id of [post.id, 'broken']) {
+      const insert = localBoard([
+        { table: 'profiles', value: ada },
+        { table: 'posts', value: { ...post, id, title: 'Other' }, insert: true },
+      ])
+      await expect(insert).rejects.toBeInstanceOf(RecordExistsError)
+    }
+    const stored = await storedPosts()
+    expect(stored).toHaveLength(2)
+    expect(stored).toContainEqual(post)
+    expect(stored).toContainEqual(unreadable)
+    expect((await localBoard()).profiles).toEqual([])
+    expect((await localBoard([{ table: 'posts', value: { ...post, id: 'free' }, insert: true }])).posts).toHaveLength(2)
   })
 
   it('adds a reaction once on a fast double tap, and undoes it', async () => {

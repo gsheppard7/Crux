@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { createId } from '../model/route'
 import { videoRefSchema, type VideoRef } from '../media/videoRef'
 import type { Route } from '../model/schema'
-import { betasFromSession, isPlanResult } from '../model/session'
+import { betasFromSession, hasReadableMoves, isPlanResult } from '../model/session'
 import { buildContext } from '../planner/context'
 import { planStamp } from '../planner/stamp'
 import { LIMBS } from '../planner/types'
@@ -64,7 +64,8 @@ export type Activity = z.infer<typeof activitySchema>
 
 export type Board = { profiles: Profile[]; posts: Post[]; activity: Activity[] }
 export const emptyBoard: Board = { profiles: [], posts: [], activity: [] }
-export type Change = { [K in keyof Board]: { table: K; value: Board[K][number]; remove?: boolean } }[keyof Board]
+/** `insert` never replaces a record: if one with this ID is stored, readable or not, none of the changes are made. */
+export type Change = { [K in keyof Board]: { table: K; value: Board[K][number]; remove?: boolean; insert?: boolean } }[keyof Board]
 
 /** A post of the route as it is now, with its selected beta if that plan is still current. */
 export function snapshot(route: Route, author: Profile, video: VideoRef | null = null): Post {
@@ -74,12 +75,12 @@ export function snapshot(route: Route, author: Profile, video: VideoRef | null =
   // The studio shows the last beta if the index is too high.
   const chosen = current && betas[Math.min(current.betaIndex, betas.length - 1)]
   // A damaged plan is left out, and the climb can still be posted.
-  const plan = chosen?.steps?.every((step) => step?.contacts) ? chosen : null
+  const plan = chosen && hasReadableMoves(chosen) ? chosen : null
   // A failed plan can have steps, but they do not reach the top, so there is no climb to replay.
   const complete = current !== null && isPlanResult(current.plan) && current.plan.ok
   const replay = plan && complete ? captureReplay(plan, buildContext(route, current.climber), current.avatarColor) : null
   // With open feet, a beta can use holds that are not in the route.
-  const used = new Set(plan?.steps?.flatMap((step) => LIMBS.map((limb) => contactHold(step.contacts[limb]))))
+  const used = new Set(plan?.steps.flatMap((step) => LIMBS.map((limb) => contactHold(step.contacts[limb]))))
   return {
     id: createId('post'),
     author,
@@ -91,7 +92,7 @@ export function snapshot(route: Route, author: Profile, video: VideoRef | null =
     beta: '',
     photo: route.image.dataUrl ?? '',
     holds: route.holds.filter((h) => h.inRoute || used.has(h.id)).map(({ id, u, v, label }) => ({ id, u, v, label })),
-    moves: plan?.steps?.map((step) => ({ title: step.title, target: step.limb && contactHold(step.contacts[step.limb]) })) ?? [],
+    moves: plan?.steps.map((step) => ({ title: step.title, target: step.limb && contactHold(step.contacts[step.limb]) })) ?? [],
     video,
     ...(replay && { replay }),
   }

@@ -130,7 +130,8 @@ describe('phone flow', () => {
     expect(await screen.findByTestId('avatar-overlay')).toBeInTheDocument()
     fireEvent.click(controls.getByRole('button', { name: 'Next' }))
     const position = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Playback position' })
-    expect(Number(position().value)).toBe(1)
+    // The end of the first move, because the start does not move.
+    expect(Number(position().value)).toBe(2)
     fireEvent.click(controls.getByRole('button', { name: 'Details' }))
     fireEvent.click(screen.getByRole('button', { name: 'Last' }))
     fireEvent.click(screen.getByRole('button', { name: 'Close Beta details' }))

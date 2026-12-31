@@ -6,6 +6,14 @@ const DB_NAME = 'crux-community'
 const DB_VERSION = 1
 const TABLES = Object.keys(emptyBoard) as (keyof Board)[]
 
+/** An `insert` found a record with the same ID, which can be one that `localBoard` leaves out. Nothing was changed. */
+export class RecordExistsError extends Error {
+  constructor() {
+    super('A record with this ID is already stored.')
+    this.name = 'RecordExistsError'
+  }
+}
+
 /** Apply the changes in one transaction, then read every record back as it is stored. */
 function readRecords(changes: Change[]): Promise<Record<keyof Board, unknown[]>> {
   return new Promise((resolve, reject) => {
@@ -21,10 +29,17 @@ function readRecords(changes: Change[]): Promise<Record<keyof Board, unknown[]>>
       const db = request.result
       try {
         const tx = db.transaction(TABLES, changes.length ? 'readwrite' : 'readonly')
-        for (const { table, value, remove } of changes) {
+        let exists = false
+        for (const { table, value, remove, insert } of changes) {
           const store = tx.objectStore(table)
           if (remove) store.delete(value.id)
-          else store.put(value)
+          else if (insert) {
+            // The failed request aborts the transaction, which takes back every other change too.
+            const added = store.add(value)
+            added.onerror = () => {
+              exists ||= added.error?.name === 'ConstraintError'
+            }
+          } else store.put(value)
         }
         const profiles = tx.objectStore('profiles').getAll()
         const posts = tx.objectStore('posts').getAll()
@@ -35,7 +50,7 @@ function readRecords(changes: Change[]): Promise<Record<keyof Board, unknown[]>>
         }
         tx.onabort = () => {
           db.close()
-          reject(tx.error)
+          reject(exists ? new RecordExistsError() : tx.error)
         }
       } catch (e) {
         db.close()

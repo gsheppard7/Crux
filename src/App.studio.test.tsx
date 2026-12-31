@@ -311,6 +311,32 @@ describe('overlapping holds', () => {
     expect(undo()).toBeDisabled()
   })
 
+  it.each<[string, (el: Element) => void]>([
+    [
+      'pressed',
+      (el) => {
+        for (const type of ['pointerDown', 'mouseDown', 'pointerUp', 'mouseUp', 'click'] as const) fireEvent[type](el)
+      },
+    ],
+    ['clicked by a screen reader', (el) => void fireEvent.click(el)],
+  ])('deletes nothing when Delete of the open hold is %s while another one is highlighted', async (_name, use) => {
+    render(<App initialRoute={stacked} />)
+    fireEvent.keyDown(canvas(), { key: 'PageUp' })
+    fireEvent.keyDown(canvas(), { key: 'Enter', shiftKey: true })
+    await tapHold(1)
+    expect(screen.getByTestId('highlight-small')).toHaveAttribute('data-focused', 'true')
+    const remove = within(screen.getByRole('dialog', { name: 'Hold 2' })).getByRole('button', { name: 'Delete' })
+    use(remove)
+    expect(chooser()).not.toBeInTheDocument()
+    expect(holdCount()).toBe(2)
+    expect(undo()).toBeDisabled()
+
+    // The question is gone, so the same button now means the open hold.
+    use(remove)
+    expect(holdCount()).toBe(1)
+    expect(markers()[0]).toHaveAttribute('data-testid', 'hold-small')
+  })
+
   it('drops the question when the step or the route changes', async () => {
     render(<App initialRoute={stacked} />)
     await tapHold(1)

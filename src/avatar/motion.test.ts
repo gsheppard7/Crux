@@ -6,7 +6,7 @@ import { planBeta } from '../planner/search'
 import { LIMBS, type Beta, type BetaStep, type Contacts, type Limb, type PlannerContext, type Pose } from '../planner/types'
 import { motionBefore } from '../test/motionBefore'
 import { foothold, movementFixtures, wallRoute } from '../test/movementFixtures'
-import { contactTarget, JOINT_LIMITS, LIMB_JOINTS, SKELETON_JOINTS, skeletonAt, type Skeleton, type Vec3 } from './skeleton'
+import { contactTarget, JOINT_LIMITS, LIMB_JOINTS, SKELETON_JOINTS, skeletonAt, skeletonFromPose, type Skeleton, type Vec3 } from './skeleton'
 import { MOVE_SECONDS, moveDurations, moveSeconds, START_SECONDS } from './timing'
 
 /** One frame is 1/60 of a move, however long the move takes. */
@@ -65,25 +65,28 @@ interface Motion {
   /** Lowest support in the drawn pose at the moment a limb lets go. */
   support: number
   frames: number
+  /** Frames with any overstretched limb, wherever they are. */
   stretched: number
-  /** Steps that start or end in a planned pose the figure cannot reach. Drift leaves them out. */
-  unreachable: Set<number>
-  /** Overstretched frames in the other steps. */
-  stretchedElsewhere: number
   stretchedAt: string[]
+  /** Steps that start or end in a planned pose the figure cannot reach. */
+  unreachable: Set<number>
 }
 
 function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
   const out: Motion = {
     drift: 0, driftAt: '-', jump: 0, jumpAt: '-', turn: 0, turnAt: '-', bend: 0, back: -90, support: 1,
-    frames: 0, stretched: 0, unreachable: new Set(), stretchedElsewhere: 0, stretchedAt: [],
+    frames: 0, stretched: 0, stretchedAt: [], unreachable: new Set(),
   }
-  const settledStretch = beta.steps.map((_, j) => animate(beta, ctx, j + 1).overstretched.length > 0)
+  const settled = beta.steps.map((_, j) => animate(beta, ctx, j + 1).overstretched)
+  /** Limbs that the plan itself puts past their reach at the end of a step. They cannot be on the contact. */
+  const short = beta.steps.map((step, j) => {
+    const planned = skeletonFromPose(step.contacts, step.pose, ctx, { flag: step.statics.flag }).overstretched
+    return planned.filter((limb) => settled[j].includes(limb))
+  })
   let last: Skeleton | null = null
   for (let i = 1; i < beta.steps.length; i++) {
     const [before, after] = [beta.steps[i - 1], beta.steps[i]]
-    if (settledStretch[i - 1] || settledStretch[i]) out.unreachable.add(i)
-    const reachable = !out.unreachable.has(i)
+    if (settled[i - 1].length > 0 || settled[i].length > 0) out.unreachable.add(i)
     for (let f = i === 1 ? 0 : 1; f <= FRAMES; f++) {
       // The end of the last step has no step after it, and the others are checked for continuity below.
       const sk = animate(beta, ctx, f === FRAMES && i < beta.steps.length - 1 ? i + 1 - 1e-9 : i + f / FRAMES)
@@ -91,10 +94,7 @@ function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
       out.frames++
       if (sk.overstretched.length > 0) {
         out.stretched++
-        if (reachable) {
-          out.stretchedElsewhere++
-          out.stretchedAt.push(`${at} ${sk.overstretched.join('+')}`)
-        }
+        out.stretchedAt.push(`${at} ${sk.overstretched.join('+')}`)
       }
       for (const joint of SKELETON_JOINTS) {
         const d = last ? dist(sk[joint], last[joint]) : 0
@@ -110,7 +110,8 @@ function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
           const turn = len(was) > 0.03 && len(is) > 0.03 ? between(was, is) : 0
           if (turn > out.turn) Object.assign(out, { turn, turnAt: `${at} ${limb}` })
         }
-        if (!reachable) continue
+        // Every other limb has to stay on, also during and after a deadpoint.
+        if (short[i - 1].includes(limb) || short[i].includes(limb)) continue
         const contact = f === 0 || sameContact(before, after, limb) ? contactTarget(ctx, before.contacts, limb) : f === FRAMES ? contactTarget(ctx, after.contacts, limb) : null
         const gap = contact ? dist(endOf(sk, limb), contact) : 0
         if (gap > out.drift) Object.assign(out, { drift: gap, driftAt: `${at} ${limb}` })
@@ -175,7 +176,7 @@ describe.each(movementFixtures)('motion: $name', ({ name, route, profile }) => {
     // Only a deadpoint may be planned beyond the reach. The figure then shows the stretch.
     for (const i of m.unreachable) expect(beta.steps[i].dynamic || beta.steps[i - 1].dynamic, `step ${i} is static but cannot be drawn`).toBe(true)
     expect(m.drift, m.driftAt).toBeLessThan(PLANTED_M)
-    expect(m.stretchedElsewhere / m.frames, m.stretchedAt.join(', ')).toBeLessThan(0.02)
+    expect(m.stretched / m.frames, m.stretchedAt.join(', ')).toBeLessThan(0.02)
     expect(m.bend).toBeLessThanOrEqual(JOINT_LIMITS.bend + 0.5)
     expect(m.back).toBeLessThanOrEqual(JOINT_LIMITS.back)
   })
@@ -290,6 +291,7 @@ describe('without a pose from the planner', () => {
       { id: 's1', x: 1.3, y: 1.6 },
       { id: 's2', x: 1.7, y: 1.6 },
       { id: 'up', x: 1.6, y: 2.1 },
+      { id: 'far', x: 1.65, y: 2.8 },
       foothold('f1', 1.3, 0.6),
       foothold('f2', 1.7, 0.6),
       foothold('f3', 1.75, 0.95),
@@ -324,6 +326,21 @@ describe('without a pose from the planner', () => {
     while (landed > 0 && dist(now(beta, ctx, 1 + (landed - 1) / FRAMES).R_hand, contact) < PLANTED_M) landed--
     expect(landed).toBeLessThan(FRAMES - 3)
     expect(dist(now(beta, ctx, 1 + landed / FRAMES).pelvis, end.pelvis)).toBeGreaterThan(0.001)
+  })
+
+  it('keeps the feet and the other hand on when a deadpoint is planned past the reach', () => {
+    const contacts: Contacts = { ...START, RH: 'far' }
+    const { pose, stretch, violations } = solvePose(contacts, ctx)
+    expect(violations).toEqual([expect.stringMatching(/^RH short/)])
+    const start = step(0, null, START)
+    const caught: BetaStep = { ...start, index: 1, kind: 'dyno', limb: 'RH', contacts, pose, stretch, statics: evaluateStatics(contacts, pose, ctx), dynamic: true }
+    const beta = betaOf(start, caught, step(2, 'RH', { ...START, RH: 'up' }))
+    // The hand that falls short is still marked, and nothing else is.
+    expect(now(beta, ctx, 2).overstretched).toEqual(['RH'])
+    const m = measure(beta, ctx, now)
+    expect([...m.unreachable]).toEqual([1, 2])
+    expect(m.drift, m.driftAt).toBeLessThan(PLANTED_M)
+    expect(m.jump, m.jumpAt).toBeLessThanOrEqual(0.1)
   })
 
   it('gives more time to longer and harder moves, and less to a dynamic reach', () => {

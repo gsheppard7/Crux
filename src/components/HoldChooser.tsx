@@ -11,6 +11,30 @@ const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
 /**
+ * Let the rest of this press, up to and including its click, change nothing.
+ * It outlives the chooser, which is gone before the click arrives. If no click
+ * comes, as after a drag, the next press or key ends it.
+ */
+function ignorePress(pressed: Element) {
+  const ignored = ['touchstart', 'mousedown', 'click']
+  const ends = ['pointerdown', 'pointercancel', 'keydown']
+  const stop = () => {
+    for (const type of ignored) window.removeEventListener(type, ignore, true)
+    for (const type of ends) window.removeEventListener(type, stop, true)
+  }
+  const ignore = (e: Event) => {
+    if (e.target instanceof Node && (pressed.contains(e.target) || e.target.contains(pressed))) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    if (e.type === 'click') stop()
+  }
+  // Not passive, because a slider already moves on the touch itself.
+  for (const type of ignored) window.addEventListener(type, ignore, { capture: true, passive: false })
+  for (const type of ends) window.addEventListener(type, stop, true)
+}
+
+/**
  * Asks which of several overlapping holds a tap meant. The focused one is
  * highlighted on the photo by the canvas, and nothing changes until one is chosen.
  */
@@ -76,17 +100,24 @@ export function HoldChooser({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [holds, focusedId, onFocus, onDismiss])
 
-  // A sheet's buttons change its own hold, so they must not be used while another one is highlighted.
+  // A sheet's controls change its own hold, so a press there only closes this while another one is highlighted.
   // The canvas closes this itself, because there the press must not count as a tap.
   useEffect(() => {
     const onElsewhere = (e: Event) => {
-      if (e.target instanceof Element && !root.current?.contains(e.target) && !e.target.closest('.hold-canvas')) onDismiss()
+      if (!(e.target instanceof Element) || root.current?.contains(e.target) || e.target.closest('.hold-canvas')) return
+      const inSheet = e.target.closest('[role=dialog]') !== null
+      if (e.type === 'click') {
+        // Only without a press before it, as from a screen reader. Undo and the step buttons still work.
+        if (!inSheet) return
+        e.preventDefault()
+        e.stopPropagation()
+      } else if (e.type === 'pointerdown' && inSheet) ignorePress(e.target)
+      onDismiss()
     }
-    window.addEventListener('pointerdown', onElsewhere, true)
-    window.addEventListener('focusin', onElsewhere, true)
+    const types = ['pointerdown', 'focusin', 'click']
+    for (const type of types) window.addEventListener(type, onElsewhere, true)
     return () => {
-      window.removeEventListener('pointerdown', onElsewhere, true)
-      window.removeEventListener('focusin', onElsewhere, true)
+      for (const type of types) window.removeEventListener(type, onElsewhere, true)
     }
   }, [onDismiss])
 

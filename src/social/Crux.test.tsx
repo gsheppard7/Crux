@@ -11,7 +11,7 @@ import type { Route } from '../model/schema'
 import type { VideoRef } from '../media/videoRef'
 import { deleteVideo, loadVideo, saveVideo, VideoError } from '../media/videoStore'
 import { planStamp } from '../planner/stamp'
-import { failNextWrite } from '../test/storage'
+import { failNextWrite, storedPosts } from '../test/storage'
 import { Crux } from './Crux'
 import { localBoard } from './store'
 import type { Activity, Post, Profile } from './posts'
@@ -630,6 +630,37 @@ describe('existing data', () => {
     choose('{}')
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose a Crux post file')
     expect((await localBoard()).posts).toHaveLength(1)
+  })
+
+  it('keeps a stored post that it cannot read when a file has the same ID', async () => {
+    const unreadable = { id: arete.id, title: 7, caption: 'from another version' }
+    await localBoard([
+      { table: 'profiles', value: ada },
+      { table: 'posts', value: unreadable as unknown as Post },
+    ])
+    render(<Crux />)
+    await enter(/^Ada/)
+    const text = JSON.stringify({ format: 'crux-post-1', post: arete })
+    fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('already stored on this device. It was not changed.')
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(await storedPosts()).toEqual([unreadable])
+  })
+
+  it('refuses a post whose author ID would be too long to read back, and stores nothing', async () => {
+    await localBoard([{ table: 'profiles', value: ada }])
+    render(<Crux />)
+    await enter(/^Ada/)
+    const choose = (authorId: string) => {
+      const text = JSON.stringify({ format: 'crux-post-1', post: { ...arete, author: { ...ada, id: authorId } } })
+      fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    }
+    choose('a'.repeat(94))
+    expect(await screen.findByRole('alert')).toHaveTextContent('the ID of its author is too long')
+    expect(await storedPosts()).toEqual([])
+    // With the prefix, this one is exactly at the limit of 100.
+    choose('a'.repeat(93))
+    expect(await screen.findByRole('article', { name: 'Blue arete' })).toBeInTheDocument()
   })
 
   it('lets anyone on this device delete an imported post, but not the post of another local climber', async () => {

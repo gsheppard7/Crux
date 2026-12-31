@@ -46,9 +46,9 @@ The figure in the studio and in posts goes through these phases. Only the first 
 | Contact and settle | The limb lands while the hips still have some way to go |
 
 - **Joint limits:** elbows and knees fold by at most 150° and never bend backward. If a hold is right beside a shoulder or hip, that joint is drawn farther from the wall. Upper arms and thighs point at most 80° away from the wall. That follows from the fold limit and is checked by tests, not enforced. All of these are loose and are not measured ranges.
-- **Reach:** no limb is drawn longer than it is. If moving toward the next position would pull a hand or foot off its hold before it lets go, the body waits until the release. If a planned deadpoint is caught past the reach, the hand stops short of the hold and the limb stays marked as overstretched.
+- **Reach:** no limb is drawn longer than it is. If moving toward the next position would pull a hand or foot off its hold before it lets go, the body waits until the release. If a planned deadpoint is caught past the reach, the hand stops short of the hold and the limb stays marked as overstretched, while the others stay on theirs.
 - **Pace:** 0.8 to 3.5 seconds per move, from distance, kind, effort and hip shift (`src/avatar/timing.ts`). Posts store the same times.
-- **Comparison:** `npm run measure:motion` prints contact drift, support at release, overstretched frames, joint jumps and times for all movement fixtures. "Before" is a frozen copy of the earlier motion in `src/test/motionBefore.ts`. No figures are recorded here yet.
+- **Comparison:** `npm run measure:motion` prints contact drift, support at release, overstretched frames, joint jumps and times for all movement fixtures. "Before" is a frozen copy of the earlier motion in `src/test/motionBefore.ts`. On `7841193` all 20 fixtures were solved and within the limits of the test at that time, and the V4 alternatives moved a joint by at most 6.6–6.8 cm per frame. The test has since become stricter and has not been run again. The full table is not recorded.
 
 ## Limits of the model
 

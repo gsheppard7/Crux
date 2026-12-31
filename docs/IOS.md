@@ -4,14 +4,16 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-31. The author had file tools only, so the descriptions below come from reading the code. On 2026-12-30 the new detector, the four-step studio, drafts, several routes per photo and two-page video posts were joined into one flow. **That work has no check result recorded here yet**, and nothing in it has run on an iPhone. The same is true of the work of 2026-12-31: the chooser for overlapping holds, the check of uncertain holds, the new movement model, and the replay in posts.
+Updated 2026-12-31. The author had file tools only, so the descriptions below come from reading the code, and the results from Citadel's runs as the review reported them.
 
-The latest recorded web result is a **pass on commit `ffa79d3`**, the end of the tenth repair: Citadel ran `npm run check` on 2026-12-27 and it exited with 0. QA reports that it included 24 motion and 14 detection measurement tests. Later commits have no recorded run. The ninth and eighth repairs also passed. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed. No iOS command has a recorded run. Fill in the outcome, date, commit and Xcode version when one is run.
+The latest result is a **pass on commit `7841193`**, 2026-12-31: `npm ci`, `npm run check` and the unsigned simulator build all succeeded, and the web files were inside `Crux.app`. The Xcode version was not reported. This covers the four-step studio, drafts, video posts, the chooser for overlapping holds, the check of uncertain holds, the movement model and the replay in posts. **The repair after it (changes 37 to 41 below) has no recorded run**, and nothing has been started in a simulator or on an iPhone.
+
+The web check also passed on `ffa79d3` (2026-12-27), and on the ninth and eighth repairs before it. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | **Passed on `ffa79d3`**, 2026-12-27. Not recorded for the current code |
-| Compiled | Swift compiles and the web files are in the app | **Not recorded** |
+| Web check | Types, lint, tests and web build pass | **Passed on `7841193`**, 2026-12-31. Not recorded for the repair after it |
+| Compiled | Swift compiles and the web files are in the app | **Passed on `7841193`**, 2026-12-31. Not recorded for the repair after it |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
 
@@ -19,10 +21,10 @@ Each level needs its own evidence. A successful compile does not show that the a
 
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
-| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on the seventh repair: 330 packages |
-| 2 | `npm run check` | Passes | **Latest:** passed (exit 0) on `ffa79d3`, 2026-12-27. **Earlier:** passed on the ninth and eighth repairs; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on `7841193`: 329 packages |
+| 2 | `npm run check` | Passes | **Latest:** passed on `7841193`, 2026-12-31. **Earlier:** passed on `ffa79d3`, 2026-12-27; passed on the ninth and eighth repairs; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
-| 4 | The simulator build below | `BUILD SUCCEEDED` | Not recorded |
+| 4 | The simulator build below | `BUILD SUCCEEDED` | Succeeded on `7841193`, 2026-12-31 |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
 | 6 | `grep -rEoh "https?://[A-Za-z0-9./_-]+" dist \| sort -u` | Only namespaces, license and documentation links; nothing the app loads | Not recorded |
 | 7 | The simulator tests in [TESTING.md](TESTING.md#iphone-app) | `TEST SUCCEEDED` | Not recorded |
@@ -119,7 +121,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 22 are in `ffa79d3`, whose web check passed. Changes 23 and 24 are from the twelfth repair and change 25 from the thirteenth, changes 26 to 29 from the fourteenth, and changes 30 to 36 from 2026-12-31; they have no recorded run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 36 are in `7841193`, whose web check passed. Changes 37 to 41 came after it and have no recorded run. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
@@ -159,6 +161,19 @@ Found by reading the code, not by running it. "Changed" means the code is writte
 | 34 | An imported post could not be deleted by anyone | Changed, with a regression test |
 | 35 | At 390 px, the button of a hold with a long label could cover the one that checks uncertain holds | Changed, with a test of the CSS only |
 | 36 | In the hold list, Enter on a start or finish button also opened the hold, and Space did not open one | Changed, with a regression test |
+| 37 | Importing a post file replaced a stored post with the same ID if the feed could not read that post | Changed: the stored post stays, and a message says so. With regression tests |
+| 38 | An imported post with a very long author ID was stored but never shown | Changed: it is refused with a message. With a regression test |
+| 39 | With "Which hold?" open, Delete in the details of the open hold removed that hold, not the highlighted one | Changed: the first press only closes the question. With a regression test |
+| 40 | Some kinds of damage in a saved beta still stopped playback or posting | Changed: such a beta is left out and the climb stays. With regression tests |
+| 41 | In the studio, a chosen move showed its starting pose, and reduced motion still allowed poses in between | Changed, with regression tests |
+
+## Manual repros
+
+For the two main changes of 2026-12-31, on a phone or in a simulator. **Not done.**
+
+1. **Posted beta:** open a sample from Climbs. In Beta, tap Find beta, then Details, and choose the second beta. Post it, force quit and reopen. In the feed, tap View beta and step forward and back. The title, the moving limb, the marked hold and the figure change together, and planted hands and feet stay on their holds. Change your height under Climber and look again: the post is the same.
+2. **Overlapping holds:** in Holds, outline a large hold around a small one and close its details. Tap the small one. "Which hold?" lists both. Slide between the rows: the photo highlights each, and nothing changes until you choose. Undo takes back one step.
+3. **Delete with the question open:** long-press the large hold and choose it, so that its details are open. Tap the small hold. While "Which hold?" is open, tap Delete in the details. The question closes and both holds are still there.
 
 ## Simulator checks
 

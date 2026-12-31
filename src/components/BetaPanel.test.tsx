@@ -10,8 +10,9 @@ import type { Route } from '../model/schema'
 import { buildContext } from '../planner/context'
 import { planBeta } from '../planner/search'
 import { planStamp } from '../planner/stamp'
-import type { Beta, PlanResult } from '../planner/types'
+import { LIMBS, type Beta, type PlanResult } from '../planner/types'
 import { captureReplay } from '../social/replay'
+import { stubMediaQueries } from '../test/media'
 import { AvatarOverlay } from './AvatarOverlay'
 import { BetaPanel, type BetaPlayback } from './BetaPanel'
 
@@ -39,7 +40,10 @@ beforeAll(() => {
   if (!plan.ok) throw new Error(plan.reason)
   beta = plan.betas[0]
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  stubMediaQueries(null)
+  vi.unstubAllGlobals()
+})
 
 function Harness({ current }: { current: Route }) {
   const [playback, setPlayback] = useState<BetaPlayback>({ beta: null, time: 0, ctx: null })
@@ -94,13 +98,24 @@ function expectClimberAt(time: number) {
   }
 }
 
+/** The title, the limb marked as moving and the settled pose all belong to step `i`. */
+function expectMove(i: number) {
+  const step = beta.steps[i]
+  expect(screen.getByTestId('current-move').textContent).toBe(step.title)
+  for (const limb of LIMBS) {
+    const state = step.limb === limb ? 'moving' : step.contacts[limb] ? 'planted' : 'free'
+    expect(screen.getByTestId(`avatar-${limb}`).dataset.contact, `step ${i} ${limb}`).toBe(state)
+  }
+  expectClimberAt(i + 1)
+}
+
 describe('beta player', () => {
   it('draws the climber on the photo at the current playback time', () => {
     render(<Harness current={route} />)
     expectClimberAt(0)
     click('Next')
-    expect(position()).toBe(1)
-    expectClimberAt(1)
+    expect(position()).toBe(2)
+    expectClimberAt(2)
     fireEvent.change(slider(), { target: { value: '1.5' } })
     expectClimberAt(1.5)
     expect(screen.getByTestId('current-move')).toHaveTextContent(beta.steps[1].title)
@@ -197,7 +212,46 @@ describe('beta player', () => {
     expect(moves[1]).toHaveAttribute('aria-current', 'step')
     expect(moves[0]).not.toHaveAttribute('aria-current')
     click('Close Beta details')
+    expect(position()).toBe(2)
+    expectMove(1)
+  })
+
+  it('names the move whose end it shows, whether stepped to or chosen from the list', () => {
+    render(<Harness current={route} />)
+    expectMove(0)
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+    for (let i = 1; i < beta.steps.length; i++) {
+      click('Next')
+      expectMove(i)
+    }
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    for (let i = beta.steps.length - 2; i >= 0; i--) {
+      click('Previous')
+      expectMove(i)
+    }
+    for (let i = beta.steps.length - 1; i >= 0; i--) {
+      openDetails()
+      fireEvent.click(within(screen.getByRole('list', { name: 'Moves' })).getAllByRole('button')[i])
+      click('Close Beta details')
+      expectMove(i)
+    }
+  })
+
+  it('shows only settled positions with reduced motion, also when it is turned on halfway through a move', () => {
+    const { rerender } = render(<Harness current={route} />)
+    expect(slider().step).toBe('0.01')
+    fireEvent.change(slider(), { target: { value: '1.5' } })
+    expect(position()).toBe(1.5)
+
+    stubMediaQueries(['prefers-reduced-motion'])
+    rerender(<Harness current={route} />)
+    expect(slider().step).toBe('1')
+    expect(position()).toBe(2)
+    expectMove(1)
+
+    fireEvent.change(slider(), { target: { value: '0.7' } })
     expect(position()).toBe(1)
+    expectMove(0)
   })
 
   it('hides the climber and says so when the plan is outdated', () => {
