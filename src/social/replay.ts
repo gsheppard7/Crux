@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { limbStates } from '../avatar/limbStates'
 import { skeletonAt, skeletonToNormalized } from '../avatar/skeleton'
+import { moveDurations } from '../avatar/timing'
 import type { FigureJoint, FigureJoints } from '../components/AvatarFigure'
 import { clamp } from '../model/coords'
 import { holdIdOf } from '../planner/patches'
@@ -172,12 +173,13 @@ function recordLimbs(step: BetaStep): ReplayStep['limbs'] {
 
 /**
  * Record a beta for a post. Null if it cannot be drawn or does not fit the
- * limits, even with coarser movement. `durations` are seconds per step.
+ * limits, even with coarser movement. Each step takes as long as in the studio.
  */
-export function captureReplay(beta: Beta, ctx: PlannerContext, avatarColor: string, durations?: readonly number[]): Replay | null {
+export function captureReplay(beta: Beta, ctx: PlannerContext, avatarColor: string): Replay | null {
   const { width, height } = ctx.frame.image
   try {
     if (beta.steps.length > REPLAY_LIMITS.steps) return null
+    const durations = moveDurations(beta, ctx)
     for (const tolerance of [TOLERANCE, 2 * TOLERANCE, 4 * TOLERANCE]) {
       const steps = beta.steps.map((step, index) => {
         const frames = recordStep(beta, ctx, index, tolerance)
@@ -185,7 +187,7 @@ export function captureReplay(beta: Beta, ctx: PlannerContext, avatarColor: stri
           limb: step.limb,
           limbs: recordLimbs(step),
           note: step.title,
-          ...(durations && { duration: durations[index] }),
+          duration: durations[index],
           t: frames.map((f) => f.t),
           uv: frames.flatMap((f) => f.uv),
           ...(frames.some((f) => f.stretch) && { stretch: frames.map((f) => f.stretch) }),

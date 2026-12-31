@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { moveDurations } from '../avatar/timing'
 import { formatFeetInches, type ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
 import { planBeta, type PlanOptions } from '../planner/search'
@@ -160,15 +161,16 @@ function BetaResult({
   onPlayback: (p: BetaPlayback) => void
 }) {
   const count = beta?.steps.length ?? 0
+  // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
+  const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
+  const durations = useMemo(() => (beta && ctx ? moveDurations(beta, ctx) : undefined), [beta, ctx])
   // Without steps the clock stands still, and goes on from the same time later.
-  const playback = usePlayback(visible ? count : 0, speed)
+  const playback = usePlayback(visible ? count : 0, speed, durations)
   const step = beta?.steps[playback.stepIndex]
   const atStart = playback.time <= 0
   const atEnd = playback.time >= count
   const showDetails = detailsOpen && !sheetHidden
   const warnings = result.warnings.length
-  // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
-  const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
 
   useEffect(() => {
     onPlayback({ beta, time: playback.time, ctx })

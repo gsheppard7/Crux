@@ -189,7 +189,9 @@ describe('the replay player', () => {
     if (!plan.ok) throw new Error(plan.reason)
     steps = plan.betas[0].steps
     ctx = buildContext(route, DEFAULT_CLIMBER)
-    post = { ...snapshot(withPlan(route, plan), ada), title: 'First' }
+    const made = snapshot(withPlan(route, plan), ada)
+    // One second for each step, so that the times below are easy to follow.
+    post = { ...made, title: 'First', replay: { ...made.replay!, steps: made.replay!.steps.map((s) => ({ ...s, duration: 1 })) } }
   })
   beforeEach(() => {
     frames = new Map()

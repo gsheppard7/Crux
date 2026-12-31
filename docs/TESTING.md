@@ -11,7 +11,7 @@
 | See `console.log` from passing tests | `npx vitest run --disable-console-intercept --silent=false <file>` |
 | Whole flow, from a photo to a two-page post | `npx vitest run src/App.flow.test.tsx` |
 | Synthetic detection harness (G-001) | `npm run measure:harness` |
-| Motion before and after C-005, with planning, animation preparation and drawing times | `npm run measure:motion` |
+| Motion before and after C-005 on both samples, and before and after the phases of a move on all movement fixtures, with times | `npm run measure:motion` |
 | Old and new app detector, and route grouping before and after G-005, synthetic images | `npm run measure:detection` |
 
 ## The flow test

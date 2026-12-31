@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { skeletonAt, skeletonToNormalized } from '../avatar/skeleton'
+import { moveDurations } from '../avatar/timing'
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { normalizedToScreen } from '../model/coords'
 import { createEmptyRoute, createHold, setWall } from '../model/route'
@@ -10,6 +11,7 @@ import { buildContext } from '../planner/context'
 import { planBeta } from '../planner/search'
 import { planStamp } from '../planner/stamp'
 import type { Beta, PlanResult } from '../planner/types'
+import { captureReplay } from '../social/replay'
 import { AvatarOverlay } from './AvatarOverlay'
 import { BetaPanel, type BetaPlayback } from './BetaPanel'
 
@@ -113,14 +115,9 @@ describe('beta player', () => {
     expect(position()).toBe(0)
   })
 
-  it('plays at the chosen speed, and scrubbing pauses it', () => {
+  /** Take over the animation frames. Returns a function that runs the next one at a time in ms. */
+  function stubFrames() {
     let frame: FrameRequestCallback | null = null
-    const runFrame = (now: number) =>
-      act(() => {
-        const run = frame
-        frame = null
-        run?.(now)
-      })
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       frame = cb
       return 1
@@ -128,6 +125,31 @@ describe('beta player', () => {
     vi.stubGlobal('cancelAnimationFrame', () => {
       frame = null
     })
+    return (now: number) =>
+      act(() => {
+        const run = frame
+        frame = null
+        run?.(now)
+      })
+  }
+
+  it('gives each move its own time, the same as in a post', () => {
+    const runFrame = stubFrames()
+    const ctx = buildContext(route, DEFAULT_CLIMBER)
+    const seconds = moveDurations(beta, ctx)
+    expect(captureReplay(beta, ctx, '#fbbf24')!.steps.map((s) => s.duration)).toEqual(seconds)
+    expect(seconds[1]).not.toBe(1)
+    render(<Harness current={route} />)
+    click('Play')
+    runFrame(0)
+    runFrame(1000 * (seconds[0] + seconds[1] / 2))
+    expect(position()).toBeCloseTo(1.5, 2)
+    runFrame(1000 * (seconds[0] + seconds[1]))
+    expect(position()).toBeCloseTo(2, 2)
+  })
+
+  it('plays at the chosen speed, and scrubbing pauses it', () => {
+    const runFrame = stubFrames()
     render(<Harness current={route} />)
     openDetails()
     fireEvent.change(screen.getByRole('combobox', { name: 'Playback speed' }), { target: { value: '2' } })

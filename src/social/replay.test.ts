@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { contactTarget, skeletonAt, skeletonToNormalized } from '../avatar/skeleton'
+import { moveDurations } from '../avatar/timing'
 import type { FigureJoint } from '../components/AvatarFigure'
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { createHold } from '../model/route'
@@ -10,6 +11,7 @@ import { planBeta } from '../planner/search'
 import { LIMBS, type Beta, type BetaStep, type Contacts, type Limb, type PlannerContext } from '../planner/types'
 import { sampleRoutes } from '../samples/sampleRoutes'
 import { planOf, shortClimb, withPlan } from '../test/climb'
+import { movementFixtures } from '../test/movementFixtures'
 import { postSchema, shareSchema, snapshot, type Profile } from './posts'
 import { captureReplay, REPLAY_JOINTS, REPLAY_LIMITS, replayAt, replayBytes, replaySchema, type Replay } from './replay'
 
@@ -40,6 +42,44 @@ function contactError(of: Replay, time: number, contacts: Contacts, limb: Limb, 
   return Math.hypot(drawn.x - target.x, drawn.y - target.y)
 }
 
+/** The recording shows the studio's figure at sampled times, to 0.4% of the photo's longer side, and at the studio's pace. */
+function expectFaithful(b: Beta, on: PlannerContext) {
+  const recorded = captureReplay(b, on, '#38bdf8')!
+  expect(recorded, b.label).not.toBeNull()
+  expect(recorded.steps.map((s) => s.duration)).toEqual(moveDurations(b, on))
+  const { widthM } = on.frame
+  const photoHeightM = on.frame.image.height * on.frame.metersPerPixel
+  let worst = 0
+  let worstPlanted = 0
+  for (let i = 1; i < b.steps.length; i++) {
+    for (let k = 1; k <= 150; k++) {
+      // The end still belongs to this step in a replay, but to the next one in the studio.
+      const time = i + k / 150
+      const { skeleton } = skeletonAt(b, on, k === 150 ? time - 1e-9 : time)
+      const real = skeletonToNormalized(skeleton, on)
+      const { joints } = replayAt(recorded, time)
+      for (const joint of REPLAY_JOINTS) {
+        worst = Math.max(worst, Math.hypot((joints[joint].u - real[joint].u) * widthM, (joints[joint].v - real[joint].v) * photoHeightM))
+      }
+      // A catch planned past the reach does not get to its contact in the studio either.
+      if (skeleton.overstretched.length > 0) continue
+      for (const limb of LIMBS) {
+        if (k < 150 && JSON.stringify(b.steps[i].contacts[limb]) !== JSON.stringify(b.steps[i - 1].contacts[limb])) continue
+        worstPlanted = Math.max(worstPlanted, contactError(recorded, time, b.steps[i].contacts, limb, on) ?? 0)
+      }
+    }
+  }
+  expect(worst / Math.max(widthM, photoHeightM), b.label).toBeLessThan(0.004)
+  expect(worstPlanted, b.label).toBeLessThan(CONTACT_TOLERANCE_M)
+}
+
+const TERRAIN = ['slab', 'steep', 'traverse', 'high step', 'long reach', 'volume']
+it.each(movementFixtures.filter((f) => TERRAIN.includes(f.name)))('records the $name fixture as the studio shows it', ({ route: load, profile }) => {
+  const plan = planBeta(load(), profile, { maxBetas: 1, timeBudgetMs: 30_000 })
+  // Whether a fixture is solved is up to the planner, and `npm run measure:motion` prints it.
+  if (plan.ok) expectFaithful(plan.betas[0], buildContext(load(), profile))
+}, 90_000)
+
 describe.each(sampleRoutes)('recording the $grade sample', (sample) => {
   const on = buildContext(sample.load(), DEFAULT_CLIMBER)
   let betas: Beta[] = []
@@ -50,31 +90,7 @@ describe.each(sampleRoutes)('recording the $grade sample', (sample) => {
 
   it('stays close to the real movement at every moment', () => {
     expect(betas.length).toBeGreaterThan(0)
-    for (const b of betas) {
-      const recorded = captureReplay(b, on, '#38bdf8')!
-      expect(recorded, b.label).not.toBeNull()
-      const { widthM } = on.frame
-      const photoHeightM = on.frame.image.height * on.frame.metersPerPixel
-      let worst = 0
-      let worstPlanted = 0
-      for (let i = 1; i < b.steps.length; i++) {
-        for (let k = 1; k < 150; k++) {
-          const time = i + k / 150
-          const real = skeletonToNormalized(skeletonAt(b, on, time).skeleton, on)
-          const { joints } = replayAt(recorded, time)
-          for (const joint of REPLAY_JOINTS) {
-            worst = Math.max(worst, Math.hypot((joints[joint].u - real[joint].u) * widthM, (joints[joint].v - real[joint].v) * photoHeightM))
-          }
-          for (const limb of LIMBS) {
-            if (JSON.stringify(b.steps[i].contacts[limb]) !== JSON.stringify(b.steps[i - 1].contacts[limb])) continue
-            worstPlanted = Math.max(worstPlanted, contactError(recorded, time, b.steps[i].contacts, limb, on) ?? 0)
-          }
-        }
-        for (const limb of LIMBS) worstPlanted = Math.max(worstPlanted, contactError(recorded, i + 1, b.steps[i].contacts, limb, on) ?? 0)
-      }
-      expect(worst / Math.max(widthM, photoHeightM), b.label).toBeLessThan(0.004)
-      expect(worstPlanted, b.label).toBeLessThan(CONTACT_TOLERANCE_M)
-    }
+    for (const b of betas) expectFaithful(b, on)
   })
 
   it('fits the limits, also when the beta is as long as the planner allows', () => {
@@ -98,6 +114,13 @@ describe.each(sampleRoutes)('recording the $grade sample', (sample) => {
 })
 
 describe('playing', () => {
+  it('still reads and plays a replay from before moves had their own time', () => {
+    const old = { ...replay, steps: replay.steps.map(({ duration: _duration, ...s }) => s) }
+    const parsed = replaySchema.parse(JSON.parse(JSON.stringify(old)))
+    expect(parsed).toEqual(old)
+    expect(replayAt(parsed, 1.5).joints).toEqual(replayAt(replay, 1.5).joints)
+  })
+
   it('shows a step settled at the end of its time, with its own note, limb and hold', () => {
     beta.steps.forEach((step, i) => {
       const moment = replayAt(replay, i + 1)
