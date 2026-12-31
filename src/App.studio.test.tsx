@@ -7,7 +7,7 @@ import type { DetectedHold, DetectionResult } from './contracts/detection'
 import { loadImageData, runDetector } from './integration/runDetector'
 import { readImageFile } from './lib/imageFile'
 import { listClimbs, loadClimb } from './lib/library'
-import { createEmptyRoute, setWall } from './model/route'
+import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route, RouteImage } from './model/schema'
 import { sampleRoutes } from './samples/sampleRoutes'
 import { stubMediaQueries } from './test/media'
@@ -263,6 +263,88 @@ describe('fixing holds', () => {
     click('Undo')
     expect(inRoute()).toEqual([true, true, false, false])
     expect(runDetector).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('overlapping holds', () => {
+  /** A small hold in the middle of a volume. */
+  const stacked = (): Route => ({
+    ...createEmptyRoute({ id: 'stacked', image: photo('stacked') }),
+    holds: [
+      createHold({ id: 'small', label: '1', u: 0.5, v: 0.5, radius: 0.02 }),
+      createHold({ id: 'volume', label: '2', u: 0.5, v: 0.5, radius: 0.15, type: 'volume' }),
+    ],
+  })
+  const chooser = () => screen.queryByRole('menu', { name: 'Which hold?' })
+  const undo = () => screen.getByRole('button', { name: 'Undo' })
+
+  it.each([
+    ['1', [false, true]],
+    ['2', [true, false]],
+  ])('changes only hold %s once it is chosen, as one undo step', async (label, after) => {
+    render(<App initialRoute={stacked} />)
+    await tapHold(1)
+    expect(chooser()).toBeVisible()
+    expect(inRoute()).toEqual([true, true])
+    expect(undo()).toBeDisabled()
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^Hold ${label},`) }))
+    expect(inRoute()).toEqual(after)
+    fireEvent.click(undo())
+    expect(inRoute()).toEqual([true, true])
+    expect(undo()).toBeDisabled()
+  })
+
+  it('never edits the open hold from the keyboard while another one is highlighted', async () => {
+    render(<App initialRoute={stacked} />)
+    fireEvent.keyDown(canvas(), { key: 'PageUp' })
+    fireEvent.keyDown(canvas(), { key: 'Enter', shiftKey: true })
+    expect(screen.getByRole('dialog', { name: 'Hold 2' })).toBeVisible()
+    await tapHold(1)
+    expect(screen.getByTestId('highlight-small')).toHaveAttribute('data-focused', 'true')
+    for (const key of ['Delete', 'r', 's', 'ArrowUp']) fireEvent.keyDown(window, { key })
+    expect(holdCount()).toBe(2)
+    expect(undo()).toBeDisabled()
+  })
+
+  it('drops the question when the step or the route changes', async () => {
+    render(<App initialRoute={stacked} />)
+    await tapHold(1)
+    goTo('Size')
+    expect(chooser()).not.toBeInTheDocument()
+    goTo('Holds')
+    expect(chooser()).not.toBeInTheDocument()
+
+    await tapHold(1)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Hold 1,/ }))
+    await tapHold(1)
+    expect(chooser()).toBeInTheDocument()
+    fireEvent.click(undo())
+    expect(chooser()).not.toBeInTheDocument()
+    expect(inRoute()).toEqual([true, true])
+  })
+})
+
+describe('checking uncertain holds', () => {
+  const highlighted = () => [...canvas().querySelectorAll<SVGGElement>('[data-testid^="highlight-"]')].map((el) => el.dataset.testid!.slice('highlight-'.length))
+  const idOf = (index: number) => markers()[index].dataset.testid!.slice('hold-'.length)
+
+  it('highlights each on the photo, one tap apart, and deletes the one on show', async () => {
+    await scanPhoto('check-holds')
+    const [first, second] = [idOf(0), idOf(1)]
+    click('Check 2 uncertain holds')
+    expect(highlighted()).toEqual([first])
+    // Clear of the sheet, which covers up to 280 px of the 600 px canvas.
+    expect(Number(markers()[0].querySelector('circle')!.getAttribute('cy'))).toBeLessThan(600 - 280)
+    click('Next')
+    expect(highlighted()).toEqual([second])
+    click('Delete')
+    expect(holdCount()).toBe(3)
+    expect(highlighted()).toEqual([first])
+    click('Undo')
+    expect(holdCount()).toBe(4)
+    expect(highlighted()).toEqual([second])
+    goTo('Size')
+    expect(highlighted()).toEqual([])
   })
 })
 

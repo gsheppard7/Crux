@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { bodyDims, DEFAULT_CLIMBER } from '../climber/profile'
-import { fitView, screenToImage, viewTransform, type Normalized, type ViewState } from '../model/coords'
+import { fitView, normalizedToScreen, screenToImage, viewTransform, type Normalized, type ViewState } from '../model/coords'
 import { createEmptyRoute, createHold, setWall } from '../model/route'
 import type { Hold, Route } from '../model/schema'
 import { useRouteEditor } from '../state/useRouteEditor'
@@ -44,13 +44,14 @@ interface Options {
   compact: boolean
   showOffRoute: boolean
   withFigure: boolean
+  zoom: number
 }
 
-function Harness({ route, tool: initialTool, selected, readOnly, compact, showOffRoute, withFigure }: Options) {
+function Harness({ route, tool: initialTool, selected, readOnly, compact, showOffRoute, withFigure, zoom }: Options) {
   const editor = useRouteEditor(() => route)
   const [selectedId, setSelectedId] = useState(selected)
   const [tool, setTool] = useState(initialTool)
-  const [view, setView] = useState(() => fitView(route.image))
+  const [view, setView] = useState(() => ({ ...fitView(route.image), zoom }))
   const [tapped, setTapped] = useState<string[]>([])
   const [added, setAdded] = useState<Normalized[]>([])
   const figure = figureOf(editor.route, HEIGHT_M)
@@ -94,7 +95,7 @@ function Harness({ route, tool: initialTool, selected, readOnly, compact, showOf
 
 const setup = (options: Partial<Options> = {}) =>
   render(
-    <Harness route={twoHolds()} tool="tap" selected={null} readOnly={false} compact={false} showOffRoute withFigure={false} {...options} />,
+    <Harness route={twoHolds()} tool="tap" selected={null} readOnly={false} compact={false} showOffRoute withFigure={false} zoom={1} {...options} />,
   )
 const state = () => JSON.parse(screen.getByTestId('snapshot').textContent!) as Snapshot
 const canvas = () => screen.getByRole('application', { name: 'Hold annotation canvas' })
@@ -205,6 +206,255 @@ describe('long press', () => {
     touch('pointerDown', 1, 400, 300, holdTarget('a'))
     wait()
     expect(state().selectedId).toBeNull()
+  })
+})
+
+/** Overlapping holds, and a point that is on all of them. `big` is the largest. */
+const OVERLAPS: { name: string; holds: Hold[]; point: Normalized }[] = [
+  {
+    name: 'a small hold inside a volume',
+    holds: [createHold({ id: 'big', u: 0.5, v: 0.5, radius: 0.15, type: 'volume' }), createHold({ id: 'small', u: 0.55, v: 0.5, radius: 0.02 })],
+    point: { u: 0.55, v: 0.5 },
+  },
+  {
+    name: 'coincident centers',
+    holds: [createHold({ id: 'big', u: 0.5, v: 0.5, radius: 0.06 }), createHold({ id: 'small', u: 0.5, v: 0.5, radius: 0.03 })],
+    point: { u: 0.5, v: 0.5 },
+  },
+  {
+    name: 'partial overlap',
+    holds: [createHold({ id: 'big', u: 0.48, v: 0.5, radius: 0.042 }), createHold({ id: 'small', u: 0.54, v: 0.5, radius: 0.04 })],
+    point: { u: 0.51, v: 0.5 },
+  },
+  {
+    name: 'four holds on top of each other',
+    holds: [
+      createHold({ id: 'big', u: 0.5, v: 0.5, radius: 0.15, type: 'volume' }),
+      createHold({ id: 'second', u: 0.52, v: 0.5, radius: 0.06 }),
+      createHold({ id: 'third', u: 0.53, v: 0.5, radius: 0.03 }),
+      createHold({ id: 'small', u: 0.54, v: 0.5, radius: 0.02 }),
+    ],
+    point: { u: 0.54, v: 0.5 },
+  },
+]
+const labelled = (holds: Hold[]) => holds.map((h) => ({ ...h, label: h.id }))
+const overlapping = (holds: Hold[]): Route => ({ ...createEmptyRoute({ image: IMAGE, id: 'overlap' }), holds: labelled(holds) })
+
+const chooser = () => screen.queryByRole('menu')
+const choices = () => [...document.querySelectorAll<HTMLElement>('[data-choice]')].map((el) => el.dataset.choice)
+const choose = (id: string) => fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^Hold ${id},`) }))
+/** The hold that is pointed out on the photo as the one an action will change. */
+const pointedOut = () =>
+  [...document.querySelectorAll<HTMLElement>('[data-testid^="highlight-"][data-focused="true"]')].map((el) => el.dataset.testid!.slice('highlight-'.length))
+const key = (name: string, init: object = {}) => fireEvent.keyDown(canvas(), { key: name, ...init })
+
+describe.each(OVERLAPS)('overlapping holds: $name', ({ holds, point }) => {
+  const orders = [
+    ['drawn in order', holds],
+    ['drawn in reverse', [...holds].reverse()],
+  ] as const
+  const cases = orders.flatMap(([order, list]) =>
+    [null, 'big'].flatMap((selected) => [1, 4].map((zoom) => ({ order, list, selected, zoom, state: selected ? 'the large one open' : 'none open' }))),
+  )
+
+  describe.each(cases)('$order, $state, zoom $zoom', ({ list, selected, zoom }) => {
+    const open = () => setup({ route: overlapping([...list]), selected, zoom })
+    const at = normalizedToScreen(viewTransform(SIZE, IMAGE, { ...fitView(IMAGE), zoom }), IMAGE, point)
+
+    it.each(['touch', 'mouse'])('offers every hold to a %s tap, and changes nothing before the choice', (pointerType) => {
+      for (const { id } of holds) {
+        const { unmount } = open()
+        const before = state()
+        // The browser sends the press to whatever is painted on top, which is the open hold or the last one.
+        const top = holdTarget(selected ?? list[list.length - 1].id)
+        const press = { pointerId: 1, pointerType, button: 0, clientX: at.x, clientY: at.y }
+        fireEvent.pointerDown(top, press)
+        fireEvent.pointerUp(canvas(), press)
+        expect(state()).toEqual(before)
+        expect(choices()).toHaveLength(holds.length)
+        expect(choices()[0]).toBe('small')
+        expect(pointedOut()).toEqual(['small'])
+
+        choose(id)
+        expect(state()).toEqual({ ...before, tapped: [id] })
+        expect(chooser()).not.toBeInTheDocument()
+        unmount()
+      }
+    })
+
+    it('reaches every hold with the keyboard', () => {
+      for (const { id } of holds) {
+        const { unmount } = open()
+        const before = state()
+        if (!selected) key('PageDown')
+        const seen = new Set<string>()
+        for (let i = 0; i < holds.length; i++) {
+          key('c')
+          expect(pointedOut()).toHaveLength(1)
+          seen.add(pointedOut()[0])
+        }
+        expect([...seen].sort()).toEqual(holds.map((h) => h.id).sort())
+        while (pointedOut()[0] !== id) key('c')
+        expect(screen.getByTestId('aimed-hold')).toHaveTextContent(new RegExp(`^Hold ${id}, .* of ${holds.length} overlapping`))
+        expect(state()).toMatchObject({ holds: before.holds, tapped: [], canUndo: false })
+
+        key('Enter')
+        expect(state()).toMatchObject({ holds: before.holds, tapped: [id], canUndo: false })
+        unmount()
+      }
+    })
+  })
+})
+
+describe('the chooser', () => {
+  const [{ holds }] = OVERLAPS
+  const at = { x: 400 + 50 * SCALE, y: 300 }
+  const ask = (options: Partial<Options> = {}) => {
+    const view = setup({ route: overlapping(holds), ...options })
+    tap(at.x, at.y, holdTarget('big'))
+    expect(chooser()).toBeInTheDocument()
+    return view
+  }
+
+  it('points out the focused hold on the photo', () => {
+    ask()
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    expect(pointedOut()).toEqual(['big'])
+    expect(screen.getByTestId('highlight-small')).toHaveAttribute('data-focused', 'false')
+    expect(state().tapped).toEqual([])
+  })
+
+  it.each<[string, () => void]>([
+    ['Escape', () => void fireEvent.keyDown(window, { key: 'Escape' })],
+    ['its close button', () => void fireEvent.click(screen.getByRole('menuitem', { name: /^Cancel/ }))],
+    ['a tap on the bare photo', () => tap(200, 100)],
+    ['a tap on a hold', () => tap(at.x, at.y, holdTarget('small'))],
+  ])('closes on %s without a change', (_name, dismiss) => {
+    ask()
+    const before = state()
+    dismiss()
+    expect(chooser()).not.toBeInTheDocument()
+    expect(pointedOut()).toEqual([])
+    expect(state()).toEqual(before)
+  })
+
+  it('closes on a second finger, which can then pinch', () => {
+    setup({ route: overlapping(holds) })
+    vi.useFakeTimers()
+    touch('pointerDown', 1, at.x, at.y, holdTarget('big'))
+    act(() => void vi.advanceTimersByTime(LONG_PRESS_MS + 10))
+    expect(chooser()).toBeInTheDocument()
+    touch('pointerDown', 2, at.x + 100, at.y)
+    expect(chooser()).not.toBeInTheDocument()
+    touch('pointerMove', 2, at.x + 200, at.y)
+    expect(state().view.zoom).toBeCloseTo(2, 6)
+    expect(state()).toMatchObject({ tapped: [], added: [], selectedId: null, canUndo: false })
+  })
+
+  it.each<[string, () => void]>([
+    [
+      'a pan',
+      () => {
+        touch('pointerDown', 1, 300, 200)
+        touch('pointerMove', 1, 340, 200)
+        touch('pointerUp', 1, 340, 200)
+      },
+    ],
+    ['the zoom button', () => void fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))],
+    ['the mouse wheel', () => void fireEvent.wheel(screen.getByTestId('editor-canvas'), { deltaY: -200, clientX: 400, clientY: 300 })],
+  ])('closes on %s, which still moves the photo', (_name, move) => {
+    ask()
+    const before = state()
+    move()
+    expect(chooser()).not.toBeInTheDocument()
+    expect(state().view).not.toEqual(before.view)
+    expect(state()).toEqual({ ...before, view: state().view })
+  })
+
+  it('asks before a long press opens details, also over the open hold', () => {
+    vi.useFakeTimers()
+    for (const selected of [null, 'big']) {
+      const { unmount } = setup({ route: overlapping(holds), selected })
+      touch('pointerDown', 1, at.x, at.y, holdTarget('big'))
+      act(() => void vi.advanceTimersByTime(LONG_PRESS_MS + 10))
+      touch('pointerUp', 1, at.x, at.y)
+      expect(state()).toMatchObject({ selectedId: selected, tapped: [] })
+      choose('small')
+      expect(state()).toMatchObject({ selectedId: 'small', tapped: [], canUndo: false })
+      unmount()
+    }
+  })
+})
+
+describe('an open hold under or beside others', () => {
+  it('is dragged from anywhere on it, also over a smaller hold', () => {
+    const [{ holds }] = OVERLAPS
+    setup({ route: overlapping(holds), selected: 'big' })
+    const x = 400 + 50 * SCALE
+    touch('pointerDown', 1, x, 300, holdTarget('big'))
+    touch('pointerMove', 1, x + 60, 300)
+    touch('pointerUp', 1, x + 60, 300)
+    const [big, small] = state().holds
+    expect(big.u).toBeCloseTo(0.5 + 60 / SCALE / IMAGE.width, 6)
+    expect(small.u).toBe(0.55)
+    expect(state().tapped).toEqual([])
+    expect(chooser()).not.toBeInTheDocument()
+  })
+
+  it('does not block a hold that its resize handle covers', () => {
+    stubMediaQueries(['coarse'])
+    setup({ route: twoHolds({ u: 0.585, v: 0.5 }), selected: 'a' })
+    const area = screen.getByTestId('resize-touch-area')
+    tap(Number(area.getAttribute('cx')), 300, area)
+    expect(state()).toMatchObject({ tapped: ['b'], canUndo: false })
+  })
+})
+
+describe('the keyboard', () => {
+  const spread = (): Route => overlapping([createHold({ id: 'low', u: 0.5, v: 0.8 }), createHold({ id: 'mid', u: 0.5, v: 0.5 }), createHold({ id: 'side', u: 0.8, v: 0.5 })])
+
+  it('moves between holds, says where each is, and opens details', () => {
+    setup({ route: spread() })
+    expect(canvas()).toHaveAttribute('tabindex', '0')
+    key('ArrowUp')
+    expect(screen.getByTestId('aimed-hold')).toHaveTextContent('Hold low, Unknown, Route, bottom center of the photo, 1 of 3 holds.')
+    key('ArrowUp')
+    key('ArrowRight')
+    expect(pointedOut()).toEqual(['side'])
+    key('Enter', { shiftKey: true })
+    expect(state()).toMatchObject({ selectedId: 'side', tapped: [], canUndo: false })
+  })
+
+  it('deletes only the hold that is pointed out', () => {
+    setup({ route: spread() })
+    key('PageDown')
+    key('PageDown')
+    expect(pointedOut()).toEqual(['mid'])
+    key('Delete')
+    expect(state().holds.map((h) => h.id)).toEqual(['low', 'side'])
+    expect(pointedOut()).toEqual(['side'])
+  })
+
+  it('leaves with Escape, and leaves other keys to the studio', () => {
+    setup({ route: spread() })
+    const before = state()
+    key('PageDown')
+    key('Escape')
+    expect(pointedOut()).toEqual([])
+    expect(state()).toEqual(before)
+    // `fireEvent` returns false when a handler claimed the key.
+    for (const name of ['Enter', 'Backspace', 'Escape', 'Delete']) expect(key(name)).toBe(true)
+  })
+
+  it('leaves the arrow keys to an open hold, and does nothing when read-only', () => {
+    const { unmount } = setup({ route: spread(), selected: 'mid' })
+    expect(key('ArrowUp')).toBe(true)
+    expect(state().selectedId).toBe('mid')
+    unmount()
+    setup({ route: spread(), readOnly: true })
+    expect(canvas()).not.toHaveAttribute('tabindex')
+    expect(key('PageDown')).toBe(true)
+    expect(pointedOut()).toEqual([])
   })
 })
 

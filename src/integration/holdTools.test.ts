@@ -3,7 +3,18 @@ import type { DetectedHold } from '../contracts/detection'
 import { createEmptyRoute, createHold, DEFAULT_HOLD_RADIUS, moveHold, newRouteFromPhoto, removeHold, toggleInRoute, toggleStart } from '../model/route'
 import type { Hold, Route } from '../model/schema'
 import { detectClient } from './detectClient'
-import { addTappedHold, chooseColorRoute, circleAt, holdsOfColor, segmentTap, shapeTappedHold, TAP_LIMIT_MS } from './holdTools'
+import {
+  addTappedHold,
+  chooseColorRoute,
+  circleAt,
+  holdsOfColor,
+  mergePartners,
+  reviewStep,
+  segmentTap,
+  shapeTappedHold,
+  TAP_LIMIT_MS,
+  uncertainHolds,
+} from './holdTools'
 
 /** Has its own tests. */
 vi.mock('./detectClient', () => ({ detectClient: { detect: vi.fn(), segment: vi.fn() } }))
@@ -150,6 +161,45 @@ describe('addTappedHold', () => {
   it('still adds a hold beside one that was already there', () => {
     const route = addTappedHold(scanned(), scanned().holds, tapped('t1', 0.5))
     expect(addTappedHold(route, route.holds, tapped('t2', 0.51)).holds).toHaveLength(8)
+  })
+})
+
+describe('uncertain holds', () => {
+  const ids = (holds: Hold[]) => holds.map((h) => h.id)
+  const unsure = (footRule: Route['footRule']): Route => {
+    const confidence: Record<string, number> = { p1: 0.4, p2: 0.3, p3: 0.9, b1: 0.1 }
+    const base = scanned()
+    return { ...base, footRule, holds: base.holds.map((h) => ({ ...h, confidence: confidence[h.id] ?? 1 })) }
+  }
+
+  it('are detected, unchecked holds, with the route first and then the least certain', () => {
+    expect(ids(uncertainHolds(unsure('open')))).toEqual(['p2', 'p1', 'b1'])
+    const reversed = unsure('open')
+    expect(ids(uncertainHolds({ ...reversed, holds: [...reversed.holds].reverse() }))).toEqual(['p2', 'p1', 'b1'])
+    // A correction settles a hold.
+    expect(ids(uncertainHolds(toggleStart(unsure('open'), 'p2')))).toEqual(['p1', 'b1'])
+  })
+
+  it('leave out holds off the route when the feet cannot use them', () => {
+    expect(ids(uncertainHolds(unsure('route-only')))).toEqual(['p2', 'p1'])
+  })
+
+  it('go on after an answer, and back to the hold when it is uncertain again', () => {
+    const route = unsure('route-only')
+    expect(reviewStep(route, { id: 'p2' })).toMatchObject({ hold: { id: 'p2' }, index: 0, total: 2, nextId: 'p1' })
+    const answered = { id: 'p2', next: 'p1' }
+    expect(reviewStep(removeHold(route, 'p2'), answered)).toMatchObject({ hold: { id: 'p1' }, total: 1, nextId: null })
+    expect(reviewStep(route, answered)?.hold.id).toBe('p2')
+    expect(reviewStep(removeHold(removeHold(route, 'p2'), 'p1'), answered)).toBeNull()
+  })
+
+  it('can be merged with holds of a similar size that they touch, nearest first', () => {
+    const hold = found('h', 0.5, 0.5, PINK, true)
+    const route = {
+      ...scanned(),
+      holds: [hold, found('gap', 0.57, 0.5, PINK, true), found('touching', 0.45, 0.5, PINK, true), found('volume', 0.5, 0.5, PINK, true, 0.2), found('far', 0.7, 0.5, PINK, true)],
+    }
+    expect(ids(mergePartners(route, hold))).toEqual(['touching', 'gap'])
   })
 })
 

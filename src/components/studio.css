@@ -73,6 +73,93 @@
   bottom: 12px;
 }
 
+.studio .hold-canvas:focus-visible {
+  outline: 2px solid var(--accent, #c0fc57);
+  /* The canvas clips anything outside it. */
+  outline-offset: -3px;
+}
+
+/* Which of several overlapping holds a tap meant. Above the dock (z-index 5), because a sheet can cover the photo's lower half. */
+.hold-chooser {
+  position: absolute;
+  z-index: 6;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--edge, #ffffff18);
+  border-radius: 18px;
+  background: var(--surface, #151a22);
+  box-shadow: 0 12px 40px #000a;
+  color: #fff;
+}
+.hold-chooser-head {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 10px;
+  font-size: 14px;
+}
+.hold-chooser button {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  border-radius: 14px;
+}
+.hold-chooser-head button {
+  width: 44px;
+  justify-content: center;
+  color: var(--muted, #a4acb9);
+}
+.hold-chooser button[data-choice] {
+  width: 100%;
+  gap: 8px;
+  padding: 0 10px 0 6px;
+  text-align: left;
+}
+.hold-chooser button[data-focused] {
+  background: #ffffff1f;
+}
+.hold-chooser-size {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  place-items: center;
+}
+.hold-chooser-size span {
+  border: 2px solid var(--accent, #c0fc57);
+  border-radius: 50%;
+}
+.hold-chooser-name {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  font-size: 15px;
+  font-weight: 680;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hold-chooser small {
+  flex: none;
+  color: var(--muted, #a4acb9);
+  font-size: 12px;
+}
+
+/* Opens the check of uncertain holds. It sits over the photo, because the row of controls is full on a phone. */
+.studio-review-open {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 12px;
+}
+/* On a desktop, the legend is on the left and the last tapped hold's button is on the right. */
+.studio:not(.studio-phone) .studio-review-open {
+  right: 12px;
+  bottom: calc(100% + 68px);
+  left: auto;
+}
+
 /* Everything below the photo. Sheets grow up from it, over the photo. */
 .studio-dock {
   position: relative;

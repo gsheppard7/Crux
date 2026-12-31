@@ -54,7 +54,16 @@ import { cleanUpVideos, dropVideo, protectVideos } from './media/videoCleanup'
 import { VideoPicker } from './media/VideoPicker'
 import type { VideoRef } from './media/videoRef'
 import type { Rgb } from './integration/holdColor'
-import { addTappedHold, chooseColorRoute, circleAt, holdsOfColor, segmentTap, shapeTappedHold } from './integration/holdTools'
+import {
+  addTappedHold,
+  chooseColorRoute,
+  circleAt,
+  holdsOfColor,
+  reviewStep,
+  segmentTap,
+  shapeTappedHold,
+  type HoldReview,
+} from './integration/holdTools'
 import { EditorCanvas, type CanvasFigure, type Tool } from './components/EditorCanvas'
 import { Kbd } from './components/HoldInspector'
 import type { BetaPlayback } from './components/BetaPanel'
@@ -69,7 +78,7 @@ import { usePhotoScan, type ScanStatus } from './integration/usePhotoScan'
 import { BetaStep } from './studio/BetaStep'
 import { applyFigureScale, figureOf, placeFigure } from './studio/climberScale'
 import { HoldsStep } from './studio/HoldsStep'
-import { STUDIO_VARS } from './studio/layout'
+import { SHEET_MAX_HEIGHT, STUDIO_VARS } from './studio/layout'
 import { MoreSheet } from './studio/MoreSheet'
 import { PostStep } from './studio/PostStep'
 import { RouteChip, RouteSwitcher, type PhotoRoute } from './studio/RouteSwitcher'
@@ -211,6 +220,8 @@ export default function App({
   const step = localStep?.id === route.id ? localStep.step : (route.studio?.step ?? 'holds')
   /** The hold tapped last, which offers its details. */
   const [lastTappedId, setLastTappedId] = useState<string | null>(null)
+  /** Set while the user checks the uncertain holds one by one. */
+  const [review, setReview] = useState<HoldReview | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
   const [routesOpen, setRoutesOpen] = useState(false)
   /** A photo waiting for the user to choose how to use it, and the climb it was chosen for. */
@@ -233,6 +244,7 @@ export default function App({
     setPickMode(false)
     setSelectedId(null)
     setLastTappedId(null)
+    setReview(null)
     setMoreOpen(false)
   }, [])
   /** Start over at the step where the climb being opened was left. */
@@ -824,6 +836,8 @@ export default function App({
           setSelectedId(null)
           setPickMode(false)
           setTool('tap')
+          // With details open over the check, this closes only the details.
+          if (!sel) setReview(null)
           return
       }
       if (!sel) return
@@ -893,6 +907,8 @@ export default function App({
       ? sizeStatus(route, hasWall)
       : null
   const lastTapped = inHolds && !selected && tool === 'tap' && !pickMode ? getHold(route, lastTappedId) : undefined
+  /** The uncertain hold on show in the check, unless something else is using its place. */
+  const checked = review && inHolds && !selected && !moreOpen && tool === 'tap' && !pickMode ? reviewStep(route, review) : null
   const showPost = step === 'post' || savingVideoFor === route.id
   const progress = useMemo(() => (showPost ? draftProgress(routeForSave) : null), [showPost, routeForSave])
 
@@ -1081,6 +1097,8 @@ export default function App({
             showOffRoute={inHolds || route.footRule === 'open'}
             figure={figure}
             active={active}
+            highlight={checked ? [checked.hold.id, ...(checked.partner ? [checked.partner.id] : [])] : undefined}
+            coveredBottom={SHEET_MAX_HEIGHT}
             pickMode={pickMode}
             onPickColor={(rgb) => {
               setSampledColor(rgb)
@@ -1175,7 +1193,10 @@ export default function App({
               setPickMode(false)
               setTool('tap')
               setMoreOpen(false)
+              setReview(null)
             }}
+            review={review}
+            onReview={setReview}
             selected={selected}
             onSelect={setSelectedId}
             apply={apply}
@@ -1339,6 +1360,8 @@ export default function App({
             <Shortcut k="[ / ]">Shrink / grow</Shortcut>
             <Shortcut k="⌘C / ⌘V">Copy the open hold and paste a duplicate of its shape and size</Shortcut>
             <Shortcut k="Del">Delete the open hold</Shortcut>
+            <Shortcut k="Tap overlapping holds">Choose which one you meant. Nothing changes until you do</Shortcut>
+            <Shortcut k="Tab to the photo">Arrows or Page Up / Down go to a hold · C goes to the next overlapping one · Enter taps it · ⇧Enter opens it</Shortcut>
             <Shortcut k="Esc">Close the details</Shortcut>
           </dl>
           <p>In Size, drag the climber to move it, and pinch it or drag its handle to resize it.</p>

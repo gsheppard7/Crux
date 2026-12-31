@@ -88,6 +88,74 @@ export function holdsOfColor(holds: readonly Hold[], color: NamedColorName | Rgb
     .map((h) => h.id)
 }
 
+/** Below this, the planner also calls a hold's type a guess. */
+const UNCERTAIN_BELOW = 0.6
+
+/**
+ * Detected holds that nobody has checked or corrected yet and that matter to
+ * the climb. Holds off the route only do when the feet may use them. Holds in
+ * the route come first, then the least certain.
+ */
+export function uncertainHolds(route: Route): Hold[] {
+  return route.holds
+    .filter((h) => h.source === 'model' && h.confidence < UNCERTAIN_BELOW && (h.inRoute || route.footRule === 'open'))
+    .sort(
+      (a, b) =>
+        Number(b.inRoute) - Number(a.inRoute) || a.confidence - b.confidence || b.v - a.v || a.u - b.u || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
+}
+
+/**
+ * Holds that may be another part of the same physical hold, nearest first. Much
+ * larger or smaller ones are left out, because a hold on a volume is its own hold.
+ */
+export function mergePartners(route: Route, hold: Hold): Hold[] {
+  return route.holds
+    .filter((h) => h.id !== hold.id)
+    .map((h) => ({ h, small: Math.min(h.radius, hold.radius), gap: distance(route.image, h, hold) - h.radius - hold.radius }))
+    .filter(({ h, small, gap }) => gap <= small / 2 && small * 3 >= Math.max(h.radius, hold.radius))
+    .sort((a, b) => a.gap - b.gap || (a.h.id < b.h.id ? -1 : 1))
+    .map(({ h }) => h)
+}
+
+/** Where the user is in checking the uncertain holds. */
+export interface HoldReview {
+  id: string
+  /** Shown once `id` is settled. Undo makes `id` uncertain again, which goes back to it. */
+  next?: string | null
+  /** The hold that `id` is about to be merged with. */
+  mergeWith?: string
+}
+
+export interface ReviewStep {
+  hold: Hold
+  index: number
+  total: number
+  /** The uncertain hold after this one, or null if this is the only one. */
+  nextId: string | null
+  partners: Hold[]
+  /** Chosen for a merge, which still has to be confirmed. */
+  partner: Hold | undefined
+}
+
+/** The hold to check now, or null when none is left. */
+export function reviewStep(route: Route, review: HoldReview): ReviewStep | null {
+  const queue = uncertainHolds(route)
+  const find = (id: string | null | undefined) => queue.find((h) => h.id === id)
+  const hold = find(review.id) ?? find(review.next) ?? queue[0]
+  if (!hold) return null
+  const index = queue.indexOf(hold)
+  const partners = mergePartners(route, hold)
+  return {
+    hold,
+    index,
+    total: queue.length,
+    nextId: queue.length > 1 ? queue[(index + 1) % queue.length].id : null,
+    partners,
+    partner: hold.id === review.id ? partners.find((h) => h.id === review.mergeWith) : undefined,
+  }
+}
+
 /** The likely start and finish among the holds in the route, by the same rule as a new detection. */
 function suggestEndpoints(route: Route): { startIds: string[]; finishIds: string[] } {
   const members = route.holds

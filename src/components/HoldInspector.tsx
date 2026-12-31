@@ -1,6 +1,6 @@
 import type { Hold, Route } from '../model/schema'
 import { HOLD_TYPES } from '../model/schema'
-import { holdRole, removeHold, toggleFinish, toggleStart, updateHold } from '../model/route'
+import { holdRole, removeHold, setHoldType, toggleFinish, toggleStart, updateHold } from '../model/route'
 import { radiusToImage, wallFrame } from '../model/coords'
 import { loadClimber } from '../climber/profile'
 import { holdGripSummary } from '../planner/grip'
@@ -100,7 +100,7 @@ export function HoldInspector({ route, hold, apply, onSelect }: Props) {
             value={hold.type}
             onChange={(e) => {
               const type = e.target.value as Hold['type']
-              apply((r) => updateHold(r, id, type === 'foot-chip' ? { type, allowHand: false, allowFoot: true } : { type }))
+              apply((r) => setHoldType(r, id, type))
             }}
           >
             {HOLD_TYPES.map((t) => (

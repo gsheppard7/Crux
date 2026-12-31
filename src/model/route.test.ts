@@ -5,18 +5,21 @@ import {
   addHold,
   chooseRouteHolds,
   clearHolds,
+  confirmHold,
   createEmptyRoute,
   createHold,
   holdRole,
   holdsByHeight,
   MAX_HOLD_RADIUS,
   mergeDetected,
+  mergeHolds,
   duplicateHold,
   moveHold,
   newRouteFromPhoto,
   nextHoldLabel,
   removeHold,
   replaceImage,
+  setHoldType,
   setWall,
   toggleFinish,
   toggleInRoute,
@@ -131,6 +134,56 @@ describe('hold modifications', () => {
     expect(half.wall.metersPerPixel * 500).toBeCloseTo(4)
     expect(half.holds[0]).toMatchObject({ u: 0.25, v: 0.5 })
     expect(replaceImage(r, image, false).holds).toEqual([])
+  })
+})
+
+describe('checking a detected hold', () => {
+  const at = (id: string, u: number, v: number, more: object = {}) => createHold({ id, u, v, radius: 0.03, source: 'model', confidence: 0.4, ...more })
+  const outline = [
+    { u: 0.47, v: 0.49 },
+    { u: 0.53, v: 0.49 },
+    { u: 0.5, v: 0.52 },
+  ]
+  const again = (...holds: ReturnType<typeof createHold>[]) => ({ holds, startHoldIds: [], finishHoldIds: [], floorV: null })
+
+  it('makes it the user’s own even if the type was right', () => {
+    const r = confirmHold(routeWith(at('a', 0.5, 0.5, { type: 'jug' })), 'a', 'jug')
+    expect(r.holds[0]).toMatchObject({ type: 'jug', confidence: 1, source: 'manual', detected: true })
+    expect(mergeDetected(r, again(at('a2', 0.5, 0.5)), true).holds.map((h) => h.id)).toEqual(['a'])
+  })
+
+  it('keeps hands off a foot chip, and lets them back when it is not one', () => {
+    const chip = setHoldType(routeWith(at('a', 0.5, 0.5)), 'a', 'foot-chip')
+    expect(chip.holds[0]).toMatchObject({ allowHand: false, allowFoot: true })
+    expect(setHoldType(chip, 'a', 'jug').holds[0]).toMatchObject({ allowHand: true, allowFoot: true })
+    // Hands were taken off this one on purpose.
+    const feetOnly = routeWith(at('a', 0.5, 0.5, { type: 'edge', allowHand: false }))
+    expect(setHoldType(feetOnly, 'a', 'crimp').holds[0].allowHand).toBe(false)
+  })
+
+  it('merges two halves into one hold that covers both, keeps its roles, and survives detection and saving', () => {
+    const halves = routeWith(at('a', 0.5, 0.5, { inRoute: false }), at('b', 0.5, 0.52, { outline }))
+    const r: Route = { ...halves, startHoldIds: ['b'], finishHoldIds: ['b'] }
+    const merged = mergeHolds(r, 'a', 'b')
+    expect(merged.holds).toHaveLength(1)
+    // The photo is 1.5 times as high as it is wide.
+    expect(merged.holds[0]).toMatchObject({ id: 'a', label: '1', inRoute: true, source: 'manual', detected: true, u: 0.5 })
+    expect(merged.holds[0].v).toBeCloseTo(0.51, 9)
+    expect(merged.holds[0].radius).toBeCloseTo(0.045, 9)
+    expect(merged.holds[0].outline!.length).toBeLessThanOrEqual(48)
+    expect(merged).toMatchObject({ startHoldIds: ['a'], finishHoldIds: ['a'] })
+    expect(parseRouteJson(serializeRoute(merged)).ok).toBe(true)
+    expect(mergeDetected(merged, again(at('a2', 0.5, 0.5), at('b2', 0.5, 0.52)), true).holds.map((h) => h.id)).toEqual(['a'])
+  })
+
+  it('keeps the shape of a hold that already covers the other, and the type the user gave', () => {
+    const big = createHold({ id: 'big', u: 0.5, v: 0.5, radius: 0.08, source: 'model', type: 'sloper', outline })
+    const mine = createHold({ id: 'mine', u: 0.51, v: 0.5, radius: 0.03, type: 'pinch' })
+    const merged = mergeHolds(routeWith(big, mine), 'big', 'mine').holds[0]
+    expect(merged).toMatchObject({ id: 'big', u: 0.5, v: 0.5, radius: 0.08, type: 'pinch', outline })
+    const r = routeWith(big, mine)
+    expect(mergeHolds(r, 'big', 'big')).toBe(r)
+    expect(mergeHolds(r, 'big', 'gone')).toBe(r)
   })
 })
 
