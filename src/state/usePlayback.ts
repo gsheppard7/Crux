@@ -1,7 +1,29 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMediaQuery } from '../ui/useMediaQuery'
 
 export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+/** Seconds that step `i` takes at normal speed. */
+function secondsOf(durations: readonly number[] | undefined, i: number): number {
+  const seconds = durations?.[i] ?? 1
+  return seconds > 0 && Number.isFinite(seconds) ? seconds : 1
+}
+
+/** The playback time `seconds` after `t`, which can be several steps later. */
+function advance(t: number, seconds: number, stepCount: number, durations: readonly number[] | undefined): number {
+  if (!durations) return t + seconds
+  let left = seconds
+  let at = t
+  while (at < stepCount) {
+    const i = Math.floor(at)
+    const length = secondsOf(durations, i)
+    const rest = (i + 1 - at) * length
+    if (left < rest) return at + left / length
+    left -= rest
+    at = i + 1
+  }
+  return at
+}
 
 /**
  * Continuous playback clock over `stepCount` steps. Step `i` moves during
@@ -10,11 +32,18 @@ export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
  *
  * With reduced motion the clock keeps the same pace but jumps from one settled
  * pose to the next, with no frames in between.
+ *
+ * `durations` are the seconds each step takes at speed 1. Without them it is one.
  */
-export function usePlayback(stepCount: number, speed = 1) {
+export function usePlayback(stepCount: number, speed = 1, durations?: readonly number[]) {
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
   const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY)
+  // In a ref, so a new array with every render does not restart the clock.
+  const lengths = useRef(durations)
+  useEffect(() => {
+    lengths.current = durations
+  }, [durations])
 
   useEffect(() => {
     if (!playing || stepCount <= 0) return
@@ -29,9 +58,18 @@ export function usePlayback(stepCount: number, speed = 1) {
     }
 
     if (reducedMotion) {
-      const timer = window.setInterval(() => {
-        if (show(Math.floor(t) + 1)) window.clearInterval(timer)
-      }, 1000 / speed)
+      let timer = 0
+      // Set again after each step, because the next one can take longer.
+      const wait = () => {
+        timer = window.setInterval(
+          () => {
+            window.clearInterval(timer)
+            if (!show(Math.floor(t) + 1)) wait()
+          },
+          (1000 * secondsOf(lengths.current, Math.floor(t))) / speed,
+        )
+      }
+      wait()
       return () => window.clearInterval(timer)
     }
 
@@ -40,7 +78,7 @@ export function usePlayback(stepCount: number, speed = 1) {
     const tick = (now: number) => {
       const dt = last === null ? 0 : ((now - last) / 1000) * speed
       last = now
-      if (!show(t + dt)) raf = requestAnimationFrame(tick)
+      if (!show(advance(t, dt, stepCount, lengths.current))) raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)

@@ -1,24 +1,44 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { VideoRef } from '../media/videoRef'
 import { loadVideo } from '../media/videoStore'
 import { Icon } from './Icon'
 import type { Post } from './posts'
 
+/** During a replay the climber changes with every frame, but the markers only with the step. */
+const Markers = memo(function Markers({ holds, labels, target }: { holds: Post['holds']; labels: boolean; target: string | null }) {
+  return holds.map((h) => (
+    <span
+      key={h.id}
+      aria-hidden="true"
+      className={`marker${labels ? ' labeled' : ''}${target === h.id ? ' hot' : ''}`}
+      style={{ left: `${h.u * 100}%`, top: `${h.v * 100}%` }}
+    >
+      {labels && h.label}
+    </span>
+  ))
+})
+
+interface PhotoProps {
+  post: Post
+  alt: string
+  labels?: boolean
+  /** The hold to highlight. */
+  target?: string | null
+  /** Drawn over the photo, in the image's own box. */
+  overlay?: ReactNode
+}
+
 /** The wall photo with its holds. Markers use the image's own box, so (u, v) maps straight to percentages. */
-export function WallPhoto({ post, alt, labels = false, target = null }: { post: Post; alt: string; labels?: boolean; target?: string | null }) {
+export function WallPhoto({ post, alt, labels = false, target = null, overlay }: PhotoProps) {
+  const [failed, setFailed] = useState(false)
+  const missing = failed || !post.photo
+  const size = post.replay?.image
   return (
-    <div className="wall">
-      <img src={post.photo} loading="lazy" alt={alt} />
-      {post.holds.map((h) => (
-        <span
-          key={h.id}
-          aria-hidden="true"
-          className={`marker${labels ? ' labeled' : ''}${target === h.id ? ' hot' : ''}`}
-          style={{ left: `${h.u * 100}%`, top: `${h.v * 100}%` }}
-        >
-          {labels && h.label}
-        </span>
-      ))}
+    // Without the photo, the holds and the climber keep their places in a box of the same shape.
+    <div className={missing ? 'wall no-photo' : 'wall'} style={missing ? { aspectRatio: size ? `${size.width} / ${size.height}` : '3 / 4' } : undefined}>
+      {missing ? <p>The wall photo cannot be shown.</p> : <img src={post.photo} loading="lazy" alt={alt} onError={() => setFailed(true)} />}
+      <Markers holds={post.holds} labels={labels} target={target} />
+      {overlay}
     </div>
   )
 }
@@ -127,17 +147,29 @@ function ClimbVideo({ id, title, active }: { id: string; title: string; active: 
 
 const PAGES = ['Beta photo', 'Climb video']
 
-function TwoPages({ post, video, alt, labels, target }: { post: Post; video: VideoRef; alt: string; labels: boolean; target: string | null }) {
+interface CarouselProps extends PhotoProps {
+  /** Raise this to return to the photo. */
+  photoRequest?: number
+  /** Called when the page changes. The photo is page 0. */
+  onPage?: (page: number) => void
+}
+
+function TwoPages({ post, video, labels, photoRequest, onPage, ...photo }: CarouselProps & { video: VideoRef }) {
   const slides = useRef<HTMLDivElement>(null)
   /** The page a dot or key is scrolling to. The pages passed on the way do not count. */
   const goal = useRef<number | null>(null)
   const [page, setPage] = useState(0)
 
+  function open(next: number) {
+    setPage(next)
+    if (next !== page) onPage?.(next)
+  }
+
   function show(next: number) {
     const el = slides.current
     if (!el || next < 0 || next >= PAGES.length || next === page) return
     goal.current = next
-    setPage(next)
+    open(next)
     el.scrollLeft = next * el.clientWidth
   }
 
@@ -147,7 +179,7 @@ function TwoPages({ post, video, alt, labels, target }: { post: Post; video: Vid
     const at = Math.min(PAGES.length - 1, Math.max(0, Math.round(el.scrollLeft / el.clientWidth)))
     if (goal.current !== null && goal.current !== at) return
     goal.current = null
-    setPage(at)
+    open(at)
   }
 
   const release = () => {
@@ -161,18 +193,20 @@ function TwoPages({ post, video, alt, labels, target }: { post: Post; video: Vid
     show(page + step)
   }
 
-  // The highlighted steps are on the photo, so opening the beta returns to it.
+  // The highlighted steps and the climber are on the photo, so opening or using the beta returns to it.
   useEffect(() => {
-    if (!labels || !slides.current) return
-    goal.current = null
-    slides.current.scrollLeft = 0
-  }, [labels])
+    const el = slides.current
+    if (!labels || !el || el.scrollLeft === 0) return
+    // The video page is still in view while this scrolls, and must not count as opened again.
+    goal.current = 0
+    el.scrollLeft = 0
+  }, [labels, photoRequest])
 
   return (
     <div className="carousel" role="group" aria-roledescription="carousel" aria-label="Beta and video" onKeyDown={onKeyDown}>
       <div className="slides" ref={slides} tabIndex={0} role="group" aria-label="Pages" onScroll={onScroll} onTouchStart={release} onWheel={release}>
         <div className="slide" role="group" aria-roledescription="slide" aria-label={`${PAGES[0]}, 1 of 2`}>
-          <WallPhoto post={post} alt={alt} labels={labels} target={target} />
+          <WallPhoto post={post} labels={labels} {...photo} />
         </div>
         <div className="slide" role="group" aria-roledescription="slide" aria-label={`${PAGES[1]}, 2 of 2`}>
           <ClimbVideo key={video.id} id={video.id} title={post.title} active={page === 1} />
@@ -190,7 +224,8 @@ function TwoPages({ post, video, alt, labels, target }: { post: Post; video: Vid
 }
 
 /** Page 1 is the beta on the photo and page 2 the video. Without a video there is only the photo. */
-export function PostCarousel({ post, alt, labels = false, target = null }: { post: Post; alt: string; labels?: boolean; target?: string | null }) {
-  if (!post.video) return <WallPhoto post={post} alt={alt} labels={labels} target={target} />
-  return <TwoPages post={post} video={post.video} alt={alt} labels={labels} target={target} />
+export function PostCarousel({ photoRequest, onPage, ...photo }: CarouselProps) {
+  const { video } = photo.post
+  if (!video) return <WallPhoto {...photo} />
+  return <TwoPages {...photo} video={video} photoRequest={photoRequest} onPage={onPage} />
 }

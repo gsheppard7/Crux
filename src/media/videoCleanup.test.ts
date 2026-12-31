@@ -82,6 +82,7 @@ describe('a dropped video', () => {
     ['the draft', () => localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(climb('draft', video)))],
     ['a parked climb', () => void parkClimb({ route: climb('parked', video), editedAt: 1 })],
     ['a post', () => localBoard([{ table: 'posts', value: post(video) }])],
+    ['a post that the feed cannot show', () => localBoard([{ table: 'posts', value: { ...post(video), title: '' } }])],
     ['an open or undo state', () => void release.push(protectVideos(() => [climb('open', null), climb('open', video)]))],
   ])('stays while %s refers to it', async (_name, refer) => {
     await refer()
@@ -106,6 +107,7 @@ describe('when something cannot be read', () => {
     ['a saved climb is damaged', () => putClimbData('saved', '{"video":')],
     ['a saved climb has no text', () => putClimbData('saved', 7)],
     ['a video reference is damaged', () => putClimbData('saved', '{"video":{"id":7}}')],
+    ['a post has a damaged video reference', () => localBoard([{ table: 'posts', value: { ...post(video), video: { id: 7 } as unknown as VideoRef } }])],
     ['a parked climb is damaged', () => localStorage.setItem(`${PARKED_PREFIX}x`, 'not json')],
     [
       'the posts cannot be opened',

@@ -532,6 +532,28 @@ describe('climb videos', () => {
     expect(currentTab()).toBe('Feed')
   })
 
+  it('leaves a sideways drag to the replay controls', async () => {
+    const limb = (state: 'moving' | 'planted') => ({ state, hold: 'a' })
+    const limbs = { LH: limb('planted'), RH: limb('planted'), LF: limb('planted'), RF: limb('planted') }
+    const uv: number[] = Array(30).fill(5000)
+    const replay: Post['replay'] = {
+      version: 1,
+      avatarColor: '#38bdf8',
+      image: { width: 1000, height: 1000 },
+      steps: [
+        { limb: null, limbs, note: 'Start on 1', t: [0], uv },
+        { limb: 'RH', limbs: { ...limbs, RH: limb('moving') }, note: 'Right hand to 1', t: [0, 1024], uv: [...uv, ...uv] },
+      ],
+    }
+    await localBoard([{ table: 'posts', value: { ...arete, video, replay } }])
+    render(<Crux />)
+    await enter(/^Bo/)
+    click('View beta')
+    for (const el of [screen.getByRole('slider', { name: 'Replay position' }), screen.getByText('Step 1 of 2')]) swipe(el, -120)
+    expect(currentTab()).toBe('Feed')
+    expect(screen.getByRole('button', { name: 'Beta photo' })).toHaveAttribute('aria-current', 'true')
+  })
+
   it('says that a shared file has no video', async () => {
     await seedVideo()
     render(<Crux />)

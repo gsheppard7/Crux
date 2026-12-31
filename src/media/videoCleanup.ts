@@ -1,6 +1,6 @@
 import { savedVideoIds } from '../lib/library'
 import type { Route } from '../model/schema'
-import { localBoard } from '../social/store'
+import { postVideoIds } from '../social/store'
 import { storedVideoIds } from '../state/useRouteEditor'
 import type { VideoRef } from './videoRef'
 import { deleteVideo, listVideoIds } from './videoStore'
@@ -40,9 +40,9 @@ export async function cleanUpVideos({ leftovers = false } = {}): Promise<void> {
     const candidates = new Set([...dropped, ...(leftovers ? await listVideoIds() : [])])
     if (candidates.size === 0) return
     const saved = await savedVideoIds()
-    const { posts } = await localBoard()
+    const posted = await postVideoIds()
     // What is only in memory comes last, without a pause before the deletion, so nothing changes in between.
-    const used = new Set([...saved, ...posts.flatMap((p) => p.video?.id ?? []), ...storedVideoIds()])
+    const used = new Set([...saved, ...posted, ...storedVideoIds()])
     for (const routes of holders) for (const { video } of routes()) if (video) used.add(video.id)
     await Promise.all(
       [...candidates]
