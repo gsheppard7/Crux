@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { skeletonAt, skeletonToNormalized } from '../avatar/skeleton'
+import { moveDurations } from '../avatar/timing'
 import { DEFAULT_CLIMBER } from '../climber/profile'
 import { normalizedToScreen } from '../model/coords'
 import { createEmptyRoute, createHold, setWall } from '../model/route'
@@ -9,7 +10,9 @@ import type { Route } from '../model/schema'
 import { buildContext } from '../planner/context'
 import { planBeta } from '../planner/search'
 import { planStamp } from '../planner/stamp'
-import type { Beta, PlanResult } from '../planner/types'
+import { LIMBS, type Beta, type PlanResult } from '../planner/types'
+import { captureReplay } from '../social/replay'
+import { stubMediaQueries } from '../test/media'
 import { AvatarOverlay } from './AvatarOverlay'
 import { BetaPanel, type BetaPlayback } from './BetaPanel'
 
@@ -37,7 +40,10 @@ beforeAll(() => {
   if (!plan.ok) throw new Error(plan.reason)
   beta = plan.betas[0]
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  stubMediaQueries(null)
+  vi.unstubAllGlobals()
+})
 
 function Harness({ current }: { current: Route }) {
   const [playback, setPlayback] = useState<BetaPlayback>({ beta: null, time: 0, ctx: null })
@@ -92,13 +98,24 @@ function expectClimberAt(time: number) {
   }
 }
 
+/** The title, the limb marked as moving and the settled pose all belong to step `i`. */
+function expectMove(i: number) {
+  const step = beta.steps[i]
+  expect(screen.getByTestId('current-move').textContent).toBe(step.title)
+  for (const limb of LIMBS) {
+    const state = step.limb === limb ? 'moving' : step.contacts[limb] ? 'planted' : 'free'
+    expect(screen.getByTestId(`avatar-${limb}`).dataset.contact, `step ${i} ${limb}`).toBe(state)
+  }
+  expectClimberAt(i + 1)
+}
+
 describe('beta player', () => {
   it('draws the climber on the photo at the current playback time', () => {
     render(<Harness current={route} />)
     expectClimberAt(0)
     click('Next')
-    expect(position()).toBe(1)
-    expectClimberAt(1)
+    expect(position()).toBe(2)
+    expectClimberAt(2)
     fireEvent.change(slider(), { target: { value: '1.5' } })
     expectClimberAt(1.5)
     expect(screen.getByTestId('current-move')).toHaveTextContent(beta.steps[1].title)
@@ -113,14 +130,9 @@ describe('beta player', () => {
     expect(position()).toBe(0)
   })
 
-  it('plays at the chosen speed, and scrubbing pauses it', () => {
+  /** Take over the animation frames. Returns a function that runs the next one at a time in ms. */
+  function stubFrames() {
     let frame: FrameRequestCallback | null = null
-    const runFrame = (now: number) =>
-      act(() => {
-        const run = frame
-        frame = null
-        run?.(now)
-      })
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
       frame = cb
       return 1
@@ -128,6 +140,31 @@ describe('beta player', () => {
     vi.stubGlobal('cancelAnimationFrame', () => {
       frame = null
     })
+    return (now: number) =>
+      act(() => {
+        const run = frame
+        frame = null
+        run?.(now)
+      })
+  }
+
+  it('gives each move its own time, the same as in a post', () => {
+    const runFrame = stubFrames()
+    const ctx = buildContext(route, DEFAULT_CLIMBER)
+    const seconds = moveDurations(beta, ctx)
+    expect(captureReplay(beta, ctx, '#fbbf24')!.steps.map((s) => s.duration)).toEqual(seconds)
+    expect(seconds[1]).not.toBe(1)
+    render(<Harness current={route} />)
+    click('Play')
+    runFrame(0)
+    runFrame(1000 * (seconds[0] + seconds[1] / 2))
+    expect(position()).toBeCloseTo(1.5, 2)
+    runFrame(1000 * (seconds[0] + seconds[1]))
+    expect(position()).toBeCloseTo(2, 2)
+  })
+
+  it('plays at the chosen speed, and scrubbing pauses it', () => {
+    const runFrame = stubFrames()
     render(<Harness current={route} />)
     openDetails()
     fireEvent.change(screen.getByRole('combobox', { name: 'Playback speed' }), { target: { value: '2' } })
@@ -149,6 +186,21 @@ describe('beta player', () => {
     expect(position()).toBe(0.25)
   })
 
+  it('pauses when the app goes to the background, instead of skipping ahead on return', () => {
+    const runFrame = stubFrames()
+    render(<Harness current={route} />)
+    click('Play')
+    runFrame(0)
+    runFrame(250)
+    const before = position()
+    expect(before).toBeGreaterThan(0)
+    fireEvent(window, new Event('pagehide'))
+    expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+    // Frames stop in the background. The next one comes a minute later.
+    runFrame(60_000)
+    expect(position()).toBe(before)
+  })
+
   it('jumps to a move from the list, which has no scroll area of its own', () => {
     render(<Harness current={route} />)
     openDetails()
@@ -160,7 +212,46 @@ describe('beta player', () => {
     expect(moves[1]).toHaveAttribute('aria-current', 'step')
     expect(moves[0]).not.toHaveAttribute('aria-current')
     click('Close Beta details')
+    expect(position()).toBe(2)
+    expectMove(1)
+  })
+
+  it('names the move whose end it shows, whether stepped to or chosen from the list', () => {
+    render(<Harness current={route} />)
+    expectMove(0)
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+    for (let i = 1; i < beta.steps.length; i++) {
+      click('Next')
+      expectMove(i)
+    }
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    for (let i = beta.steps.length - 2; i >= 0; i--) {
+      click('Previous')
+      expectMove(i)
+    }
+    for (let i = beta.steps.length - 1; i >= 0; i--) {
+      openDetails()
+      fireEvent.click(within(screen.getByRole('list', { name: 'Moves' })).getAllByRole('button')[i])
+      click('Close Beta details')
+      expectMove(i)
+    }
+  })
+
+  it('shows only settled positions with reduced motion, also when it is turned on halfway through a move', () => {
+    const { rerender } = render(<Harness current={route} />)
+    expect(slider().step).toBe('0.01')
+    fireEvent.change(slider(), { target: { value: '1.5' } })
+    expect(position()).toBe(1.5)
+
+    stubMediaQueries(['prefers-reduced-motion'])
+    rerender(<Harness current={route} />)
+    expect(slider().step).toBe('1')
+    expect(position()).toBe(2)
+    expectMove(1)
+
+    fireEvent.change(slider(), { target: { value: '0.7' } })
     expect(position()).toBe(1)
+    expectMove(0)
   })
 
   it('hides the climber and says so when the plan is outdated', () => {
@@ -187,6 +278,48 @@ describe('beta player', () => {
     for (const caveat of beta.caveats) expect(screen.getByText(caveat)).toBeVisible()
     expect(screen.getByText(/This beta is an estimate/)).toBeVisible()
     expect(screen.getByText(/Searched/).closest('details')).not.toHaveAttribute('open')
+  })
+})
+
+describe('honest results', () => {
+  const show = (initialPlan: PlanResult) => {
+    render(
+      <BetaPanel
+        route={route}
+        profile={DEFAULT_CLIMBER}
+        sessionStamp={planStamp(route, DEFAULT_CLIMBER)}
+        initialPlan={initialPlan}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={() => {}}
+        onPlanSaved={() => {}}
+      />,
+    )
+    openDetails()
+  }
+
+  it('explains the hardest part and lists the doubts of a low-confidence beta', () => {
+    show({ ok: true, warnings: [], stats: { expanded: 1, ms: 1 }, betas: [{ ...beta, confidence: 'low', doubts: ['Step 1: a test doubt.'] }] })
+    expect(beta.crux).toMatch(/^Hardest part: /)
+    expect(screen.getByText(beta.crux!)).toBeVisible()
+    expect(screen.getByText(/^Low confidence/)).toBeVisible()
+    expect(within(screen.getByRole('list', { name: 'Doubts' })).getByText('Step 1: a test doubt.')).toBeVisible()
+    expect(screen.getByText(/No clearly different way up/)).toBeVisible()
+  })
+
+  it('says that a partial beta does not reach the finish', () => {
+    show({ ok: false, reason: 'No complete sequence found.', diagnostics: ['The next hold is too far.'], warnings: [], partial: beta, stats: { expanded: 1, ms: 1 } })
+    expect(screen.getByText(/does not reach the finish/)).toBeVisible()
+    expect(screen.getByText('The next hold is too far.')).toBeInTheDocument()
+  })
+
+  it('still shows a plan saved before the movement model', () => {
+    const { crux: _crux, confidence: _confidence, doubts: _doubts, ...old } = beta
+    const steps = old.steps.map(({ prep: _prep, fatigue: _fatigue, effort: _effort, ...s }) => s)
+    show({ ok: true, warnings: [], stats: { expanded: 1, ms: 1 }, betas: [{ ...old, steps }] })
+    expect(screen.getByText(/^Verdict/)).toBeVisible()
+    expect(screen.queryByText(/confidence/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Moves' })).toBeVisible()
   })
 })
 

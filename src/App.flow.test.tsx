@@ -1,10 +1,17 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react'
+import { contactTarget } from './avatar/skeleton'
+import { DEFAULT_CLIMBER } from './climber/profile'
 import type { DetectMessage } from './integration/detectWorker'
 import { createImageData } from './detect/segment'
 import { listClimbs, loadClimb } from './lib/library'
 import { listVideoIds, loadVideo } from './media/videoStore'
+import { betasFromSession } from './model/session'
+import { buildContext } from './planner/context'
+import { planBeta } from './planner/search'
+import { LIMBS } from './planner/types'
+import { sampleRoutes } from './samples/sampleRoutes'
 import { Crux } from './social/Crux'
 import { localBoard } from './social/store'
 import { stubMediaQueries } from './test/media'
@@ -266,6 +273,96 @@ it('takes a climb from a photo to a two-page post, across two restarts', async (
   expect((await loadClimb(saved.id)).video).toEqual(post.video)
   expect(await loadVideo(post.video!.id)).not.toBeNull()
 }, 90_000)
+
+it('corrects a nested hold, posts the second beta, and replays it after a restart', async () => {
+  // The drawn wall is not sure to have two clearly different ways up, but one of the samples does.
+  const sample = sampleRoutes.find((s) => {
+    const plan = planBeta(s.load(), DEFAULT_CLIMBER, { timeBudgetMs: 60_000 })
+    return plan.ok && plan.betas.length > 1
+  })!
+  const small = sample.load().holds.find((h) => /:[hb]5$/.test(h.id))!
+  await start()
+  tab('Climb')
+  click('Open climbs')
+  const row = within(await screen.findByRole('list', { name: 'Sample routes' }))
+    .getAllByRole('listitem')
+    .find((li) => li.textContent?.includes(sample.name))!
+  fireEvent.click(within(row).getByRole('button', { name: 'Open' }))
+  expect(await screen.findByRole('button', { name: `Routes on this photo: ${sample.name}` }, LONG)).toBeVisible()
+
+  // Outline a large hold around a small one.
+  const known = new Set(markers().map((m) => m.dataset.testid))
+  const holdsBefore = inRoute()
+  click('Outline a hold')
+  for (const [du, dv] of [[-0.06, -0.045], [0.06, -0.045], [0.06, 0.045], [-0.06, 0.045]]) tapPhoto({ u: small.u + du, v: small.v + dv })
+  click('Finish')
+  expect(inRoute()).toBe(holdsBefore + 1)
+  const largeId = markers().find((m) => !known.has(m.dataset.testid))!.dataset.testid!.slice('hold-'.length)
+  // With open feet, the plan could still stand on it.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Feet' }))
+  click(/^Close Hold/)
+
+  // A tap on the small one can mean both, so it asks, and only the chosen one changes.
+  const role = (id: string) => screen.getByTestId(`hold-${id}`).dataset.role
+  tapHold(markers().find((m) => m.dataset.testid === `hold-${small.id}`)!)
+  const choices = within(screen.getByRole('menu', { name: 'Which hold?' })).getAllByRole('menuitem')
+  expect(choices.flatMap((c) => c.dataset.choice ?? [])).toEqual([small.id, largeId])
+  expect(inRoute()).toBe(holdsBefore + 1)
+  fireEvent.click(choices.find((c) => c.dataset.choice === largeId)!)
+  expect([role(small.id), role(largeId)]).toEqual(['route', 'off-route'])
+  expect(inRoute()).toBe(holdsBefore)
+
+  goTo('Beta')
+  click('Find beta')
+  expect(await screen.findByRole('group', { name: 'Beta player' }, { timeout: 30_000 })).toBeVisible()
+  click('Details')
+  const options = () => within(screen.getByRole('dialog', { name: 'Beta details' })).getAllByRole('button').filter((b) => b.hasAttribute('aria-pressed'))
+  expect(options().length).toBeGreaterThan(1)
+  fireEvent.click(options()[1])
+  expect(options().map((b) => b.getAttribute('aria-pressed')).slice(0, 2)).toEqual(['false', 'true'])
+
+  goTo('Post')
+  click('Post this climb')
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'New post' })).getByRole('button', { name: 'Post climb' }))
+  await screen.findByRole('article', { name: sample.name }, LONG)
+  const [post] = (await localBoard()).posts
+  const savedClimb = async () => (await listClimbs()).find((c) => c.postId === post.id)
+  await waitFor(async () => expect(await savedClimb()).toBeDefined(), LONG)
+  await restart()
+
+  // What the stored climb says is what the stored post shows.
+  const saved = await loadClimb((await savedClimb())!.id)
+  expect(saved.holds.find((h) => h.id === largeId)).toMatchObject({ inRoute: false, allowFoot: false })
+  expect(saved.holds.find((h) => h.id === small.id)).toMatchObject({ u: small.u, v: small.v, inRoute: true })
+  expect(saved.session?.betaIndex).toBe(1)
+  const betas = betasFromSession(saved.session)
+  const { steps } = betas[1]
+  const titles = steps.map((s) => s.title)
+  expect(titles).not.toEqual(betas[0].steps.map((s) => s.title))
+  const ctx = buildContext(saved, saved.session!.climber)
+
+  const card = within(await screen.findByRole('article', { name: sample.name }, LONG))
+  fireEvent.click(card.getByRole('button', { name: 'View beta' }))
+  let last = ''
+  for (const [i, step] of steps.entries()) {
+    if (i > 0) fireEvent.click(card.getByRole('button', { name: 'Next step' }))
+    expect(card.getByText(`Step ${i + 1} of ${steps.length}`)).toBeInTheDocument()
+    expect(card.getByTestId('replay-note').textContent).toBe(titles[i])
+    const drawn = card.getByTestId('avatar-overlay').innerHTML
+    expect(drawn, `step ${i}`).not.toBe(last)
+    last = drawn
+    for (const limb of LIMBS) {
+      const target = contactTarget(ctx, step.contacts, limb)
+      if (!target) continue
+      const circle = [...card.getByTestId(`avatar-${limb}`).querySelectorAll('circle')].at(-1)!
+      const [, , width, height] = circle.closest('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+      const at = ctx.frame.toWall({ u: Number(circle.getAttribute('cx')) / width, v: Number(circle.getAttribute('cy')) / height })
+      // The hand or foot is on its hold, to 6 mm.
+      expect(Math.hypot(at.x - target.x, at.y - target.y), `step ${i} ${limb}`).toBeLessThan(0.006)
+    }
+  }
+  expect(card.getByRole('button', { name: 'Next step' })).toBeDisabled()
+}, 120_000)
 
 it('keeps the draft when there is no room for its video', async () => {
   await start()

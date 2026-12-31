@@ -1,6 +1,6 @@
 import { HOLD_TYPE_LABELS } from '../ui/theme'
 import { holdIdOf } from './patches'
-import type { Contacts, FootContact, Limb, MoveKind, PlannerContext, PlannerHold, Pose, StanceId, Statics } from './types'
+import type { BetaStep, Contacts, FootContact, Limb, MoveKind, PlannerContext, PlannerHold, Pose, StanceId, Statics, StepPrep } from './types'
 
 export const LIMB_NAMES: Record<Limb, string> = { LH: 'left hand', RH: 'right hand', LF: 'left foot', RF: 'right foot' }
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
@@ -93,6 +93,80 @@ function stanceSentence(pose: Pose | undefined, contacts: Contacts, ctx: Planner
     default:
       return null
   }
+}
+
+const list = (parts: string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`)
+
+/** A hip shift smaller than this is not worth saying. */
+const NOTICEABLE_M = 0.04
+
+/** Where to put the weight before letting go. Null when the body is already there. */
+export function describePrep(from: Pose, prep: StepPrep, contacts: Contacts, limb: Limb): string | null {
+  const dx = prep.pose.x - from.x
+  const dy = prep.pose.y - from.y
+  const moves: string[] = []
+  if (Math.abs(dx) >= NOTICEABLE_M) moves.push(`move your hips ${dx < 0 ? 'left' : 'right'}`)
+  if (Math.abs(dy) >= NOTICEABLE_M) moves.push(dy < 0 ? 'sink down a little' : 'stand up a little')
+  const push = prep.support < 0 ? 'The holds you keep may not carry you on their own, so this needs a quick push.' : null
+  if (moves.length === 0) return push
+  const other = ({ LH: 'RH', RH: 'LH', LF: 'RF', RF: 'LF' } as const)[limb]
+  const standing = !!(contacts.LF || contacts.RF)
+  const stay = limb === 'LH' || limb === 'RH' ? `your ${LIMB_NAMES[other]}${standing ? ' and feet' : ''}` : contacts[other] ? `your ${LIMB_NAMES[other]}` : 'your hands'
+  // A free foot has nothing to let go of.
+  const line = `First ${list(moves)}, so your weight is on ${stay}. Then ${contacts[limb] ? 'let go with' : 'place'} the ${LIMB_NAMES[limb]}.`
+  return push ? `${line} ${push}` : line
+}
+
+/** Why the hardest step is hard, from the same numbers that ranked it. At most two reasons. */
+export function explainCrux(steps: BetaStep[], index: number, ctx: PlannerContext): string {
+  const step = steps[index]
+  const { limb, prep, statics } = step
+  if (!limb) return 'Hardest part: the start. Holding the first position takes the most effort.'
+  const hand = limb === 'LH' || limb === 'RH' ? limb : null
+  const hold = hand ? ctx.byId.get(holdIdOf(step.contacts[hand]) ?? '') : undefined
+  const before = steps[index - 1]?.fatigue
+  const holding: ('LH' | 'RH')[] = hand ? [hand === 'LH' ? 'RH' : 'LH'] : ['LH', 'RH']
+  const tired = holding.filter((h) => (before?.[h] ?? 0) >= 0.3)
+  const reasons: string[] = []
+  if (step.dynamic) reasons.push('you catch the next hold while still moving')
+  if (prep && prep.support < 0.2) reasons.push('the holds you keep can barely carry you when you let go')
+  if (tired.length > 0) reasons.push(tired.length === 2 ? 'both hands are already tired' : `your ${LIMB_NAMES[tired[0]]} is already tired`)
+  if (hand && (step.stretch[hand] ?? 0) >= 0.95) reasons.push('it is a long reach')
+  if (hold && (hold.type === 'crimp' || hold.type === 'pocket')) reasons.push('the next hold is small')
+  if (hold?.type === 'sloper') reasons.push('the next hold is rounded and easy to slip off')
+  if (statics.feet.every((f) => f.effectiveness < 0.5)) reasons.push('your feet help little here')
+  if (reasons.length === 0) {
+    reasons.push(hand ? `your ${LIMB_NAMES[holding[0]]} holds on alone while the other one moves` : 'your hands take more weight while the foot moves')
+  }
+  return `Hardest part: step ${index}. ${cap(list(reasons.slice(0, 2)))}.`
+}
+
+/** What a beta relies on that the model judges badly. `low` when any of it could stop the climb. */
+export function findDoubts(steps: BetaStep[], ctx: PlannerContext): { doubts: string[]; low: boolean } {
+  const at = (test: (s: BetaStep) => boolean) => steps.filter(test).map((s) => String(s.index))
+  const named = (indexes: string[]) => (indexes.length === 1 ? `Step ${indexes[0]}` : `Steps ${list(indexes)}`)
+  const usedHolds = (s: BetaStep) =>
+    (['LH', 'RH', 'LF', 'RF'] as const).flatMap((l) => {
+      const c = s.contacts[l]
+      const hold = ctx.byId.get((typeof c === 'string' ? holdIdOf(c) : c?.kind === 'hold' ? c.id : null) ?? '')
+      return hold ? [hold] : []
+    })
+  const doubts: string[] = []
+  const past = at((s) => (s.effort ?? 0) > 1)
+  if (past.length > 0) doubts.push(`${named(past)}: past the estimated limit of your grip for a moment.`)
+  const thrown = at((s) => s.dynamic)
+  if (thrown.length > 0) doubts.push(`${named(thrown)}: a moving catch, which the model cannot time.`)
+  const shaky = at((s) => !s.dynamic && !!s.prep && s.prep.support < 0)
+  if (shaky.length > 0) doubts.push(`${named(shaky)}: you may need a quick push to let go.`)
+  const holds = steps.flatMap(usedHolds)
+  const guessed = holds.some((h) => h.confidence < 0.6 || h.type === 'unknown')
+  if (guessed) doubts.push('It uses holds whose type is a guess.')
+  const low = doubts.length > 0
+  const friction = steps.some((s) =>
+    [s.contacts.LH, s.contacts.RH].some((ref) => ['sloper', 'volume'].includes(ctx.byId.get(holdIdOf(ref) ?? '')?.type ?? '')),
+  )
+  if (friction) doubts.push('It relies on friction, which a photo does not show.')
+  return { doubts, low }
 }
 
 export interface MoveDescriptionInput {

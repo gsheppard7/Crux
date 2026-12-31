@@ -59,7 +59,7 @@ Rules for changing the schema:
 |---|---|---|
 | `format` | `"crux.route"` | |
 | `schemaVersion` | `3` | |
-| `session` | object or `null` | Optional saved climber profile, avatar color, and beta plan (`planBeta` output). |
+| `session` | object or `null` | Optional saved climber profile, avatar color, and beta plan (`planBeta` output). The plan is not validated on import. The studio leaves out one it cannot show. A plan with a stamp from before `v3` opens as outdated. `weightKg` and `ageYears` in the profile are optional and not used. |
 | `id` | string | Stable route id. Importing a file gives the route a new one, so it never replaces a saved climb. |
 | `name` | string ≤ 120 | |
 | `grade` | string ≤ 20 | Free text (`"V4"`, `"6B+"`). Defaults to `""`. |

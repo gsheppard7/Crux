@@ -50,6 +50,24 @@ describe('planStamp', () => {
   })
 })
 
+describe('climbs from before the movement model', () => {
+  const oldClimber = { ...DEFAULT_CLIMBER, weightKg: 72.5, ageYears: 20 }
+
+  it('loads a session with weight, age and a v2 plan, and shows the plan as outdated', () => {
+    const plan = { ok: true, betas: [{ id: 'beta-straight', steps: [] }], warnings: [] }
+    const session = { ...emptySession(oldClimber), plan, stamp: 'v2:abc123' }
+    const loaded = parseRouteJson(serializeRoute({ ...route, session }))
+    if (!loaded.ok) throw new Error('the old climb did not load')
+    expect(loaded.route.session).toMatchObject({ climber: { weightKg: 72.5, ageYears: 20 }, plan, stamp: 'v2:abc123' })
+    expect(loaded.route.session!.stamp).not.toBe(planStamp(loaded.route, loaded.route.session!.climber))
+  })
+
+  it('ignores weight and age, which cannot change a plan', () => {
+    expect(base).toMatch(/^v3:/)
+    expect(planStamp(route, oldClimber)).toBe(base)
+  })
+})
+
 describe('copyAsNewClimb', () => {
   it.each([
     ['keeps a current plan current', base, true],

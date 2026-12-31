@@ -43,6 +43,16 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: /✓ Start/ })).not.toBeInTheDocument()
   })
 
+  it('opens a hold from the list with the keyboard, but not with a key meant for its start button', () => {
+    render(<App initialRoute={sample} />)
+    openMore('Holds')
+    const list = within(screen.getByRole('list', { name: 'Hold list' }))
+    fireEvent.keyDown(list.getAllByRole('button', { name: /^Toggle start/ })[0], { key: 'Enter' })
+    expect(screen.queryByRole('dialog', { name: /^Hold / })).not.toBeInTheDocument()
+    fireEvent.keyDown(list.getAllByRole('button', { name: /^(?!Toggle)/ })[0], { key: ' ' })
+    expect(screen.getByRole('dialog', { name: /^Hold / })).toBeInTheDocument()
+  })
+
   it('adds a hold with one tap, opens its details and deletes it with the keyboard', async () => {
     const user = userEvent.setup()
     render(<App initialRoute={sample} />)
@@ -180,6 +190,15 @@ describe('App', () => {
     const dialog = await screen.findByRole('dialog', { name: "Couldn't import route" })
     expect(within(dialog).getByText(/current route is unchanged/)).toBeInTheDocument()
     expect(within(dialog).getAllByRole('listitem').length).toBeGreaterThan(0)
+    expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
+  })
+
+  it('says so when a route file cannot be read, and keeps the current route', async () => {
+    render(<App initialRoute={sample} />)
+    const file = new File(['{}'], 'cloud.crux.json', { type: 'application/json' })
+    Object.defineProperty(file, 'text', { value: () => Promise.reject(new Error('NotReadableError')) })
+    fireEvent.change(screen.getByTestId('json-input'), { target: { files: [file] } })
+    expect(await screen.findByText(/“cloud.crux.json” could not be read/)).toBeInTheDocument()
     expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
   })
 

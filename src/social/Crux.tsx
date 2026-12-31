@@ -4,8 +4,8 @@ import { Modal } from '../components/Modal'
 import { cleanUpVideos } from '../media/videoCleanup'
 import { createId } from '../model/route'
 import { loadClimber } from '../climber/profile'
-import { emptyBoard, shareSchema, snapshot, toggle, type Board, type Change, type Post, type Profile } from './posts'
-import { localBoard } from './store'
+import { emptyBoard, profileSchema, shareSchema, snapshot, toggle, type Board, type Change, type Post, type Profile } from './posts'
+import { localBoard, RecordExistsError } from './store'
 import { Avatar, PostCard } from './PostCard'
 import { Composer } from './Composer'
 import { DraftsSection } from './DraftsSection'
@@ -20,7 +20,7 @@ const MAX_POST_FILE_BYTES = 16_000_000
 /** Where each page was scrolled to, so returning to a tab does not lose your place. */
 const scrollPositions = new Map<string, number>()
 
-const NO_SWIPE = 'input,textarea,select,[role=dialog],[role=toolbar],[role=slider],[data-testid=editor-canvas],.people,.carousel'
+const NO_SWIPE = 'input,textarea,select,[role=dialog],[role=toolbar],[role=slider],[data-testid=editor-canvas],.people,.carousel,.replay'
 
 /** True if a sideways drag from here belongs to a control, a dialog or a horizontal scroller. */
 function ownsSwipe(target: Element, root: Element): boolean {
@@ -163,8 +163,9 @@ export function Crux() {
     try {
       setBoard(await localBoard(changes))
       return true
-    } catch {
-      notify('Unable to save. Check available storage and try again.', true)
+    } catch (e) {
+      const exists = e instanceof RecordExistsError
+      notify(exists ? 'A post with this ID is already stored on this device. It was not changed.' : 'Unable to save. Check available storage and try again.', true)
       return false
     }
   }
@@ -207,19 +208,27 @@ export function Crux() {
   }
 
   async function importPost(f: File) {
+    let post: Post
     try {
       if (f.size > MAX_POST_FILE_BYTES) throw new Error('Too large')
-      const { post } = shareSchema.parse(JSON.parse(await f.text()))
-      if (board.posts.some((p) => p.id === post.id)) {
-        notify('This climb is already in your feed.')
-        return
-      }
-      // A file cannot create a sign-in identity or claim a local profile.
-      const imported = { ...post, author: { ...post.author, id: 'import:' + post.author.id.replace(/^import:/, '') } }
-      if (await write([{ table: 'posts', value: imported }])) showNewest('Climb imported.')
+      post = shareSchema.parse(JSON.parse(await f.text())).post
     } catch {
       notify('Choose a Crux post file under 16 MB.', true)
+      return
     }
+    if (board.posts.some((p) => p.id === post.id)) {
+      notify('This climb is already in your feed.')
+      return
+    }
+    // A file cannot create a sign-in identity or claim a local profile.
+    const author = profileSchema.safeParse({ ...post.author, id: 'import:' + post.author.id.replace(/^import:/, '') })
+    // The longer ID can be over the limit, and the feed would then leave the stored post out.
+    if (!author.success) {
+      notify('This post cannot be imported, because the ID of its author is too long.', true)
+      return
+    }
+    // The board leaves out records it cannot read, so only the insert can tell whether the ID is free.
+    if (await write([{ table: 'posts', value: { ...post, author: author.data }, insert: true }])) showNewest('Climb imported.')
   }
 
   const toast = notice && (

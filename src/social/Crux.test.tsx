@@ -11,7 +11,7 @@ import type { Route } from '../model/schema'
 import type { VideoRef } from '../media/videoRef'
 import { deleteVideo, loadVideo, saveVideo, VideoError } from '../media/videoStore'
 import { planStamp } from '../planner/stamp'
-import { failNextWrite } from '../test/storage'
+import { failNextWrite, storedPosts } from '../test/storage'
 import { Crux } from './Crux'
 import { localBoard } from './store'
 import type { Activity, Post, Profile } from './posts'
@@ -532,6 +532,28 @@ describe('climb videos', () => {
     expect(currentTab()).toBe('Feed')
   })
 
+  it('leaves a sideways drag to the replay controls', async () => {
+    const limb = (state: 'moving' | 'planted') => ({ state, hold: 'a' })
+    const limbs = { LH: limb('planted'), RH: limb('planted'), LF: limb('planted'), RF: limb('planted') }
+    const uv: number[] = Array(30).fill(5000)
+    const replay: Post['replay'] = {
+      version: 1,
+      avatarColor: '#38bdf8',
+      image: { width: 1000, height: 1000 },
+      steps: [
+        { limb: null, limbs, note: 'Start on 1', t: [0], uv },
+        { limb: 'RH', limbs: { ...limbs, RH: limb('moving') }, note: 'Right hand to 1', t: [0, 1024], uv: [...uv, ...uv] },
+      ],
+    }
+    await localBoard([{ table: 'posts', value: { ...arete, video, replay } }])
+    render(<Crux />)
+    await enter(/^Bo/)
+    click('View beta')
+    for (const el of [screen.getByRole('slider', { name: 'Replay position' }), screen.getByText('Step 1 of 2')]) swipe(el, -120)
+    expect(currentTab()).toBe('Feed')
+    expect(screen.getByRole('button', { name: 'Beta photo' })).toHaveAttribute('aria-current', 'true')
+  })
+
   it('says that a shared file has no video', async () => {
     await seedVideo()
     render(<Crux />)
@@ -608,6 +630,52 @@ describe('existing data', () => {
     choose('{}')
     expect(await screen.findByRole('alert')).toHaveTextContent('Choose a Crux post file')
     expect((await localBoard()).posts).toHaveLength(1)
+  })
+
+  it('keeps a stored post that it cannot read when a file has the same ID', async () => {
+    const unreadable = { id: arete.id, title: 7, caption: 'from another version' }
+    await localBoard([
+      { table: 'profiles', value: ada },
+      { table: 'posts', value: unreadable as unknown as Post },
+    ])
+    render(<Crux />)
+    await enter(/^Ada/)
+    const text = JSON.stringify({ format: 'crux-post-1', post: arete })
+    fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('already stored on this device. It was not changed.')
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    expect(await storedPosts()).toEqual([unreadable])
+  })
+
+  it('refuses a post whose author ID would be too long to read back, and stores nothing', async () => {
+    await localBoard([{ table: 'profiles', value: ada }])
+    render(<Crux />)
+    await enter(/^Ada/)
+    const choose = (authorId: string) => {
+      const text = JSON.stringify({ format: 'crux-post-1', post: { ...arete, author: { ...ada, id: authorId } } })
+      fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    }
+    choose('a'.repeat(94))
+    expect(await screen.findByRole('alert')).toHaveTextContent('the ID of its author is too long')
+    expect(await storedPosts()).toEqual([])
+    // With the prefix, this one is exactly at the limit of 100.
+    choose('a'.repeat(93))
+    expect(await screen.findByRole('article', { name: 'Blue arete' })).toBeInTheDocument()
+  })
+
+  it('lets anyone on this device delete an imported post, but not the post of another local climber', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await seed()
+    render(<Crux />)
+    await enter(/^Bo/)
+    const text = JSON.stringify({ format: 'crux-post-1', post: { ...arete, id: 'post_2', title: 'Imported slab' } })
+    fireEvent.change(screen.getByLabelText('Post file'), { target: { files: [new File([text], 'climb.crux-post.json')] } })
+    const imported = await screen.findByRole('article', { name: 'Imported slab' })
+    expect(within(screen.getByRole('article', { name: 'Blue arete' })).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    fireEvent.click(within(imported).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('article', { name: 'Imported slab' })).not.toBeInTheDocument())
+    expect((await localBoard()).posts.map((p) => p.id)).toEqual(['post_1'])
+    vi.restoreAllMocks()
   })
 })
 

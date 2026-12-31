@@ -2,9 +2,12 @@ import { z } from 'zod'
 import { createId } from '../model/route'
 import { videoRefSchema, type VideoRef } from '../media/videoRef'
 import type { Route } from '../model/schema'
-import { betasFromSession } from '../model/session'
+import { betasFromSession, hasReadableMoves, isPlanResult } from '../model/session'
+import { buildContext } from '../planner/context'
 import { planStamp } from '../planner/stamp'
+import { LIMBS } from '../planner/types'
 import { downloadText } from '../lib/imageFile'
+import { captureReplay, contactHold, replaySchema } from './replay'
 
 /*
  * Social records. They are plain JSON linked by ID, with no storage details, so
@@ -37,27 +40,47 @@ export const postSchema = z.object({
     .max(2000),
   /** The real climb, stored on this device only. Missing on posts made before videos existed. */
   video: videoRefSchema.nullable().optional(),
+  /** The climber's movement. Missing on older posts and posts without a current plan. A bad one is dropped, not the post. */
+  replay: replaySchema.optional().catch(undefined),
 })
 export type Post = z.infer<typeof postSchema>
 
-export type Activity = {
-  id: string
-  user: string
-  kind: 'like' | 'save' | 'follow' | 'comment'
+/** For reading from storage. A post that lost its photo or video still has its text and steps. */
+export const storedPostSchema = postSchema.extend({
+  photo: postSchema.shape.photo.catch(''),
+  video: postSchema.shape.video.catch(null),
+})
+
+export const activitySchema = z.object({
+  id: z.string().min(1),
+  user: z.string(),
+  kind: z.enum(['like', 'save', 'follow', 'comment']),
   /** A profile ID for a follow, otherwise a post ID. */
-  target: string
-  text: string
-  created: number
-}
+  target: z.string(),
+  text: z.string(),
+  created: z.number(),
+})
+export type Activity = z.infer<typeof activitySchema>
 
 export type Board = { profiles: Profile[]; posts: Post[]; activity: Activity[] }
 export const emptyBoard: Board = { profiles: [], posts: [], activity: [] }
-export type Change = { [K in keyof Board]: { table: K; value: Board[K][number]; remove?: boolean } }[keyof Board]
+/** `insert` never replaces a record: if one with this ID is stored, readable or not, none of the changes are made. */
+export type Change = { [K in keyof Board]: { table: K; value: Board[K][number]; remove?: boolean; insert?: boolean } }[keyof Board]
 
 /** A post of the route as it is now, with its selected beta if that plan is still current. */
 export function snapshot(route: Route, author: Profile, video: VideoRef | null = null): Post {
   const s = route.session
-  const plan = s && s.stamp === planStamp(route, s.climber) ? betasFromSession(s)[s.betaIndex] : null
+  const current = s && s.stamp === planStamp(route, s.climber) ? s : null
+  const betas = betasFromSession(current)
+  // The studio shows the last beta if the index is too high.
+  const chosen = current && betas[Math.min(current.betaIndex, betas.length - 1)]
+  // A damaged plan is left out, and the climb can still be posted.
+  const plan = chosen && hasReadableMoves(chosen) ? chosen : null
+  // A failed plan can have steps, but they do not reach the top, so there is no climb to replay.
+  const complete = current !== null && isPlanResult(current.plan) && current.plan.ok
+  const replay = plan && complete ? captureReplay(plan, buildContext(route, current.climber), current.avatarColor) : null
+  // With open feet, a beta can use holds that are not in the route.
+  const used = new Set(plan?.steps.flatMap((step) => LIMBS.map((limb) => contactHold(step.contacts[limb]))))
   return {
     id: createId('post'),
     author,
@@ -68,13 +91,10 @@ export function snapshot(route: Route, author: Profile, video: VideoRef | null =
     caption: '',
     beta: '',
     photo: route.image.dataUrl ?? '',
-    holds: route.holds.filter((h) => h.inRoute).map(({ id, u, v, label }) => ({ id, u, v, label })),
-    moves:
-      plan?.steps?.map((step) => {
-        const contact = step.limb && step.contacts[step.limb]
-        return { title: step.title, target: typeof contact === 'string' ? contact : contact?.kind === 'hold' ? contact.id : null }
-      }) ?? [],
+    holds: route.holds.filter((h) => h.inRoute || used.has(h.id)).map(({ id, u, v, label }) => ({ id, u, v, label })),
+    moves: plan?.steps.map((step) => ({ title: step.title, target: step.limb && contactHold(step.contacts[step.limb]) })) ?? [],
     video,
+    ...(replay && { replay }),
   }
 }
 

@@ -241,7 +241,30 @@ export function handShare(angleDeg: number, e1: number, e2: number): number {
   return 1 - (1 - baseHandShare(angleDeg)) * support
 }
 
-export type GripRating = 'good' | 'moderate' | 'hard' | 'very hard'
+/** Edge width four fingers need, in meters. A tuned value, not a measurement. */
+const HAND_WIDTH_M = 0.08
+
+/** How much of the hand fits on the usable part of a hold, 0–1. Two hands on one hold share its width. */
+export function contactRegion(widthM: number, hands: 1 | 2 = 1): number {
+  return Math.min(1, Math.max(0, widthM) / (HAND_WIDTH_M * hands))
+}
+
+/**
+ * Tuned fatigue constants, not physiology measurements. Effort above
+ * `sustainable` tires a hand and effort below it lets the hand recover. A spent
+ * hand counts its effort as `weakening` higher.
+ */
+export const FATIGUE = { sustainable: 0.4, gain: 0.35, recovery: 0.25, weakening: 0.25 } as const
+
+/** Fatigue of one hand after one phase of a move at utilization `u`. Zero is a hand in the air. */
+export function tire(fatigue: number, u: number): number {
+  const over = u - FATIGUE.sustainable
+  return Math.min(1, Math.max(0, fatigue + over * (over > 0 ? FATIGUE.gain : FATIGUE.recovery)))
+}
+
+export const tiredEffort = (u: number, fatigue: number) => u * (1 + FATIGUE.weakening * fatigue)
+
+export type GripRating ='good' | 'moderate' | 'hard' | 'very hard'
 
 export interface HoldGripSummary {
   /** One-hand capacity with an ideal pull and straight arm, × bodyweight. */

@@ -10,12 +10,12 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-002 | Claude | P0 | DONE | C-001 | M | Search stopping and ranking |
 | C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
 | C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
-| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry |
+| C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry. Written: phases of a move, the same motion in posts. Check passed on `77add65`. Left: watching both samples, comparison with real climbers |
 | C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
-| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts. Left: screenshots at 390x844, simulator and iPhone checks |
-| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker. Left: stepping through uncertain holds, timing a typical correction |
+| C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts, replay in posts. Check and simulator build passed on `77add65`. Left: screenshots at 390x844, running it in a simulator and on an iPhone |
+| C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker, a chooser for overlapping holds, stepping through uncertain holds. Check passed on `77add65`. Left: timing a typical correction on a phone |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |
-| C-010 | Claude | P2 | READY | C-004 | M | Every profile input matters; fatigue |
+| C-010 | Claude | P2 | REVIEW | C-004 | M | Every profile input matters; fatigue. Written, not merged; check passed on `77add65`. Before and after figures are below |
 | C-011 | Claude | P2 | BLOCKED | C-010 | L | Hooks, inside flags, planner stages |
 | C-012 | Claude | P2 | REVIEW | - | S | Climber in the 3D view. Retired, not built: the app is now 2D only |
 | G-001 | Gemini | P0 | REVIEW | C-001 | M | Evaluation harness and baseline |
@@ -45,6 +45,103 @@ Detection on 19 real photos with 1,688 labeled holds, copied from [tools/cv/READ
 ### Repair 3 · REVIEW
 
 **Result** — In Node, transferred pixels and pixels from another JavaScript realm passed the original-size and half-size checks without a canvas. The flow test now waits for the draft thumbnail and all four progress labels together. The orchestrator's full check is pending.
+
+## Real beta and replay mission, 2026-12-31
+
+Covers C-005, C-007, C-008 and C-010. The figures come from Citadel's combined check of `77add65` (Repair 3) on 2026-12-31, as supplied by the project owner. The commit that adds them changes documents only. It cannot contain the result of its own check.
+
+| Check | Result on `77add65` |
+|---|---|
+| `npm ci` | Passed, 329 packages |
+| `npm run check` | Passed: 1068 tests in 52 files, then the four measurement runs below |
+| Detection harness (`measure:harness`) | 5 tests passed |
+| Planner (`measure:planner`) | 42 tests passed |
+| Motion (`measure:motion`) | 149 tests passed |
+| App detector (`measure:detection`) | 15 tests passed, no regressions |
+| Unsigned iOS simulator build | Succeeded, with the web files copied. The app was not started |
+
+### Measured changes
+
+**Planner**, all 20 movement fixtures. "Before" is the current code with the movement model off.
+
+| Measure | Before | After |
+|---|---|---|
+| Fixtures solved | 20 of 20 | 20 of 20 |
+| Reach violations | 0 | 0 |
+| Positions expanded, total | 8520 | 8662 |
+| Planning time, total | 14499 ms | 15838 ms (about 9% more) |
+| V1 sample, lowest support at release | -0.48 | 0.27 |
+| V4 sample, lowest support at release | -0.36 | **-0.78 (worse)** |
+| V4 sample, cost | 54.4 | 70.4. The scales differ, so do not compare them |
+
+Support is an estimate: 1 is the most, 0 is the model's limit, and below 0 is past it.
+
+**Motion** on the two samples. "Before" is the motion from before C-005, drawing the same betas.
+
+| Measure | Before | After | Limit |
+|---|---|---|---|
+| V1, largest joint move per frame | 102.0–113.3 cm | 4.8–6.4 cm | 10 cm |
+| V4, largest joint move per frame | 145.2–164.9 cm | 6.6–6.8 cm | 10 cm |
+| Overstretched frames | not supplied | 0% | 2% |
+| Planted contact error | not supplied | 0 mm | 5 mm |
+
+**Replay size** in bytes. The limit is 400,000.
+
+| Sample | Each beta | Stretched to 49 steps |
+|---|---|---|
+| V1 | 46,188 and 51,714 | 176,578 |
+| V4 | 64,005, 60,926 and 54,720 | 218,642 |
+
+The tests also require a replay to stay within 0.4% of the photo's longer side of the studio figure, with the same move times and contacts within 6 mm.
+
+**Not available here:** the check printed these, but they were not supplied.
+- Planner: the rows for the other 18 fixtures, the V1 cost, effort, and the sequences.
+- Motion: the rows for each of the 20 fixtures, and preparation and frame times.
+- Replays: the number of steps and frames in each.
+
+`npm run measure:planner`, `npm run measure:motion` and `npx vitest run --disable-console-intercept --silent=false src/social/replay.test.ts` print them again.
+
+### Repair 3 of this mission · REVIEW
+
+Commit `77add65`. **Its combined check passed on 2026-12-31**, including the stricter motion test. It is not merged.
+
+| Finding | Change | Test |
+|---|---|---|
+| Importing a post could replace a stored one that the feed cannot read | Imports only insert, and change nothing if the ID is taken | `src/social/Crux.test.tsx`, `src/social/posts.test.ts` |
+| An imported post could disappear because its author ID became too long | Refused with a message, before anything is stored | `src/social/Crux.test.tsx` |
+| Delete in an open hold's details worked while the chooser highlighted another hold | That press only closes the chooser | `src/App.studio.test.tsx` |
+| Damaged steps, contacts or texts in a saved beta could stop playback or posting | All of them are checked. The climb stays and the beta is left out | `src/model/session.test.ts`, `src/social/posts.test.ts` |
+| The motion test left out moves next to a catch past reach | Every overstretched frame now counts toward the 2% limit. Drift leaves out only the limb that the plan puts past its reach | `src/avatar/motion.test.ts` |
+| The studio slider stopped between poses with reduced motion, and a chosen move showed its starting pose | Settled poses only, and the title, limb and pose belong to the same move, as in posts | `src/components/BetaPanel.test.tsx`, `src/state/usePlayback.test.ts` |
+
+Other files changed: `src/social/Crux.tsx`, `src/social/store.ts`, `src/social/posts.ts`, `src/components/HoldChooser.tsx`, `src/components/BetaPanel.tsx`, `src/components/AvatarOverlay.tsx`, `src/state/usePlayback.ts`, `src/model/session.ts`, `src/avatar/skeleton.ts`, `src/test/storage.ts`, `src/App.session.test.tsx`, this file, `tasks/CLAUDE_TASKS.md`, `docs/CURRENT_STATE.md`, `docs/IOS.md` and `docs/MOVEMENT_EVIDENCE.md`.
+
+### Other files changed in this mission
+
+With the Repair 3 files above, this is the full list for `faa09f6..77add65`.
+
+| Area | Files |
+|---|---|
+| Docs and config | `docs/API_CONTRACTS.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md`, `docs/route-schema.md`, `package.json` |
+| `src/` | `App.tsx`, `App.test.tsx`, `App.flow.test.tsx` |
+| `src/avatar/` | `limbStates.ts`, `timing.ts` |
+| `src/climber/` | `profile.ts` |
+| `src/components/` | `AvatarFigure.tsx`, `ClimberModal.tsx`, `EditorCanvas.tsx`, `EditorCanvas.test.tsx`, `HoldChooser.test.tsx`, `HoldInspector.tsx`, `HoldList.tsx`, `LibraryModal.tsx`, `LibraryModal.test.tsx`, `holdHits.ts`, `holdHits.test.ts`, `studio.css` |
+| `src/integration/` | `holdTools.ts`, `holdTools.test.ts` |
+| `src/media/` | `videoCleanup.ts`, `videoCleanup.test.ts` |
+| `src/model/` | `route.ts`, `route.test.ts` |
+| `src/planner/` | `baseline.snapshot.ts`, `body.ts`, `explain.ts`, `grip.ts`, `movement.test.ts`, `search.ts`, `stamp.ts`, `stamp.test.ts`, `types.ts` |
+| `src/social/` | `Composer.tsx`, `PostCard.tsx`, `PostCarousel.tsx`, `PostReplay.tsx`, `PostReplay.test.tsx`, `replay.ts`, `replay.test.ts`, `social.css` |
+| `src/studio/` | `BetaStep.tsx`, `HoldsStep.tsx`, `HoldsStep.test.tsx` |
+| `src/test/` | `climb.ts`, `motionBefore.ts`, `movementFixtures.ts` |
+
+### Remaining risks
+
+- On the V4 sample, the lowest support at release got worse with the movement model, from -0.36 to -0.78. At least one release in that beta is well past what the model counts as supported. The cause is not traced. Look at it with a real climber or before tuning the model further.
+- If a motion limit fails in a later run, report the fixture and the value. Do not loosen the limit.
+- Planning time on a phone is not measured.
+- `docs/MOVEMENT_EVIDENCE.md` still says that the stricter motion test has not been run again and that no planner figures are recorded. The results above replace both statements.
+- Nothing was run in a simulator, on an iPhone or with a real climber. Manual steps are in [docs/IOS.md](docs/IOS.md#manual-repros).
 
 ## External blockers
 

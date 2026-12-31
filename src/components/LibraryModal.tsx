@@ -22,9 +22,6 @@ function formatAngle(deg: number): string {
   return `${Math.abs(deg)}° slab`
 }
 
-export type LibrarySection = 'drafts' | 'climbs' | 'samples'
-const sectionId = (section: LibrarySection) => `library-${section}`
-
 interface LibraryModalProps {
   open: boolean
   onClose: () => void
@@ -32,8 +29,6 @@ interface LibraryModalProps {
   onOpenClimb: (id: string) => Promise<void>
   onLoadSample: (route: Route, message: string) => void
   onDelete: (id: string) => void | Promise<void>
-  /** The section to scroll to when the library opens. Default is the top. */
-  initialSection?: LibrarySection
 }
 
 export function LibraryModal({ open, ...props }: LibraryModalProps) {
@@ -41,7 +36,7 @@ export function LibraryModal({ open, ...props }: LibraryModalProps) {
   return open ? <Library {...props} /> : null
 }
 
-function Library({ onClose, onOpenClimb, onLoadSample, onDelete, initialSection }: Omit<LibraryModalProps, 'open'>) {
+function Library({ onClose, onOpenClimb, onLoadSample, onDelete }: Omit<LibraryModalProps, 'open'>) {
   /** Null until the library has been read. */
   const [saved, setSaved] = useState<ClimbMeta[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -60,12 +55,6 @@ function Library({ onClose, onOpenClimb, onLoadSample, onDelete, initialSection 
       cancelled = true
     }
   }, [])
-
-  // Once the lists have their full height.
-  const loaded = saved !== null
-  useEffect(() => {
-    if (loaded && initialSection) document.getElementById(sectionId(initialSection))?.scrollIntoView?.({ block: 'start' })
-  }, [loaded, initialSection])
 
   const run = async (id: string, action: () => void | Promise<void>, failure: string) => {
     setBusyId(id)
@@ -101,13 +90,13 @@ function Library({ onClose, onOpenClimb, onLoadSample, onDelete, initialSection 
   })
   const drafts = saved?.filter(isDraft) ?? []
   const climbs = saved?.filter((c) => !isDraft(c)) ?? []
-  const emptyText = (text: string) => <p className="text-sm text-stone-500">{loaded ? text : error ? 'Not available.' : 'Loading…'}</p>
+  const emptyText = (text: string) => <p className="text-sm text-stone-500">{saved ? text : error ? 'Not available.' : 'Loading…'}</p>
 
   return (
     <Modal title="Climb library" onClose={onClose}>
       {error && <p className="rounded-md border border-rose-900 bg-rose-950/60 px-3 py-2 text-rose-200">{error}</p>}
 
-      <section id={sectionId('drafts')} className="space-y-2">
+      <section className="space-y-2">
         <h3 className="text-base font-semibold text-white">Drafts</h3>
         {drafts.length === 0 ? (
           emptyText('No drafts. A climb you have not posted yet is kept here.')
@@ -122,7 +111,7 @@ function Library({ onClose, onOpenClimb, onLoadSample, onDelete, initialSection 
         )}
       </section>
 
-      <section id={sectionId('climbs')} className="space-y-2 border-t border-white/10 pt-4">
+      <section className="space-y-2 border-t border-white/10 pt-4">
         <h3 className="text-base font-semibold text-white">Climbs</h3>
         {climbs.length === 0 ? (
           emptyText('No saved climbs yet. Export or save a route to keep it here.')
@@ -139,7 +128,7 @@ function Library({ onClose, onOpenClimb, onLoadSample, onDelete, initialSection 
         )}
       </section>
 
-      <section id={sectionId('samples')} className="space-y-2 border-t border-white/10 pt-4">
+      <section className="space-y-2 border-t border-white/10 pt-4">
         <h3 className="text-base font-semibold text-white">Samples</h3>
         <ul className="space-y-1" aria-label="Sample routes">
           {sampleRoutes.map((s) => (

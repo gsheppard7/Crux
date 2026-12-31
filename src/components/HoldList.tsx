@@ -52,14 +52,17 @@ export function HoldList({ route, selectedId, onSelect, apply }: Props) {
                   aria-selected={selected}
                   onClick={() => onSelect(h.id)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') onSelect(h.id)
+                    // Keys pressed on the start and finish buttons inside belong to those.
+                    if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                    e.preventDefault()
+                    onSelect(h.id)
                   }}
                   className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-2xl py-0.5 pr-0.5 pl-3 text-sm transition ${
                     selected ? 'bg-amber-500/15 ring-1 ring-amber-500/60' : 'bg-white/5 hover:bg-white/10'
                   }`}
                 >
                   <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: ROLE_COLORS[role] }} />
-                  <span className="w-8 shrink-0 font-semibold text-stone-100 tabular-nums">{h.label || '—'}</span>
+                  <span className="w-8 shrink-0 truncate font-semibold text-stone-100 tabular-nums">{h.label || '—'}</span>
                   <span className="min-w-0 flex-1 truncate text-stone-400">
                     {HOLD_TYPE_LABELS[h.type]}
                     {!h.allowHand && h.allowFoot ? ' · feet' : ''}

@@ -1,12 +1,15 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { moveDurations } from '../avatar/timing'
 import { formatFeetInches, type ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
 import { planBeta, type PlanOptions } from '../planner/search'
 import { planStamp } from '../planner/stamp'
 import type { Beta, BetaStep, PlanResult } from '../planner/types'
 import type { Route } from '../model/schema'
-import { usePlayback } from '../state/usePlayback'
+import { REDUCED_MOTION_QUERY, usePlayback } from '../state/usePlayback'
+import { onAppHide } from '../state/useRouteEditor'
 import { BarButton, StepBar, StudioSheet } from '../studio/StudioSteps'
+import { useMediaQuery } from '../ui/useMediaQuery'
 import { Button } from './form'
 
 export interface BetaPlayback {
@@ -29,7 +32,7 @@ export function BetaPanel({
   sheetHidden = false,
   onSheetOpen,
 }: {
-  /** False while another step is open. Playback then waits. */
+  /** False while another step or tab is open. Playback then waits. */
   visible?: boolean
   /** Something else is using the space over the photo. */
   sheetHidden?: boolean
@@ -160,19 +163,27 @@ function BetaResult({
   onPlayback: (p: BetaPlayback) => void
 }) {
   const count = beta?.steps.length ?? 0
-  // Without steps the clock stands still, and goes on from the same time later.
-  const playback = usePlayback(visible ? count : 0, speed)
-  const step = beta?.steps[playback.stepIndex]
-  const atStart = playback.time <= 0
-  const atEnd = playback.time >= count
-  const showDetails = detailsOpen && !sheetHidden
-  const warnings = result.warnings.length
   // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
   const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
+  const durations = useMemo(() => (beta && ctx ? moveDurations(beta, ctx) : undefined), [beta, ctx])
+  // Without steps the clock stands still, and goes on from the same time later.
+  const playback = usePlayback(visible ? count : 0, speed, durations)
+  const { setPlaying, setStep } = playback
+  // iOS stops the frames in the background, and the first one afterwards would skip all that time.
+  useEffect(() => onAppHide(() => setPlaying(false)), [setPlaying])
+  // With reduced motion only settled positions are shown, also after a pause or a change of the setting.
+  const reducedMotion = useMediaQuery(REDUCED_MOTION_QUERY)
+  const time = reducedMotion ? Math.ceil(playback.time) : playback.time
+  const step = beta?.steps[playback.stepIndex]
+  const atEnd = time >= count
+  /** Show the climber settled at the end of this move. */
+  const showMove = useCallback((i: number) => setStep(i + 1), [setStep])
+  const showDetails = detailsOpen && !sheetHidden
+  const warnings = result.warnings.length
 
   useEffect(() => {
-    onPlayback({ beta, time: playback.time, ctx })
-  }, [beta, playback.time, ctx, onPlayback])
+    onPlayback({ beta, time, ctx })
+  }, [beta, time, ctx, onPlayback])
   // Without this, the climber stays drawn over the next route when that route has no beta.
   useEffect(() => () => onPlayback({ beta: null, time: 0, ctx: null }), [onPlayback])
 
@@ -196,8 +207,8 @@ function BetaResult({
             aria-valuetext={step && `${stepName(step, count)}: ${step.title}`}
             min={0}
             max={count}
-            step={0.01}
-            value={playback.time}
+            step={reducedMotion ? 1 : 0.01}
+            value={time}
             onChange={(e) => {
               playback.pause()
               playback.setTime(Number(e.target.value))
@@ -239,8 +250,10 @@ function BetaResult({
       {beta && (
         <>
           <BetaDetails beta={beta} />
+          {!result.ok && <p className="text-orange-200">This is only the furthest part that could be worked out. It does not reach the finish.</p>}
+          {result.ok && betas.length === 1 && <p className="text-stone-400">No clearly different way up was found.</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={atStart} onClick={playback.first}>
+            <Button disabled={time <= 0} onClick={playback.first}>
               First
             </Button>
             <Button disabled={atEnd} onClick={playback.last}>
@@ -259,7 +272,7 @@ function BetaResult({
               ))}
             </select>
           </div>
-          <StepList steps={beta.steps} current={playback.stepIndex} onStep={playback.setStep} />
+          <StepList steps={beta.steps} current={playback.stepIndex} onStep={showMove} />
         </>
       )}
       <Button variant="ghost" onClick={onEditClimber}>
@@ -273,7 +286,7 @@ function BetaResult({
       {find}
       {beta && (
         <>
-          <BarButton label="Previous" disabled={atStart} onClick={playback.prev}>
+          <BarButton label="Previous" disabled={playback.stepIndex === 0} onClick={playback.prev}>
             <Icon>
               <path d="M17 5.5v13L7 12z" />
             </Icon>
@@ -281,7 +294,7 @@ function BetaResult({
           <BarButton label={playback.playing ? 'Pause' : 'Play'} primary={!stale} onClick={playback.toggle}>
             <Icon>{playback.playing ? <path d="M8 5.5v13M16 5.5v13" strokeWidth={4} /> : <path d="M8 5.5v13L18.5 12z" />}</Icon>
           </BarButton>
-          <BarButton label="Next" disabled={atEnd} onClick={playback.next}>
+          <BarButton label="Next" disabled={atEnd || count === 1} onClick={playback.next}>
             <Icon>
               <path d="M7 5.5v13L17 12z" />
             </Icon>
@@ -312,6 +325,20 @@ const BetaDetails = memo(function BetaDetails({ beta }: { beta: Beta }) {
     <div className="space-y-2">
       <p className="text-stone-200">{beta.summary}</p>
       <p className="font-semibold text-white">Verdict: {beta.verdict}</p>
+      {/* Plans saved by the older planner have none of these. */}
+      {beta.crux && <p className="text-stone-200">{beta.crux}</p>}
+      {beta.confidence && (
+        <p className={beta.confidence === 'low' ? 'text-orange-200' : undefined}>
+          {beta.confidence === 'low' ? 'Low confidence: check these parts on the wall first.' : 'Fair confidence, for an estimate from a photo.'}
+        </p>
+      )}
+      {beta.doubts && beta.doubts.length > 0 && (
+        <ul aria-label="Doubts" className="list-disc space-y-1 pl-4 text-stone-300">
+          {beta.doubts.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
+      )}
       {beta.caveats.length > 0 && (
         <ul aria-label="Caveats" className="list-disc space-y-1 pl-4 text-stone-400">
           {beta.caveats.map((c) => (
@@ -331,7 +358,7 @@ const StepList = memo(function StepList({ steps, current, onStep }: { steps: Bet
     <ol aria-label="Moves" className="space-y-1">
       {steps.map((s) => {
         const active = s.index === current
-        const effort = Math.max(s.statics.uMax, s.uMid ?? 0)
+        const effort = s.effort ?? Math.max(s.statics.uMax, s.uMid ?? 0)
         return (
           <li key={s.index}>
             <button

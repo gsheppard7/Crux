@@ -115,7 +115,26 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Measured again on the ninth repair, as reported by QA:** all 24 tests passed, with a largest joint move of 4.4–7.0 cm and no overstretch or planted error. Median planning rose slightly, from 1636 to 1665 ms on V1 and from 2443 to 2479 ms on V4. Animation preparation added 39 and 48 ms.
 - **Measured again on the tenth repair, as reported by QA:** all 24 tests passed, with a largest joint move of 102.0–152.9 cm before and 4.4–7.0 cm after, and no overstretch or planted error after. Median planning, before and after: 1651 and 1648 ms on V1, 2346 and 2345 ms on V4. The full check passed on `ffa79d3`.
 - **What the timing compares:** `npm run measure:motion` prints median planning time with the old and new drawing check, the one-time cost of preparing the animations, and the time to draw a frame. It also checks that both give the same moves and costs. The search code is the current one in both runs, so this measures the effect of C-005, not of earlier planner changes.
-- **To finish:** watch both samples play. If a limit fails in a later run, report the value and do not loosen it.
+- **Result (2026-12-31), mission parts 4 and 5:** each move now has a hip shift, release, curved reach, contact and settling, lasts 0.8 to 3.5 seconds, and looks the same in the studio and in a post. Playback in the studio now stands still while another tab or the composer is open, and pauses when the app goes to the background; before, it ran on or skipped ahead. Tests are in `src/components/BetaPanel.test.tsx` and `src/App.studio.test.tsx`. The tables above measure the earlier motion.
+- **Measured on `7841193` (2026-12-31), as reported by the review:** the full check passed. The motion run passed 148 tests and solved 20 of 20 fixtures.
+
+  | V4 alternatives | Before C-005, earlier runs, both samples | On `7841193` | Limit |
+  |---|---|---|---|
+  | Largest joint move per frame | 102.0–152.9 cm | 6.6–6.8 cm | 10 cm |
+  | Overstretched frames | 28.8–56.7% | 0% | 2% |
+  | Planted contact error | 17.1–29.4 mm | 0 mm | 5 mm |
+
+  A posted replay stays within 0.4% of the photo's longer side of the studio figure, and has the same move times. The table for all 20 fixtures was not quoted.
+- **Measured on `77add65` (Repair 3, 2026-12-31), as supplied by the project owner:** the full check passed, with 149 motion tests, including the stricter fixture test. "Before" draws the same betas with the motion from before C-005.
+
+  | Largest joint move per frame | Before | After | Limit |
+  |---|---|---|---|
+  | V1 betas | 102.0–113.3 cm | 4.8–6.4 cm | 10 cm |
+  | V4 betas | 145.2–164.9 cm | 6.6–6.8 cm | 10 cm |
+
+  After the change, no frame was overstretched and planted contact error was 0 mm. Replays took 46,188 and 51,714 bytes for the V1 betas, and 64,005, 60,926 and 54,720 for the V4 betas. Stretched to 49 steps, they took 176,578 (V1) and 218,642 (V4), against a limit of 400,000. The rows for each of the 20 fixtures were not supplied.
+- **Repair 3 (check passed on `77add65`):** the fixture test now counts every overstretched frame, and measures every planted limb except one that the plan itself puts past its reach. If a deadpoint is caught past the reach, the other limbs are now kept on their holds. In the studio, stepping and choosing a move show its settled end, and reduced motion never shows a pose in between.
+- **To finish:** watch both samples play, and compare with real climbers ([list](../docs/MOVEMENT_EVIDENCE.md#needs-real-climbers)). If a limit fails in a later run, report the value and do not loosen it.
 
 ## C-006: Planner in a Web Worker
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
@@ -134,7 +153,20 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Acceptance:** full flow at 390x844 with no overlap or horizontal scroll. Touch targets at least 44 px. Avatar and controls visible together.
 - **Tests:** two-pointer gesture tests; screenshots at 390 px and 1440 px.
 - **Progress (2026-12-26):** the phone steps, overflow menu, pinch zoom and pan, cancelled edits, larger touch areas, on-screen outline and delete buttons, and safe areas are written, with component tests. Playback controls sit directly under the photo, not over it. An unsigned iPhone host is in `ios/`; see [IOS.md](../docs/IOS.md). QA reported that `npm run check` passed on the fourth repair (`23c8e4a`). No simulator build, screenshot or phone test is recorded.
-- **To finish:** take the screenshots, confirm no overlap or horizontal scroll at 390x844, and record the simulator build.
+- **Repair 3 (2026-12-31, check and unsigned simulator build passed on `77add65`: 1068 tests in 52 files; the app was not started):** importing a post never replaces a stored one, and is refused if its author ID would be too long to read back. A saved beta with damaged steps, contacts or texts is left out, and the climb stays. Tests are in `src/social/Crux.test.tsx`, `src/social/posts.test.ts` and `src/model/session.test.ts`.
+- **Result (2026-12-31), mission part 5, check and unsigned simulator build passed on `7841193`:** every flow was walked in the code. Fixed, each with a regression test:
+
+  | Defect | Test |
+  |---|---|
+  | A route file that could not be read, such as one still in iCloud, gave no message | `src/App.test.tsx`, "says so when a route file cannot be read" |
+  | A damaged saved beta stopped the app at every launch, and stopped the climb from being posted | `src/App.studio.test.tsx`, "does not stop the app from opening"; `src/social/posts.test.ts`, "posts the climb without its beta" |
+  | An imported post could never be deleted | `src/social/Crux.test.tsx`, "lets anyone on this device delete an imported post" |
+  | A long hold label could cover the "Check … unsure" button at 390 px | `src/App.studio.test.tsx`, "keeps a long hold label clear" (checks the CSS only) |
+  | In the hold list, Enter on a start or finish button also opened the hold, and Space did not open one | `src/App.test.tsx`, "opens a hold from the list with the keyboard" |
+
+  Studio playback had two more, listed under C-005. `src/App.flow.test.tsx` now also corrects a nested hold, posts the second beta, restarts, and steps through the replay. The layout at 390x844 was checked by reading the CSS only.
+- **Removed in part 5:** the `initialSection` option of `LibraryModal` and `parseClimbSession`, because nothing in the app used them. `src/model/sessionHelpers.ts` has no caller either and can be deleted.
+- **To finish:** take the screenshots, confirm no overlap or horizontal scroll at 390x844, and run the app in a simulator and on an iPhone.
 - **Fourteenth repair (no recorded run):** every undo state, draft and saved climb now carries its own climb ID, session, edit time and, if its photo is missing, which photo that is. This replaces a record of one missing photo per climb, which let undo pair a replacement photo with the original holds. A climb left before the library has its latest version is kept in localStorage until it does, and the next launch saves it. A draft reopens with its own climber, and changing the climber counts as an edit without being an undo step. Tests are in `src/App.photo.test.tsx`, `src/App.session.test.tsx`, `src/lib/library.test.ts` and `src/model/serialize.test.ts`. One library test now sets the photo signature on the route, because the function it used is gone; its assertions are kept.
 - **Thirteenth repair (no recorded run):** the separate climb that keeps edits to an outdated draft now records which draft revision it was written from. A relaunch skips writing it only if it has the draft's latest revision; before, any climb with that ID was taken as complete, so later edits could be lost. The test is in `src/App.session.test.tsx`.
 - **Twelfth repair (no recorded run):** undo and redo that switch climbs now also switch the climber and avatar color, and save the climb being left. Each climb keeps the latest session it was left with. Removing the last hold of a saved climb that never had a photo is now saved; a new, unedited blank climb is still not added to the library. Tests are in `src/App.session.test.tsx` and `src/state/useRouteEditor.test.ts`.
@@ -169,7 +201,9 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Fifth repair (check passed on the sixth, as reported by QA):** removing a hold or changing the wall angle, scale or floor now drops a pending detection or route choice. Adding or correcting a hold does not, because merging keeps those. Tests are in `src/App.detection.test.tsx` and `src/state/useRouteEditor.test.ts`.
 - **Fourth repair (check passed, as reported by QA):** a detection or route choice made before the climb was replaced by an edited copy, or before an undo or redo, is now dropped even when the ID and photo match. A new test checks that scoring one requested color does not count other colors as misses.
 - **Found in review, changed in earlier repairs:** switching to another climb or photo and back no longer revives old route choices or accepts a detection started before the switch. The panel no longer imports from `src/detect/` directly.
-- **To finish:** stepping through uncertain holds with type, delete and merge actions, and timing the correction of a typical photo. Copy the full comparison tables here too. C-007 and G-003 are still open.
+- **Repair 3 (2026-12-31, check passed on `77add65`, with 15 detection measurement tests and no regressions):** a press in the details of the open hold, such as Delete, now only closes the chooser while it highlights another hold. The test is in `src/App.studio.test.tsx`.
+- **Result (2026-12-31), check passed on `7841193`, with 15 detection measurement tests and no regression reported:** a tap that can mean several overlapping holds now asks which one, and changes nothing until one is chosen. "Check … unsure" steps through uncertain holds with type, merge and delete, one tap apart. The canvas can be used from the keyboard. Tests are in `src/App.studio.test.tsx` and `src/App.flow.test.tsx`. No correction has been timed.
+- **To finish:** time the correction of a typical photo on a phone (goal: under 60 s). Copy the full comparison tables here too. C-007 and G-003 are still open.
 
 ## C-009: PWA and static deploy
 - **Priority / complexity:** P1 / S. **Depends on:** C-007. **Needs from user:** hosting account and domain choice.
@@ -186,6 +220,20 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 - **Steps:** use weight or remove it; remove age unless a defensible use exists. Add cumulative fatigue per hand, with recovery on good holds. Document sources and mark estimates.
 - **Acceptance:** each remaining input changes a result in the expected direction.
 - **Tests:** extend the C-004 table; a long route gets harder with fatigue.
+- **Result (2026-12-31), check passed on `7841193`:** weight and age are no longer asked for or read, and older profiles that have them still load. Each hand tires on hard moves and recovers on easy ones. The planner also prices weak support before a release, narrow holds, off-direction pulls and weak footholds. Constants and their basis are in [MOVEMENT_EVIDENCE.md](../docs/MOVEMENT_EVIDENCE.md); all are estimates. Tests are in `src/planner/movement.test.ts`. Plans made earlier show as outdated.
+- **Measured on `77add65` (2026-12-31), as supplied by the project owner:** the full check passed, with 42 planner tests. "Before" is the current code with the movement model off.
+
+  | Measure | Before | After |
+  |---|---|---|
+  | Fixtures solved | 20 of 20 | 20 of 20 |
+  | Reach violations | 0 | 0 |
+  | Positions expanded, total | 8520 | 8662 |
+  | Planning time, total | 14499 ms | 15838 ms |
+  | V1 sample, lowest support at release | -0.48 | 0.27 |
+  | V4 sample, lowest support at release | -0.36 | -0.78 (worse) |
+  | V4 sample, cost (scales differ, do not compare) | 54.4 | 70.4 |
+
+  Support below 0 is past the model's limit. Why it got worse on V4 is not traced. The rows for the other fixtures, the V1 cost, effort and the sequences were not supplied; `npm run measure:planner` prints them. Planning time on a phone is not measured.
 
 ## C-011: Hooks, inside flags, planner stages
 - **Priority / complexity:** P2 / L. **Depends on:** C-010.

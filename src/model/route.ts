@@ -4,6 +4,7 @@ import {
   type DismissedSpot,
   type FootRule,
   type Hold,
+  type HoldType,
   type Route,
   type RouteImage,
   type Wall,
@@ -192,6 +193,108 @@ function endpointsWithout(route: Route, id: string): Pick<Route, 'startHoldIds' 
     ...(route.startHoldIds.includes(id) && { startEdited: true }),
     ...(route.finishHoldIds.includes(id) && { finishEdited: true }),
   }
+}
+
+/** Change a hold's type. A foot chip is for feet only, and a hold that turns out not to be one can be held again. */
+export function setHoldType(route: Route, id: string, type: HoldType): Route {
+  const hold = getHold(route, id)
+  if (!hold || hold.type === type) return route
+  const usage = type === 'foot-chip' ? { allowHand: false, allowFoot: true } : hold.type === 'foot-chip' ? { allowHand: true } : {}
+  return updateHold(route, id, { type, ...usage })
+}
+
+/** The user checked a detected hold and says it is a `type`, so it is no longer a guess and detection keeps it. */
+export function confirmHold(route: Route, id: string, type: HoldType): Route {
+  if (!getHold(route, id)) return route
+  const typed = setHoldType(route, id, type)
+  return { ...typed, holds: typed.holds.map((h) => (h.id === id ? asCorrected({ ...h, confidence: 1 }) : h)) }
+}
+
+const MAX_OUTLINE_POINTS = 48
+const CIRCLE_POINTS = 16
+
+type OutlinePoint = NonNullable<Hold['outline']>[number]
+
+/** The hold's outline, or points around its circle. */
+function rim(image: RouteImage, hold: Hold): OutlinePoint[] {
+  if (hold.outline) return hold.outline
+  return Array.from({ length: CIRCLE_POINTS }, (_, i) => {
+    const a = (2 * Math.PI * i) / CIRCLE_POINTS
+    return { u: hold.u + hold.radius * Math.cos(a), v: hold.v + (hold.radius * Math.sin(a) * image.width) / image.height }
+  })
+}
+
+/** The smallest convex outline around the points. */
+function hull(points: OutlinePoint[]): OutlinePoint[] {
+  const sorted = [...points].sort((a, b) => a.u - b.u || a.v - b.v)
+  const half = (list: OutlinePoint[]) => {
+    const out: OutlinePoint[] = []
+    for (const p of list) {
+      while (out.length >= 2) {
+        const [a, b] = out.slice(-2)
+        if ((b.u - a.u) * (p.v - a.v) - (b.v - a.v) * (p.u - a.u) > 0) break
+        out.pop()
+      }
+      out.push(p)
+    }
+    return out.slice(0, -1)
+  }
+  const all = [...half(sorted), ...half(sorted.reverse())]
+  const every = Math.ceil(all.length / MAX_OUTLINE_POINTS)
+  return all.filter((_, i) => i % every === 0)
+}
+
+/** The place and shape that cover both holds. */
+function shapeAround(image: RouteImage, a: Hold, b: Hold): Pick<Hold, 'u' | 'v' | 'radius' | 'outline'> {
+  const [large, small] = b.radius > a.radius ? [b, a] : [a, b]
+  // Radius is a fraction of the image width, so measure v in widths too.
+  const aspect = image.height / image.width
+  const between = Math.hypot(small.u - large.u, (small.v - large.v) * aspect)
+  if (between + small.radius <= large.radius) return { u: large.u, v: large.v, radius: large.radius, outline: large.outline }
+  const radius = (between + large.radius + small.radius) / 2
+  const along = (radius - large.radius) / between
+  return {
+    u: large.u + (small.u - large.u) * along,
+    v: large.v + (small.v - large.v) * along,
+    radius,
+    outline: large.outline || small.outline ? hull([...rim(image, large), ...rim(image, small)]) : null,
+  }
+}
+
+/**
+ * Join two annotations of one physical hold. The result keeps the ID and label
+ * of `id`, covers both, and is in the route, the start or the finish if either
+ * was. What it is comes from the one the user made, or else the larger one.
+ * Detection does not bring back the two parts.
+ */
+export function mergeHolds(route: Route, id: string, otherId: string): Route {
+  const kept = getHold(route, id)
+  const other = getHold(route, otherId)
+  if (!kept || !other || id === otherId) return route
+  const byUser = (h: Hold) => h.source !== 'model'
+  const larger = other.radius > kept.radius ? other : kept
+  const main = byUser(kept) === byUser(other) ? larger : byUser(kept) ? kept : other
+  const found = [kept, other].filter((h) => h.source === 'model' || h.detected)
+  const merged = asCorrected({
+    ...main,
+    id,
+    label: kept.label || other.label,
+    note: kept.note || other.note,
+    inRoute: kept.inRoute || other.inRoute,
+    allowHand: kept.allowHand || other.allowHand,
+    allowFoot: kept.allowFoot || other.allowFoot,
+    patches: null,
+    ...(found.length > 0 && { detected: true }),
+  })
+  const joined: Route = {
+    ...route,
+    holds: route.holds.filter((h) => h.id !== otherId).map((h) => (h.id === id ? merged : h)),
+    startHoldIds: [...new Set(route.startHoldIds.map((x) => (x === otherId ? id : x)))],
+    finishHoldIds: [...new Set(route.finishHoldIds.map((x) => (x === otherId ? id : x)))],
+    ...(found.length > 0 && { dismissed: [...(route.dismissed ?? []), ...found.map(({ u, v, radius }) => ({ u, v, radius }))] }),
+  }
+  // Keeps the shape within the limits of the route format.
+  return updateHold(joined, id, shapeAround(route.image, kept, other))
 }
 
 export function moveHold(route: Route, id: string, to: { u: number; v: number }): Route {

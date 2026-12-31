@@ -2,14 +2,16 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from './App'
-import { loadClimber } from './climber/profile'
+import { DEFAULT_CLIMBER, loadClimber } from './climber/profile'
 import type { DetectedHold, DetectionResult } from './contracts/detection'
 import { loadImageData, runDetector } from './integration/runDetector'
 import { readImageFile } from './lib/imageFile'
 import { listClimbs, loadClimb } from './lib/library'
-import { createEmptyRoute, setWall } from './model/route'
+import { createEmptyRoute, createHold, setWall } from './model/route'
 import type { Route, RouteImage } from './model/schema'
+import { planBeta } from './planner/search'
 import { sampleRoutes } from './samples/sampleRoutes'
+import { planOf, shortClimb, withPlan } from './test/climb'
 import { stubMediaQueries } from './test/media'
 
 vi.mock('./integration/runDetector', () => ({ loadImageData: vi.fn(), runDetector: vi.fn() }))
@@ -93,7 +95,10 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (file) => photo(file.name))
 })
-afterEach(() => stubMediaQueries(null))
+afterEach(() => {
+  stubMediaQueries(null)
+  vi.unstubAllGlobals()
+})
 
 describe('steps', () => {
   const CONTROLS: Record<(typeof STEPS)[number], RegExp[]> = {
@@ -263,6 +268,178 @@ describe('fixing holds', () => {
     click('Undo')
     expect(inRoute()).toEqual([true, true, false, false])
     expect(runDetector).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('overlapping holds', () => {
+  /** A small hold in the middle of a volume. */
+  const stacked = (): Route => ({
+    ...createEmptyRoute({ id: 'stacked', image: photo('stacked') }),
+    holds: [
+      createHold({ id: 'small', label: '1', u: 0.5, v: 0.5, radius: 0.02 }),
+      createHold({ id: 'volume', label: '2', u: 0.5, v: 0.5, radius: 0.15, type: 'volume' }),
+    ],
+  })
+  const chooser = () => screen.queryByRole('menu', { name: 'Which hold?' })
+  const undo = () => screen.getByRole('button', { name: 'Undo' })
+
+  it.each([
+    ['1', [false, true]],
+    ['2', [true, false]],
+  ])('changes only hold %s once it is chosen, as one undo step', async (label, after) => {
+    render(<App initialRoute={stacked} />)
+    await tapHold(1)
+    expect(chooser()).toBeVisible()
+    expect(inRoute()).toEqual([true, true])
+    expect(undo()).toBeDisabled()
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^Hold ${label},`) }))
+    expect(inRoute()).toEqual(after)
+    fireEvent.click(undo())
+    expect(inRoute()).toEqual([true, true])
+    expect(undo()).toBeDisabled()
+  })
+
+  it('never edits the open hold from the keyboard while another one is highlighted', async () => {
+    render(<App initialRoute={stacked} />)
+    fireEvent.keyDown(canvas(), { key: 'PageUp' })
+    fireEvent.keyDown(canvas(), { key: 'Enter', shiftKey: true })
+    expect(screen.getByRole('dialog', { name: 'Hold 2' })).toBeVisible()
+    await tapHold(1)
+    expect(screen.getByTestId('highlight-small')).toHaveAttribute('data-focused', 'true')
+    for (const key of ['Delete', 'r', 's', 'ArrowUp']) fireEvent.keyDown(window, { key })
+    expect(holdCount()).toBe(2)
+    expect(undo()).toBeDisabled()
+  })
+
+  it.each<[string, (el: Element) => void]>([
+    [
+      'pressed',
+      (el) => {
+        for (const type of ['pointerDown', 'mouseDown', 'pointerUp', 'mouseUp', 'click'] as const) fireEvent[type](el)
+      },
+    ],
+    ['clicked by a screen reader', (el) => void fireEvent.click(el)],
+  ])('deletes nothing when Delete of the open hold is %s while another one is highlighted', async (_name, use) => {
+    render(<App initialRoute={stacked} />)
+    fireEvent.keyDown(canvas(), { key: 'PageUp' })
+    fireEvent.keyDown(canvas(), { key: 'Enter', shiftKey: true })
+    await tapHold(1)
+    expect(screen.getByTestId('highlight-small')).toHaveAttribute('data-focused', 'true')
+    const remove = within(screen.getByRole('dialog', { name: 'Hold 2' })).getByRole('button', { name: 'Delete' })
+    use(remove)
+    expect(chooser()).not.toBeInTheDocument()
+    expect(holdCount()).toBe(2)
+    expect(undo()).toBeDisabled()
+
+    // The question is gone, so the same button now means the open hold.
+    use(remove)
+    expect(holdCount()).toBe(1)
+    expect(markers()[0]).toHaveAttribute('data-testid', 'hold-small')
+  })
+
+  it('drops the question when the step or the route changes', async () => {
+    render(<App initialRoute={stacked} />)
+    await tapHold(1)
+    goTo('Size')
+    expect(chooser()).not.toBeInTheDocument()
+    goTo('Holds')
+    expect(chooser()).not.toBeInTheDocument()
+
+    await tapHold(1)
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Hold 1,/ }))
+    await tapHold(1)
+    expect(chooser()).toBeInTheDocument()
+    fireEvent.click(undo())
+    expect(chooser()).not.toBeInTheDocument()
+    expect(inRoute()).toEqual([true, true])
+  })
+})
+
+describe('checking uncertain holds', () => {
+  it('keeps a long hold label clear of the button on the left', async () => {
+    const route = (): Route => ({
+      ...createEmptyRoute({ id: 'long-label', image: photo('long-label') }),
+      holds: [createHold({ id: 'long', label: 'W'.repeat(40), u: 0.5, v: 0.5 })],
+    })
+    render(<App initialRoute={route} />)
+    await tapHold(0)
+    expect(within(screen.getByRole('button', { name: /^Details for hold/ })).getByText(/· Details$/)).toHaveClass('truncate')
+    // jsdom has no layout, so check that the rule leaves the left half free.
+    const fs = await vi.importActual<{ readFileSync: (path: string, encoding: 'utf8') => string }>('node:fs')
+    expect(/\.studio-details \{([^}]*)\}/.exec(fs.readFileSync('src/components/studio.css', 'utf8'))![1]).toContain('max-width: calc(50% - 18px)')
+  })
+
+  const highlighted = () => [...canvas().querySelectorAll<SVGGElement>('[data-testid^="highlight-"]')].map((el) => el.dataset.testid!.slice('highlight-'.length))
+  const idOf = (index: number) => markers()[index].dataset.testid!.slice('hold-'.length)
+
+  it('highlights each on the photo, one tap apart, and deletes the one on show', async () => {
+    await scanPhoto('check-holds')
+    const [first, second] = [idOf(0), idOf(1)]
+    click('Check 2 uncertain holds')
+    expect(highlighted()).toEqual([first])
+    // Clear of the sheet, which covers up to 280 px of the 600 px canvas.
+    expect(Number(markers()[0].querySelector('circle')!.getAttribute('cy'))).toBeLessThan(600 - 280)
+    click('Next')
+    expect(highlighted()).toEqual([second])
+    click('Delete')
+    expect(holdCount()).toBe(3)
+    expect(highlighted()).toEqual([first])
+    click('Undo')
+    expect(holdCount()).toBe(4)
+    expect(highlighted()).toEqual([second])
+    goTo('Size')
+    expect(highlighted()).toEqual([])
+  })
+})
+
+describe('a saved beta', () => {
+  const position = () => Number(screen.getByRole<HTMLInputElement>('slider', { name: 'Playback position' }).value)
+
+  it('stands still while another tab is open, and goes on from there', () => {
+    let frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run))
+    vi.stubGlobal('cancelAnimationFrame', () => (frames = []))
+    const runFrames = (now: number) =>
+      act(() => {
+        const due = frames
+        frames = []
+        for (const run of due) run(now)
+      })
+    const route = withPlan(shortClimb(), planBeta(shortClimb(), DEFAULT_CLIMBER))
+    const load = () => route
+    const { rerender } = render(<App initialRoute={load} active />)
+    goTo('Beta')
+    click('Play')
+    runFrames(0)
+    runFrames(250)
+    const before = position()
+    expect(before).toBeGreaterThan(0)
+
+    rerender(<App initialRoute={load} active={false} />)
+    runFrames(500)
+    runFrames(750)
+    expect(position()).toBe(before)
+
+    rerender(<App initialRoute={load} active />)
+    runFrames(60_000)
+    expect(position()).toBe(before)
+    runFrames(60_250)
+    expect(position()).toBeGreaterThan(before)
+  })
+
+  it.each([
+    ['no list of betas', { ok: true, warnings: [] }],
+    ['a step without contacts', { ok: true, warnings: [], stats: { expanded: 0, ms: 0 }, betas: [{ id: 'b', label: 'B', caveats: [], steps: [{ index: 0 }] }] }],
+  ])('does not stop the app from opening when it has %s', (_name, plan) => {
+    const route = withPlan(shortClimb(), planOf())
+    render(<App initialRoute={() => ({ ...route, session: { ...route.session!, plan } })} onPost={() => {}} />)
+    goTo('Beta')
+    expect(screen.queryByRole('group', { name: 'Beta player' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Find beta' })).toBeEnabled()
+    goTo('Post')
+    expect(screen.getByRole('button', { name: 'Post this climb' })).toBeEnabled()
+    goTo('Holds')
+    expect(markers()).toHaveLength(5)
   })
 })
 

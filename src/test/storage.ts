@@ -17,6 +17,21 @@ export function beforeEachWrite(fn: (count: number) => void) {
   })
 }
 
+/** Every post exactly as it is stored, including those that the feed cannot read. */
+export const storedPosts = () =>
+  new Promise<unknown[]>((resolve, reject) => {
+    const request = indexedDB.open('crux-community')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const all = request.result.transaction('posts').objectStore('posts').getAll()
+      all.onerror = () => reject(all.error)
+      all.onsuccess = () => {
+        request.result.close()
+        resolve(all.result)
+      }
+    }
+  })
+
 /** Make the next IndexedDB write fail. Reads and later writes work. Undo with `vi.restoreAllMocks()`. */
 export function failNextWrite(message: string) {
   beforeEachWrite((count) => {

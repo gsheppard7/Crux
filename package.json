@@ -11,9 +11,10 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "measure": "npm run measure:harness && npm run measure:motion && npm run measure:detection",
+    "measure": "npm run measure:harness && npm run measure:planner && npm run measure:motion && npm run measure:detection",
+    "measure:planner": "vitest run --disable-console-intercept --silent=false src/planner/movement.test.ts",
     "measure:harness": "vitest run --disable-console-intercept --silent=false tools/cv/evalRunner.test.ts",
-    "measure:motion": "vitest run --disable-console-intercept --silent=false src/avatar/skeleton.test.ts",
+    "measure:motion": "vitest run --disable-console-intercept --silent=false src/avatar/skeleton.test.ts src/avatar/motion.test.ts",
     "measure:detection": "vitest run --disable-console-intercept --silent=false src/integration/detection.test.ts",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run measure"
   },

@@ -1,4 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import type { Hold, Route } from '../model/schema'
 import {
   clamp,
@@ -23,10 +34,12 @@ import {
 import {
   addHold,
   createHold,
+  getHold,
   holdRole,
   MAX_HOLD_RADIUS,
   MIN_HOLD_RADIUS,
   moveHold,
+  removeHold,
   setWall,
   updateHold,
   type HoldRole,
@@ -35,8 +48,20 @@ import type { BodyDims } from '../climber/profile'
 import type { CommitOptions } from '../state/useRouteEditor'
 import { ClimberFigure } from '../studio/ClimberFigure'
 import { isOnFigure, moveFigure, resizeFigure, type Figure } from '../studio/climberScale'
-import { GLASS, MARKER_CASING, ROLE_COLORS } from '../ui/theme'
+import { GLASS, HOLD_TYPE_LABELS, MARKER_CASING, ROLE_COLORS, ROLE_LABELS } from '../ui/theme'
 import { TOUCH_QUERY, useMediaQuery } from '../ui/useMediaQuery'
+import { HoldChooser } from './HoldChooser'
+import {
+  holdName,
+  holdToward,
+  MIN_DRAWN_RADIUS_PX,
+  orderHolds,
+  overlapGroup,
+  placeOnPhoto,
+  tapCandidates,
+  viewShowing,
+  type Direction,
+} from './holdHits'
 
 /** `tap` puts holds in and out of the route and adds missing ones. */
 export type Tool = 'tap' | 'outline'
@@ -81,15 +106,22 @@ interface Props {
   /** Eyedropper: click samples image color instead of selecting holds. */
   pickMode?: boolean
   onPickColor?: (rgb: { r: number; g: number; b: number }, n: { u: number; v: number }) => void
+  /** Holds to point out on the photo. The first is moved into view when it changes. */
+  highlight?: readonly string[]
+  /** Height of the sheet that covers the lower part of the photo while holds are pointed out, in px. */
+  coveredBottom?: number
 }
 
+/** What happens to the hold that a tap or a long press means. */
+type HoldAction = 'tap' | 'details'
+
 type Gesture =
-  /** Acts when the finger lifts, so a second finger or a drag can still turn it into a pinch or pan. */
-  | { kind: 'press'; pointerId: number; start: Point; action: 'tap' | 'outline' | 'pick'; holdId: string | null }
-  /** Only the selected hold moves. Without a drag this is a tap on it. */
-  | { kind: 'move'; id: string; pointerId: number; start: Point; grab: Point; moved: boolean; session: string }
-  /** `grab` is how far from the hold's edge the handle was grabbed, in px. */
-  | { kind: 'resize'; id: string; pointerId: number; grab: number; session: string }
+  /** Acts when the finger lifts, so a second finger or a drag can still turn it into a pinch or pan. `holds` are those it can mean. */
+  | { kind: 'press'; pointerId: number; start: Point; action: 'tap' | 'outline' | 'pick'; holds: string[] }
+  /** Only the selected hold moves. Without a drag this is a tap on one of `holds`. */
+  | { kind: 'move'; id: string; holds: string[]; pointerId: number; start: Point; grab: Point; moved: boolean; session: string }
+  /** `grab` is how far from the hold's edge the handle was grabbed, in px. Without a drag this is a tap on a hold under the handle. */
+  | { kind: 'resize'; id: string; pointerId: number; start: Point; grab: number; moved: boolean; session: string }
   | { kind: 'pan'; pointerId: number; start: Point; startView: ViewState; moved: boolean }
   /** Without a drag this is a tap on the photo. */
   | { kind: 'floor'; pointerId: number; start: Point; moved: boolean; session: string }
@@ -98,6 +130,22 @@ type Gesture =
   | { kind: 'pinch'; ids: [number, number]; startView: ViewState; startMid: Point; startDist: number }
 
 type HoldHandler = (e: ReactPointerEvent, hold: Hold) => void
+
+/** A tap that can mean several holds, waiting for the user to choose. */
+interface Choice {
+  at: Point
+  ids: string[]
+  focusedId: string
+  action: HoldAction
+  /** What it was opened on. It closes when any of this changes. */
+  route: Route
+  view: ViewState
+  size: Size
+  selectedId: string | null
+}
+
+const DIRECTIONS: Partial<Record<string, Direction>> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }
+const HIGHLIGHT = '#c6ff4f'
 
 export const LONG_PRESS_MS = 500
 const DRAG_THRESHOLD_PX = 3
@@ -112,24 +160,9 @@ let sessionCounter = 0
 const isTouch = (e: ReactPointerEvent) => e.pointerType === 'touch'
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
-
-/**
- * The hold a finger at `p` most likely means. Enlarged touch areas overlap, so
- * a hold drawn under the finger wins (the smallest, for holds on volumes),
- * then the one with the nearest edge.
- */
-function nearestHold(holds: Hold[], t: ViewTransform, image: Size, p: Point): Hold | undefined {
-  let best: { hold: Hold; inside: boolean; score: number } | undefined
-  for (const hold of holds) {
-    const r = Math.max(3, radiusToScreen(t, image, hold.radius))
-    const d = distance(p, normalizedToScreen(t, image, hold))
-    if (d > Math.max(r, TOUCH_RADIUS_PX)) continue
-    const inside = d <= r
-    const score = inside ? r : d - r
-    if (!best || (inside && !best.inside) || (inside === best.inside && score < best.score)) best = { hold, inside, score }
-  }
-  return best?.hold
-}
+/** By value, because a view or size that did not change can still be a new object. */
+const sameView = (a: ViewState, b: ViewState) => a.zoom === b.zoom && a.center.x === b.center.x && a.center.y === b.center.y
+const sameSize = (a: Size, b: Size) => a.width === b.width && a.height === b.height
 
 function useElementSize<T extends HTMLElement>() {
   const ref = useRef<T>(null)
@@ -173,6 +206,8 @@ export function EditorCanvas({
   overlay,
   pickMode: pickRequested,
   onPickColor,
+  highlight,
+  coveredBottom = 0,
 }: Props) {
   const tool = readOnly ? 'tap' : chosenTool
   const pickMode = !!pickRequested && !readOnly
@@ -194,11 +229,38 @@ export function EditorCanvas({
   const showReadout = !readOnly && !compact
   const visibleHolds = showOffRoute ? route.holds : route.holds.filter((h) => h.inRoute || h.id === selectedId)
 
-  // Latest values for the native wheel listener and the long press timer.
-  const latest = useRef({ view, size, image, onViewChange, readOnly, onSelect })
+  /** Taps and keys can change holds now. */
+  const canTap = active && !readOnly && tool === 'tap' && !pickMode
+  const [openChoice, setChoice] = useState<Choice | null>(null)
+  const choiceFits =
+    openChoice !== null &&
+    canTap &&
+    openChoice.route === route &&
+    openChoice.selectedId === selectedId &&
+    sameView(openChoice.view, view) &&
+    sameSize(openChoice.size, size)
+  // Dropped, not only hidden, so that undo or zooming back cannot bring it back.
+  if (openChoice && !choiceFits) setChoice(null)
+  const choice = choiceFits ? openChoice : null
+  /** The hold that the keyboard is on, and the overlapping holds it was reached with. */
+  const [aim, setAim] = useState<{ id: string; group: string[] } | null>(null)
+  // Never beside an open hold, so there is only one hold that a key can change.
+  const aimed = canTap && !choice && selectedId === null && aim ? visibleHolds.find((h) => h.id === aim.id) : undefined
+  const helpId = useId()
+
+  // Latest values for the native wheel listener, the long press timer and the tap at the end of a gesture.
+  const latest = useRef({ view, size, image, onViewChange, readOnly, onSelect, onTapHold, route, selectedId, coveredBottom })
   useEffect(() => {
-    latest.current = { view, size, image, onViewChange, readOnly, onSelect }
+    latest.current = { view, size, image, onViewChange, readOnly, onSelect, onTapHold, route, selectedId, coveredBottom }
   })
+
+  const shownId = highlight?.[0]
+  useEffect(() => {
+    const { route, view, size, image, onViewChange, coveredBottom } = latest.current
+    const hold = getHold(route, shownId)
+    const next = hold && viewShowing(hold, view, size, image, coveredBottom)
+    if (next) onViewChange(next)
+  }, [shownId])
 
   useEffect(() => {
     const el = containerRef.current
@@ -333,13 +395,42 @@ export function EditorCanvas({
     if (g && 'session' in g) cancelEdit(g.session)
   }
 
-  /** Runs before any hold or handle sees the touch, so a second finger never starts an edit. */
+  /** What a tap or long press does to the one hold it can mean. If it can mean several, ask, and change nothing yet. */
+  const act = (ids: string[], at: Point, action: HoldAction) => {
+    const { route, view, size, selectedId, onSelect, onTapHold } = latest.current
+    const known = ids.filter((id) => getHold(route, id))
+    if (known.length > 1) setChoice({ at, ids: known, focusedId: known[0], action, route, view, size, selectedId })
+    else if (known.length === 1 && action === 'details') onSelect(known[0])
+    else if (known.length === 1) onTapHold(known[0])
+  }
+
+  const closeChoice = () => {
+    setChoice(null)
+    // If the focused button is about to go away, the canvas takes the keyboard back.
+    if (document.activeElement?.closest('.hold-chooser')) svgRef.current?.focus({ preventScroll: true })
+  }
+
+  /** Smallest drawn target around a hold's center. While outlining, targets are tight so a new hold can go next to an old one. */
+  const minHitRadius = coarse && tool === 'tap' ? TOUCH_RADIUS_PX : 10
+  const candidatesAt = (e: ReactPointerEvent, p: Point) =>
+    tapCandidates(visibleHolds, t, image, p, isTouch(e) ? TOUCH_RADIUS_PX : minHitRadius).map((h) => h.id)
+
+  /** Runs before any hold or handle sees the press, so a second finger, or a press that closes the chooser, never starts an edit. */
   const onPointerDownCapture = (e: ReactPointerEvent) => {
-    if (!isTouch(e)) return
-    // A primary touch is the first finger down. Forget any finger whose release was missed.
-    if (e.isPrimary) touches.current.clear()
-    touches.current.set(e.pointerId, localPoint(e))
-    if (touches.current.size < 2) return
+    setAim(null)
+    if (choice) setChoice(null)
+    if (isTouch(e)) {
+      // A primary touch is the first finger down. Forget any finger whose release was missed.
+      if (e.isPrimary) touches.current.clear()
+      touches.current.set(e.pointerId, localPoint(e))
+    }
+    if (!isTouch(e) || touches.current.size < 2) {
+      if (!choice) return
+      e.stopPropagation()
+      gesture.current = { kind: 'pan', pointerId: e.pointerId, start: localPoint(e), startView: view, moved: false }
+      capture(e)
+      return
+    }
     e.stopPropagation()
     const g = gesture.current
     if (g?.kind === 'pinch' || g?.kind === 'figure-pinch') return
@@ -359,18 +450,22 @@ export function EditorCanvas({
     }
   }
 
-  const startPress = (e: ReactPointerEvent, action: 'tap' | 'outline' | 'pick', holdId: string | null = null) => {
-    const press: Gesture = { kind: 'press', pointerId: e.pointerId, start: localPoint(e), action, holdId }
+  /** Open the details if the finger stays where it is. */
+  const waitForLongPress = (held: Extract<Gesture, { kind: 'press' | 'move' }>) => {
+    longPress.current = window.setTimeout(() => {
+      // A second finger, a release or panning has replaced this gesture by now. Dragging the open hold has not.
+      if (gesture.current !== held || (held.kind === 'move' && held.moved)) return
+      gesture.current = null
+      if (!latest.current.readOnly) act(held.holds, held.start, 'details')
+    }, LONG_PRESS_MS)
+  }
+
+  const startPress = (e: ReactPointerEvent, action: 'tap' | 'outline' | 'pick', holds: string[] = []) => {
+    const press = { kind: 'press' as const, pointerId: e.pointerId, start: localPoint(e), action, holds }
     gesture.current = press
     capture(e)
     window.clearTimeout(longPress.current)
-    if (!holdId) return
-    longPress.current = window.setTimeout(() => {
-      // Any drag, second finger or release has replaced this gesture by now.
-      if (gesture.current !== press) return
-      gesture.current = null
-      if (!latest.current.readOnly) latest.current.onSelect(holdId)
-    }, LONG_PRESS_MS)
+    if (holds.length > 0) waitForLongPress(press)
   }
 
   const startFigureGesture = (e: ReactPointerEvent, kind: 'figure-move' | 'figure-resize') => {
@@ -390,7 +485,6 @@ export function EditorCanvas({
   const onHoldPointerDown = (e: ReactPointerEvent, pressed: Hold) => {
     if (e.button !== 0 || spaceDown || readOnly) return
     if (isTouch(e) && (tool === 'outline' || pickMode)) return // The background handles taps.
-    const hold = (isTouch(e) && nearestHold(visibleHolds, t, image, localPoint(e))) || pressed
     if (tool === 'outline') {
       e.stopPropagation()
       addOutlinePoint(localPoint(e))
@@ -402,30 +496,39 @@ export function EditorCanvas({
       return
     }
     e.stopPropagation()
-    if (hold.id !== selectedId) {
-      startPress(e, 'tap', hold.id)
+    const p = localPoint(e)
+    // The marker that got the press is only the one painted on top. Its rings reach past the hold, where nothing else is found.
+    const found = candidatesAt(e, p)
+    const holds = found.length > 0 ? found : [pressed.id]
+    const selected = holds.includes(selectedId ?? '') ? getHold(route, selectedId) : undefined
+    if (!selected) {
+      startPress(e, 'tap', holds)
       return
     }
-    const p = localPoint(e)
     const imgPt = screenToImage(t, p)
-    const center = normalizedToImage(image, hold)
-    gesture.current = {
-      kind: 'move',
-      id: hold.id,
+    const center = normalizedToImage(image, selected)
+    const move = {
+      kind: 'move' as const,
+      id: selected.id,
+      holds,
       pointerId: e.pointerId,
       start: p,
       grab: { x: imgPt.x - center.x, y: imgPt.y - center.y },
       moved: false,
-      session: `move:${hold.id}:${++sessionCounter}`,
+      session: `move:${selected.id}:${++sessionCounter}`,
     }
+    gesture.current = move
     capture(e)
+    window.clearTimeout(longPress.current)
+    if (holds.length > 1) waitForLongPress(move)
   }
 
   const onHandlePointerDown = (e: ReactPointerEvent, hold: Hold) => {
     if (e.button !== 0) return
     e.stopPropagation()
-    const grab = distance(localPoint(e), normalizedToScreen(t, image, hold)) - radiusToScreen(t, image, hold.radius)
-    gesture.current = { kind: 'resize', id: hold.id, pointerId: e.pointerId, grab, session: `resize:${hold.id}:${++sessionCounter}` }
+    const start = localPoint(e)
+    const grab = distance(start, normalizedToScreen(t, image, hold)) - radiusToScreen(t, image, hold.radius)
+    gesture.current = { kind: 'resize', id: hold.id, pointerId: e.pointerId, start, grab, moved: false, session: `resize:${hold.id}:${++sessionCounter}` }
     capture(e)
   }
 
@@ -506,6 +609,8 @@ export function EditorCanvas({
       const n = imageToNormalized(image, { x: imgPt.x - g.grab.x, y: imgPt.y - g.grab.y })
       apply((r) => moveHold(r, g.id, n), { coalesceKey: g.session, sticky: true })
     } else if (g.kind === 'resize') {
+      if (!g.moved && distance(p, g.start) < threshold) return
+      g.moved = true
       const hold = route.holds.find((h) => h.id === g.id)
       if (!hold) return
       const c = normalizedToScreen(t, image, hold)
@@ -536,10 +641,14 @@ export function EditorCanvas({
     if (g.kind === 'press') {
       if (g.action === 'pick') void sampleColorAt(g.start)
       else if (g.action === 'outline') addOutlinePoint(g.start)
-      else if (g.holdId) onTapHold(g.holdId)
+      else if (g.holds.length > 0) act(g.holds, g.start, 'tap')
       else tapPhoto(g.start)
     } else if (g.kind === 'move' && !g.moved) {
-      onTapHold(g.id)
+      act(g.holds, g.start, 'tap')
+    } else if (g.kind === 'resize' && !g.moved) {
+      // The handle's touch area can cover another hold.
+      const under = candidatesAt(e, g.start)
+      if (under.some((id) => id !== g.id)) act(under, g.start, 'tap')
     } else if (g.kind === 'floor' && !g.moved) {
       tapPhoto(g.start)
     }
@@ -551,6 +660,74 @@ export function EditorCanvas({
     const g = gesture.current
     if (!g) return
     if ('ids' in g ? g.ids.includes(e.pointerId) : g.pointerId === e.pointerId) cancelGesture()
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    // The chooser handles its own keys.
+    if (!canTap || choice || e.metaKey || e.ctrlKey || e.altKey) return
+    /** Handled here, so the studio's shortcuts must not see it as well. */
+    const claim = () => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const list = orderHolds(visibleHolds)
+    const groupOf = (hold: Hold) => overlapGroup(visibleHolds, hold, image).map((h) => h.id)
+    const aimAt = (hold: Hold | undefined, group?: string[]) => {
+      if (!hold) return
+      if (selectedId !== null) onSelect(null)
+      setAim({ id: hold.id, group: group ?? groupOf(hold) })
+      const next = viewShowing(hold, view, size, image, 0)
+      if (next) onViewChange(next)
+    }
+    const direction = DIRECTIONS[e.key]
+    if (direction) {
+      // With a hold open, the studio nudges it.
+      if (selectedId !== null) return
+      claim()
+      aimAt(aimed ? holdToward(visibleHolds, aimed, direction, image) : list[0])
+      return
+    }
+    const from = aimed ?? visibleHolds.find((h) => h.id === selectedId)
+    switch (e.key) {
+      case 'PageDown':
+      case 'PageUp': {
+        claim()
+        const step = e.key === 'PageDown' ? 1 : -1
+        aimAt(from ? list[(list.indexOf(from) + step + list.length) % list.length] : list.at(step > 0 ? 0 : -1))
+        return
+      }
+      case 'c':
+      case 'C': {
+        if (!from) return
+        claim()
+        // The group of the first hold is kept, so repeating the key visits all of it.
+        const group = aimed && aim ? aim.group.filter((id) => visibleHolds.some((h) => h.id === id)) : groupOf(from)
+        const next = group[(group.indexOf(from.id) + (e.shiftKey ? -1 : 1) + group.length) % group.length]
+        if (group.length > 1) aimAt(getHold(route, next), group)
+        return
+      }
+      case 'Enter':
+        if (!aimed) return
+        claim()
+        if (e.shiftKey) onSelect(aimed.id)
+        else onTapHold(aimed.id)
+        return
+      case 'Delete':
+      case 'Backspace': {
+        if (!aimed) return
+        claim()
+        const { id } = aimed
+        const index = list.indexOf(aimed)
+        apply((r) => removeHold(r, id))
+        const next = list[index + 1] ?? list[index - 1]
+        setAim(next ? { id: next.id, group: groupOf(next).filter((other) => other !== id) } : null)
+        return
+      }
+      case 'Escape':
+        if (!aimed) return
+        claim()
+        setAim(null)
+    }
   }
 
   const zoomBy = (factor: number) =>
@@ -600,8 +777,22 @@ export function EditorCanvas({
 
   // Draw the selected hold last so it sits on top.
   const ordered = [...visibleHolds].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
-  // While outlining, keep hold targets tight so a new hold can go next to an old one.
-  const minHitRadius = coarse && tool === 'tap' ? TOUCH_RADIUS_PX : 10
+
+  const choiceHolds = choice ? choice.ids.flatMap((id) => getHold(route, id) ?? []) : []
+  const marked: { hold: Hold; focused: boolean }[] = choice
+    ? choiceHolds.map((hold) => ({ hold, focused: hold.id === choice.focusedId }))
+    : aimed
+      ? [{ hold: aimed, focused: true }]
+      : (highlight ?? []).flatMap((id) => getHold(route, id) ?? []).map((hold) => ({ hold, focused: true }))
+  const aimedText = () => {
+    if (!aimed || !aim) return ''
+    const list = orderHolds(visibleHolds)
+    const place =
+      aim.group.length > 1
+        ? `${aim.group.indexOf(aimed.id) + 1} of ${aim.group.length} overlapping holds. Press C for the next one`
+        : `${list.indexOf(aimed) + 1} of ${list.length} holds`
+    return `${holdName(aimed)}, ${HOLD_TYPE_LABELS[aimed.type]}, ${ROLE_LABELS[holdRole(route, aimed)]}, ${placeOnPhoto(aimed)}, ${place}.`
+  }
 
   const zoomButtons = (
     <>
@@ -682,7 +873,11 @@ export function EditorCanvas({
 
       <svg
         ref={svgRef}
-        className="absolute inset-0 h-full w-full touch-none"
+        className="hold-canvas absolute inset-0 h-full w-full touch-none"
+        tabIndex={readOnly ? undefined : 0}
+        onKeyDown={onKeyDown}
+        onBlur={() => setAim(null)}
+        aria-describedby={readOnly ? undefined : helpId}
         style={{ cursor: pickMode ? 'crosshair' : cursor }}
         onPointerDownCapture={onPointerDownCapture}
         onPointerDown={onBackgroundPointerDown}
@@ -759,7 +954,38 @@ export function EditorCanvas({
             onPressHandle={(e) => startFigureGesture(e, 'figure-resize')}
           />
         )}
+        {marked.map(({ hold, focused }) => (
+          <HoldHighlight key={hold.id} hold={hold} focused={focused} image={image} t={t} />
+        ))}
       </svg>
+      {!readOnly && (
+        <>
+          <p id={helpId} className="sr-only">
+            Arrow keys and Page Up or Page Down go to a hold. C goes to the next one that overlaps it. Enter takes it out or puts it in, Shift and Enter opens
+            its details, Delete removes it, and Escape cancels.
+          </p>
+          <p aria-live="polite" className="sr-only" data-testid="aimed-hold">
+            {aimedText()}
+          </p>
+        </>
+      )}
+      {choice && (
+        <HoldChooser
+          route={route}
+          holds={choiceHolds}
+          focusedId={choice.focusedId}
+          at={choice.at}
+          bounds={size}
+          title={choice.action === 'details' ? 'Details for…' : 'Which hold?'}
+          onFocus={(focusedId) => setChoice((c) => (c && c.focusedId !== focusedId ? { ...c, focusedId } : c))}
+          onChoose={(id) => {
+            closeChoice()
+            if (choice.action === 'details') onSelect(id)
+            else onTapHold(id)
+          }}
+          onDismiss={closeChoice}
+        />
+      )}
 
       {/* Laid out with grid: src/social/social.css hides flex layers that sit directly in the canvas. */}
       <div className="pointer-events-none absolute top-3 right-3 grid justify-items-end gap-2">
@@ -825,7 +1051,7 @@ const HoldMarker = memo(function HoldMarker({
 }) {
   const t: ViewTransform = { scale, offsetX, offsetY }
   const c = normalizedToScreen(t, image, hold)
-  const r = Math.max(3, radiusToScreen(t, image, hold.radius))
+  const r = Math.max(MIN_DRAWN_RADIUS_PX, radiusToScreen(t, image, hold.radius))
   const color = ROLE_COLORS[role]
   const offRoute = role === 'off-route'
   const isStart = role === 'start' || role === 'start-finish'
@@ -942,6 +1168,35 @@ const HoldMarker = memo(function HoldMarker({
     </g>
   )
 })
+
+/** Points out a hold that an action is about to change. Drawn above every marker, and takes no presses. */
+function HoldHighlight({ hold, focused, image, t }: { hold: Hold; focused: boolean; image: Size; t: ViewTransform }) {
+  const c = normalizedToScreen(t, image, hold)
+  const r = Math.max(MIN_DRAWN_RADIUS_PX, radiusToScreen(t, image, hold.radius))
+  const points =
+    hold.outline && hold.outline.length >= 3
+      ? hold.outline
+          .map((p) => normalizedToScreen(t, image, p))
+          .map((p) => `${p.x},${p.y}`)
+          .join(' ')
+      : null
+  const shape = (props: React.SVGAttributes<SVGElement>) =>
+    points ? <polygon points={points} strokeLinejoin="round" {...props} /> : <circle cx={c.x} cy={c.y} r={r} {...props} />
+  return (
+    <g data-testid={`highlight-${hold.id}`} data-focused={focused} pointerEvents="none">
+      {shape({ fill: 'none', stroke: MARKER_CASING, strokeWidth: focused ? 8 : 5 })}
+      {shape({
+        fill: HIGHLIGHT,
+        fillOpacity: focused ? 0.35 : 0,
+        stroke: focused ? HIGHLIGHT : '#fff',
+        strokeWidth: focused ? 4 : 2,
+        strokeDasharray: focused ? undefined : '3 3',
+      })}
+      {/* A ring that can be seen around a tiny hold. */}
+      {focused && r < 14 && <circle cx={c.x} cy={c.y} r={20} fill="none" stroke={HIGHLIGHT} strokeWidth={2} />}
+    </g>
+  )
+}
 
 function FloorLine({
   t,
