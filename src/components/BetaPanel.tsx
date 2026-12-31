@@ -239,6 +239,8 @@ function BetaResult({
       {beta && (
         <>
           <BetaDetails beta={beta} />
+          {!result.ok && <p className="text-orange-200">This is only the furthest part that could be worked out. It does not reach the finish.</p>}
+          {result.ok && betas.length === 1 && <p className="text-stone-400">No clearly different way up was found.</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button disabled={atStart} onClick={playback.first}>
               First
@@ -312,6 +314,20 @@ const BetaDetails = memo(function BetaDetails({ beta }: { beta: Beta }) {
     <div className="space-y-2">
       <p className="text-stone-200">{beta.summary}</p>
       <p className="font-semibold text-white">Verdict: {beta.verdict}</p>
+      {/* Plans saved by the older planner have none of these. */}
+      {beta.crux && <p className="text-stone-200">{beta.crux}</p>}
+      {beta.confidence && (
+        <p className={beta.confidence === 'low' ? 'text-orange-200' : undefined}>
+          {beta.confidence === 'low' ? 'Low confidence: check these parts on the wall first.' : 'Fair confidence, for an estimate from a photo.'}
+        </p>
+      )}
+      {beta.doubts && beta.doubts.length > 0 && (
+        <ul aria-label="Doubts" className="list-disc space-y-1 pl-4 text-stone-300">
+          {beta.doubts.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
+      )}
       {beta.caveats.length > 0 && (
         <ul aria-label="Caveats" className="list-disc space-y-1 pl-4 text-stone-400">
           {beta.caveats.map((c) => (
@@ -331,7 +347,7 @@ const StepList = memo(function StepList({ steps, current, onStep }: { steps: Bet
     <ol aria-label="Moves" className="space-y-1">
       {steps.map((s) => {
         const active = s.index === current
-        const effort = Math.max(s.statics.uMax, s.uMid ?? 0)
+        const effort = s.effort ?? Math.max(s.statics.uMax, s.uMid ?? 0)
         return (
           <li key={s.index}>
             <button

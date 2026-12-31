@@ -103,7 +103,23 @@ export interface Statics {
   opposed: boolean
 }
 
-export type MoveKind = 'start' | 'reach' | 'match' | 'cross' | 'dyno' | 'mantle' | 'foot' | 'high-step' | 'smear' | 'flag' | 'cut'
+/** How tired each hand is: 0 fresh, 1 spent. An estimate, not a measurement. */
+export type HandFatigue = Record<HandLimb, number>
+
+/**
+ * The body just before a limb lets go. Every limb is still on the contacts of
+ * the step before, and the hips have moved to where the other three carry best.
+ */
+export interface StepPrep {
+  /** Reaches all of the previous step's contacts, in that step's stance. */
+  pose: Pose
+  /** What the remaining contacts have to spare: 1 = everything, 0 = at the limit, below 0 = not enough. */
+  support: number
+  /** How far the hips travel from the previous pose, in meters. */
+  shiftM: number
+}
+
+export type MoveKind ='start' | 'reach' | 'match' | 'cross' | 'dyno' | 'mantle' | 'foot' | 'high-step' | 'smear' | 'flag' | 'cut'
 
 export interface BetaStep {
   index: number
@@ -120,6 +136,12 @@ export interface BetaStep {
   title: string
   detail: string[]
   caveats: string[]
+  /** Missing on the start, on plans saved before v3, and when no legal pose reaches every old contact. */
+  prep?: StepPrep
+  /** Once this step is done. Missing on plans saved before v3. */
+  fatigue?: HandFatigue
+  /** Worst hand effort of the step with tiredness counted. Missing on plans saved before v3. */
+  effort?: number
 }
 
 export interface Beta {
@@ -132,6 +154,12 @@ export interface Beta {
   summary: string
   verdict: string
   caveats: string[]
+  /** Why the hardest step is hard, in everyday words. Missing on plans saved before v3. */
+  crux?: string
+  /** Never better than fair: the inputs are estimates. Missing on plans saved before v3. */
+  confidence?: 'low' | 'fair'
+  /** What this beta depends on most that the model cannot judge well. */
+  doubts?: string[]
 }
 
 export interface PlanStats {

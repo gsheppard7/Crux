@@ -190,6 +190,48 @@ describe('beta player', () => {
   })
 })
 
+describe('honest results', () => {
+  const show = (initialPlan: PlanResult) => {
+    render(
+      <BetaPanel
+        route={route}
+        profile={DEFAULT_CLIMBER}
+        sessionStamp={planStamp(route, DEFAULT_CLIMBER)}
+        initialPlan={initialPlan}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={() => {}}
+        onPlanSaved={() => {}}
+      />,
+    )
+    openDetails()
+  }
+
+  it('explains the hardest part and lists the doubts of a low-confidence beta', () => {
+    show({ ok: true, warnings: [], stats: { expanded: 1, ms: 1 }, betas: [{ ...beta, confidence: 'low', doubts: ['Step 1: a test doubt.'] }] })
+    expect(beta.crux).toMatch(/^Hardest part: /)
+    expect(screen.getByText(beta.crux!)).toBeVisible()
+    expect(screen.getByText(/^Low confidence/)).toBeVisible()
+    expect(within(screen.getByRole('list', { name: 'Doubts' })).getByText('Step 1: a test doubt.')).toBeVisible()
+    expect(screen.getByText(/No clearly different way up/)).toBeVisible()
+  })
+
+  it('says that a partial beta does not reach the finish', () => {
+    show({ ok: false, reason: 'No complete sequence found.', diagnostics: ['The next hold is too far.'], warnings: [], partial: beta, stats: { expanded: 1, ms: 1 } })
+    expect(screen.getByText(/does not reach the finish/)).toBeVisible()
+    expect(screen.getByText('The next hold is too far.')).toBeInTheDocument()
+  })
+
+  it('still shows a plan saved before the movement model', () => {
+    const { crux: _crux, confidence: _confidence, doubts: _doubts, ...old } = beta
+    const steps = old.steps.map(({ prep: _prep, fatigue: _fatigue, effort: _effort, ...s }) => s)
+    show({ ok: true, warnings: [], stats: { expanded: 1, ms: 1 }, betas: [{ ...old, steps }] })
+    expect(screen.getByText(/^Verdict/)).toBeVisible()
+    expect(screen.queryByText(/confidence/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Moves' })).toBeVisible()
+  })
+})
+
 describe('2D only', () => {
   it('has no 3D view or 3D import in the app source', () => {
     const sources = import.meta.glob<string>('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true })

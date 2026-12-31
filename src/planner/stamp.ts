@@ -20,7 +20,11 @@ function hash(text: string): string {
  * Identifies the inputs a plan was made from, so an outdated plan can be
  * flagged. Covers everything `planBeta` reads, plus hold labels, which appear
  * in move titles. Leaves out what cannot change a plan: names, notes, colors,
- * outlines, the photo itself, the video, studio progress, and dismissed spots.
+ * outlines, the photo itself, the video, studio progress, dismissed spots, and
+ * the weight and age that older profiles still have.
+ *
+ * Raise the version when the planner itself changes, so that plans from the old
+ * model show as outdated. v3: support before release, contact quality, fatigue.
  */
 export function planStamp(route: Route, profile: ClimberProfile): string {
   const holds = route.holds.map((h) => [
@@ -40,10 +44,10 @@ export function planStamp(route: Route, profile: ClimberProfile): string {
     h.source,
     h.patches,
   ])
-  const { name: _name, version: _version, ...body } = profile
+  const { name: _name, version: _version, weightKg: _weight, ageYears: _age, ...body } = profile
   const climber = Object.entries(body).sort(([a], [b]) => (a < b ? -1 : 1))
   const { angleDeg, metersPerPixel, scaleSource, floorV } = route.wall
-  return `v2:${hash(
+  return `v3:${hash(
     JSON.stringify([
       route.id,
       [route.image.width, route.image.height],
