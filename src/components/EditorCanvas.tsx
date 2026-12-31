@@ -50,6 +50,8 @@ interface Props {
   cancelEdit: (key: string) => void
   /** Phone layout: tools in a row above the photo instead of over it. */
   compact?: boolean
+  /** Hidden tabs stay mounted to preserve unfinished outlines. */
+  active?: boolean
   /** Pan and zoom only, so touches during playback cannot move holds. */
   readOnly?: boolean
   /** False while the studio is hidden. Keys are then ignored, and an unfinished outline is kept. */
@@ -137,6 +139,7 @@ export function EditorCanvas({
   apply,
   cancelEdit,
   compact = false,
+  active = true,
   readOnly = false,
   active = true,
   overlay,
@@ -183,6 +186,7 @@ export function EditorCanvas({
   }, [containerRef])
 
   useEffect(() => {
+    if (!active) return
     const isTyping = (e: KeyboardEvent) =>
       e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))
     const down = (e: KeyboardEvent) => {
@@ -200,6 +204,7 @@ export function EditorCanvas({
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
+      setSpaceDown(false)
     }
   }, [active])
 

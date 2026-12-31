@@ -62,6 +62,29 @@ describe('App', () => {
     expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
   })
 
+  it('leaves outline drafts and keyboard input alone while Climb is hidden', () => {
+    const { rerender } = render(<App initialRoute={sample} />)
+    openEdit()
+    fireEvent.click(screen.getByRole('button', { name: 'Outline' }))
+    const canvas = screen.getByRole('application', { name: 'Hold annotation canvas' })
+    for (const [clientX, clientY] of [[400, 300], [450, 300], [425, 350]]) {
+      fireEvent.pointerDown(canvas, { clientX, clientY, button: 0, pointerId: 1 })
+      fireEvent.pointerUp(canvas, { clientX, clientY, button: 0, pointerId: 1 })
+    }
+
+    rerender(<App initialRoute={sample} active={false} />)
+    for (const code of ['Enter', 'Backspace', 'Space']) {
+      expect(fireEvent.keyDown(window, { key: code === 'Space' ? ' ' : code, code })).toBe(true)
+    }
+    expect(screen.getByText(/Holds \(12\)/)).toBeInTheDocument()
+
+    rerender(<App initialRoute={sample} />)
+    expect(screen.getByTestId('outline-draft')).toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(screen.getByText(/Holds \(13\)/)).toBeInTheDocument()
+    expect(screen.queryByTestId('outline-draft')).not.toBeInTheDocument()
+  })
+
   it('discards an unfinished outline when the tool changes', () => {
     render(<App initialRoute={sample} />)
     openEdit()
