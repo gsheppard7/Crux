@@ -200,6 +200,9 @@ function bendDirection(contacts: Contacts, stance: Pose['stance'], limb: Limb): 
   return contacts[limb] ? { x: s * 0.9, y: 0.1, z: 0.4 } : { x: s * 0.85, y: -0.7, z: 0.25 }
 }
 
+/** Distance to the contact, as a share of the limb's length, above which the limb is flagged. */
+const OVERSTRETCHED = 1.005
+
 /** `lift` moves the shoulder or hip that far away from the wall. */
 function assemble(ctx: PlannerContext, trunk: Trunk, limbs: (limb: Limb) => { target: Vec3; bend: Vec3; lift?: number }): Skeleton {
   const overstretched: Limb[] = []
@@ -209,7 +212,7 @@ function assemble(ctx: PlannerContext, trunk: Trunk, limbs: (limb: Limb) => { ta
     const root = add(trunk[ROOT[limb]], { x: 0, y: 0, z: lift })
     roots[ROOT[limb]] = root
     const ik = twoBoneIk(root, target, ...bones(ctx, limb), add(root, bend))
-    if (ik.stretch > 1.005) overstretched.push(limb)
+    if (ik.stretch > OVERSTRETCHED) overstretched.push(limb)
     return ik
   }
   const [La, Ra, Ll, Rl] = LIMBS.map(solve)
@@ -333,8 +336,6 @@ interface Move extends Schedule {
   last: Record<Limb, Vec3 | null>
   next: Record<Limb, Vec3 | null>
   bow: Partial<Record<Limb, Vec3>>
-  /** Whether the settled position reaches all its contacts. Not so for a deadpoint caught at a stretch. */
-  settles: boolean
 }
 
 const perLimb = <T>(f: (limb: Limb) => T) => Object.fromEntries(LIMBS.map((limb) => [limb, f(limb)])) as Record<Limb, T>
@@ -354,11 +355,6 @@ function prepareMove(a: Settled, b: Settled, ctx: PlannerContext): Move {
     const end = limbTarget(ctx, b.contacts, b.pose.stance, to, limb, b.statics.flag)
     bow[limb] = bowOf(ctx, limb, start, end, mix(ready[ROOT[limb]], to[ROOT[limb]], 0.5))
   }
-  const next = perLimb((limb) => contactTarget(ctx, b.contacts, limb))
-  const settled: Tether[] = LIMBS.flatMap((limb) => {
-    const point = next[limb]
-    return point ? [{ limb, point, slack: 0 }] : []
-  })
   return {
     ...plan,
     a,
@@ -367,9 +363,8 @@ function prepareMove(a: Settled, b: Settled, ctx: PlannerContext): Move {
     ready,
     to,
     last: perLimb((limb) => contactTarget(ctx, a.contacts, limb)),
-    next,
+    next: perLimb((limb) => contactTarget(ctx, b.contacts, limb)),
     bow,
-    settles: inReach(fitTrunk(to, settled, ctx), settled, ctx),
   }
 }
 
@@ -384,14 +379,9 @@ interface Tether {
 const tetherRadius = (ctx: PlannerContext, { limb, point, slack }: Tether, root: Vec3) =>
   Math.sqrt(Math.max(0, (limbMax(ctx, limb) + slack) ** 2 - (root.z - point.z) ** 2))
 
-/** Less than the stretch that is flagged, for every body size. */
-const REACH_TOLERANCE_M = 0.002
-
+/** Whether no limb would be flagged as overstretched. Rounding must not put a limb at the limit over it. */
 function inReach(trunk: Trunk, tethers: Tether[], ctx: PlannerContext): boolean {
-  return tethers.every((tether) => {
-    const root = trunk[ROOT[tether.limb]]
-    return Math.hypot(root.x - tether.point.x, root.y - tether.point.y) <= tetherRadius(ctx, tether, root) + REACH_TOLERANCE_M
-  })
+  return tethers.every(({ limb, point, slack }) => len(sub(point, trunk[ROOT[limb]])) - slack <= (OVERSTRETCHED - 1e-9) * limbMax(ctx, limb))
 }
 
 /**
@@ -479,26 +469,23 @@ function skeletonDuring(move: Move, ctx: PlannerContext, u: number): Skeleton {
     if (leaving) tethers.push({ limb, point: leaving, slack: RELEASE_SLACK_M * p })
   }
   // The trunk stays between its three poses, so a contact that all three reach is reached throughout.
-  const trunkAt = (k: number) =>
-    fitTrunk(
-      mapTrunk((key) => mix(mix(move.from[key], move.ready[key], s), move.to[key], k)),
-      tethers,
-      ctx,
-    )
-  let trunk = trunkAt(q)
-  // A long reach may need the shoulders turned all the way. If the limb lands before that, no position reaches
-  // every contact, so the body turns just far enough ahead of its own pace.
-  if (move.settles && q < 1 && !inReach(trunk, tethers, ctx) && inReach(trunkAt(1), tethers, ctx)) {
-    let short = q
-    let enough = 1
+  const path = mapTrunk((key) => mix(mix(move.from[key], move.ready[key], s), move.to[key], q))
+  /** The trunk `k` of the way from where the move started to where it would be now. */
+  const trunkAt = (k: number) => fitTrunk(k === 1 ? path : mapTrunk((key) => mix(move.from[key], path[key], k)), tethers, ctx)
+  let trunk = trunkAt(1)
+  // The body sets off before the last limb lets go. At full stretch, turning toward the next position can put the
+  // old contact out of reach, so the body waits as far along as it still reaches. Half way through the reach, the
+  // old contact no longer holds it back.
+  const holding = Math.min(...LIMBS.filter((limb) => limbs[limb]).map(progress)) < 0.5
+  if (holding && !inReach(trunk, tethers, ctx) && inReach(trunkAt(0), tethers, ctx)) {
+    let reaches = 0
+    let short = 1
     for (let i = 0; i < 16; i++) {
-      const k = (short + enough) / 2
-      if (inReach(trunkAt(k), tethers, ctx)) enough = k
+      const k = (reaches + short) / 2
+      if (inReach(trunkAt(k), tethers, ctx)) reaches = k
       else short = k
     }
-    // Gradual while another limb has only just let go, so that the body does not jump ahead.
-    const released = clamp01(4 * Math.min(...LIMBS.filter((limb) => limbs[limb]).map(progress)))
-    trunk = trunkAt(q + (enough - q) * released)
+    trunk = trunkAt(reaches)
   }
   return assemble(ctx, trunk, (limb) => {
     const p = progress(limb)
