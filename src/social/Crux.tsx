@@ -20,7 +20,7 @@ const MAX_POST_FILE_BYTES = 16_000_000
 /** Where each page was scrolled to, so returning to a tab does not lose your place. */
 const scrollPositions = new Map<string, number>()
 
-const NO_SWIPE = 'input,textarea,select,[role=dialog],[role=toolbar],[role=slider],[data-testid=editor-canvas],.people,.carousel'
+const NO_SWIPE = 'input,textarea,select,[role=dialog],[role=toolbar],[role=slider],[data-testid=editor-canvas],.people,.carousel,.replay'
 
 /** True if a sideways drag from here belongs to a control, a dialog or a horizontal scroller. */
 function ownsSwipe(target: Element, root: Element): boolean {

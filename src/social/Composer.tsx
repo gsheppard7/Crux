@@ -88,6 +88,9 @@ export function Composer({
         ) : (
           <p>To include planned steps, use Find beta before posting.</p>
         )}
+        {post.moves.length > 0 && (
+          <small>{post.replay ? 'Others can watch your climber do these steps on the photo.' : 'This beta has no climber replay. The steps are posted as text.'}</small>
+        )}
         <small>Beta is a suggestion. Only post photos and videos you have permission to share. Every profile on this device can see this post.</small>
         <button className="action" disabled={!post.title.trim() || saving || posting}>
           Post climb

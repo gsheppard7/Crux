@@ -66,6 +66,38 @@ describe('usePlayback while playing', () => {
     expect(result.current.playing).toBe(true)
   })
 
+  it('gives each step its own length, also when the array is new with every render', () => {
+    const { result } = renderHook(() => usePlayback(3, 1, [0.5, 2, Number.NaN]))
+    act(() => result.current.play())
+    nextFrame(16)
+    nextFrame(250)
+    expect(result.current.time).toBeCloseTo(0.5, 6)
+    // Past the end of the first step and into the second.
+    nextFrame(1250)
+    expect(result.current.time).toBeCloseTo(1.5, 6)
+    nextFrame(1000)
+    // A length that makes no sense counts as one second.
+    nextFrame(500)
+    expect(result.current.time).toBeCloseTo(2.5, 6)
+    nextFrame(500)
+    expect(result.current.time).toBe(3)
+    expect(result.current.playing).toBe(false)
+  })
+
+  it('waits as long as each step takes when reduced motion is on', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    stubMediaQueries(['prefers-reduced-motion'])
+    const { result } = renderHook(() => usePlayback(2, 1, [0.5, 2]))
+    act(() => result.current.play())
+    act(() => void vi.advanceTimersByTime(500))
+    expect(result.current.time).toBe(1)
+    act(() => void vi.advanceTimersByTime(1999))
+    expect(result.current.time).toBe(1)
+    act(() => void vi.advanceTimersByTime(1))
+    expect(result.current.time).toBe(2)
+    expect(result.current.playing).toBe(false)
+  })
+
   it('steps between settled poses when reduced motion is on', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     stubMediaQueries(['prefers-reduced-motion'])

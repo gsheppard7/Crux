@@ -1,7 +1,7 @@
-import { footEffectiveness, gripDirectionFactor, handCapacity, handShare, holdNeedsLip, supportAlignment } from './grip'
+import { footEffectiveness, gripDirectionFactor, handCapacity, handShare, holdNeedsLip, supportAlignment, type Pull } from './grip'
 import { footPatch, handPatch, holdIdOf, parseRef, patchCanOppose } from './patches'
 import type { ContactPatch } from '../model/schema'
-import type { Contacts, FootLimb, HandLimb, HandLoad, Limb, PlannerContext, Pose, StanceId, Statics } from './types'
+import type { Contacts, FootLimb, HandLimb, HandLoad, Limb, PlannerContext, PlannerHold, Pose, StanceId, Statics } from './types'
 
 export interface Vec2 {
   x: number
@@ -338,14 +338,99 @@ export function solvePose(contacts: Contacts, ctx: PlannerContext, stance: Stanc
  * Only legal poses count, so this never widens a limit. Deterministic.
  */
 export function shiftPose(start: PoseResult, contacts: Contacts, ctx: PlannerContext, score: (p: Pose) => number): PoseResult {
+  const pts = contactPoints(contacts, ctx)
+  const legal =(p: Pose) => (describePose(p, 0, ctx, pts).feasible ? score(p) : Number.POSITIVE_INFINITY)
+  const { pose } = patternSearch(start.pose, legal)
+  return pose === start.pose ? start : describePose(pose, poseCost(pose, contacts, ctx, pts), ctx, pts)
+}
+
+/** Sideways swing that no contact opposes, at which letting go is ruled out. The search uses the same limit. */
+const SWAY_LIMIT_M = 0.08
+/** A lifted foot leaves the weight to the other one. Hips this far to its side cost nothing, then support falls off. */
+const STANCE_M = 0.1
+const STANCE_RANGE_M = 0.5
+/** Price of moving the hips one meter, in support, so the body only shifts as far as it helps. */
+const SHIFT_PRICE = 0.15
+/** Below this the weight is already where it needs to be. */
+const EASY_STRAIN = 0.5
+
+/**
+ * What the other three contacts have to spare once `limb` lets go: the worse of
+ * grip, sideways balance and, up to a slight overhang, how close the hips are to
+ * the foot that stays. 1 is everything and 0 is the limit. A quasi-static estimate.
+ */
+export function supportWithout(contacts: Contacts, pose: Pose, ctx: PlannerContext, limb: Limb): number {
+  return Math.max(-1, rawSupport(contacts, pose, ctx, limb))
+}
+
+/** Without a lower bound, so that a search from a hopeless pose still sees which way is better. */
+function rawSupport(contacts: Contacts, pose: Pose, ctx: PlannerContext, limb: Limb): number {
+  const off = evaluateStatics(contacts, pose, ctx, limb)
+  let support = Math.min(1 - off.uMax, off.opposed ? 1 : 1 - off.barnDoor / SWAY_LIMIT_M)
+  if (!isHand(limb) && ctx.angleDeg <= 20) {
+    const standing = contactPoint(contacts, limb === 'LF' ? 'RF' : 'LF', ctx)
+    if (standing) {
+      const away = Math.abs(centerOfMass(pose, ctx).x - standing.x)
+      support = Math.min(support, 1 - Math.max(0, away - STANCE_M) / STANCE_RANGE_M)
+    }
+  }
+  return support
+}
+
+export interface ReleasePrep {
+  pose: Pose
+  /** False when the body cannot reach every contact it is about to leave, as after a stretched catch. */
+  feasible: boolean
+  support: number
+  /** Missing support plus the price of the shift. Lower is better. */
+  strain: number
+  shiftM: number
+}
+
+/**
+ * Move the weight before `limb` lets go, with all contacts kept. Only legal
+ * poses count. `quick` skips the shift when the start is already easy.
+ */
+export function prepareRelease(from: Pose, contacts: Contacts, ctx: PlannerContext, limb: Limb, quick = false): ReleasePrep {
+  const shift = (p: Pose) => Math.hypot(p.x - from.x, p.y - from.y)
+  const strain = (p: Pose) => 1 - rawSupport(contacts, p, ctx, limb) + SHIFT_PRICE * (shift(p) + 0.3 * Math.abs(p.lean - from.lean))
+  const start = describePose(from, 0, ctx, contactPoints(contacts, ctx))
+  const done = (r: PoseResult): ReleasePrep => ({
+    pose: r.pose,
+    feasible: r.feasible,
+    support: supportWithout(contacts, r.pose, ctx, limb),
+    strain: strain(r.pose),
+    shiftM: shift(r.pose),
+  })
+  if (quick && strain(from) <= EASY_STRAIN) return done(start)
+  return done(shiftPose(start, contacts, ctx, strain))
+}
+
+function contactPoints(contacts: Contacts, ctx: PlannerContext): Partial<Record<Limb, Vec2>> {
   const pts: Partial<Record<Limb, Vec2>> = {}
   for (const limb of ['LH', 'RH', 'LF', 'RF'] as const) {
     const p = contactPoint(contacts, limb, ctx)
     if (p) pts[limb] = p
   }
-  const legal = (p: Pose) => (describePose(p, 0, ctx, pts).feasible ? score(p) : Number.POSITIVE_INFINITY)
-  const { pose } = patternSearch(start.pose, legal)
-  return pose === start.pose ? start : describePose(pose, poseCost(pose, contacts, ctx, pts), ctx, pts)
+  return pts
+}
+
+/** How well a hand's hold faces the pull this pose puts on it, 0–1. Same rule as the load estimate. */
+export function pullQuality(contacts: Contacts, limb: HandLimb, pose: Pose, ctx: PlannerContext): number {
+  const hold = ctx.byId.get(holdIdOf(contacts[limb]) ?? '')
+  const p = contactPoint(contacts, limb, ctx)
+  if (!hold || !p) return 1
+  return gripDirectionFactor(hold, handPull(hold, p, limb, contacts, pose, ctx), handPatch(hold, contacts[limb]))
+}
+
+/** From the hand toward what it carries. Holds that need their lip follow the weight, others the shoulder. */
+function handPull(hold: PlannerHold, p: Vec2, limb: HandLimb, contacts: Contacts, pose: Pose, ctx: PlannerContext): Pull {
+  const root = shoulderPos(pose, ctx, side(limb))
+  const z = shoulderGap(pose.stance) - contactDepth(contacts, limb, ctx)
+  const shoulder = { x: root.x - p.x, y: root.y - p.y }
+  if (!holdNeedsLip(hold.type)) return { ...shoulder, z }
+  const com = centerOfMass(pose, ctx)
+  return { x: (com.x - p.x) * 0.75 + shoulder.x * 0.25, y: (com.y - p.y) * 0.75 + shoulder.y * 0.25, z }
 }
 
 function describePose(pose: Pose, cost: number, ctx: PlannerContext, pts: Partial<Record<Limb, Vec2>>): PoseResult {
@@ -444,12 +529,7 @@ export function evaluateStatics(contacts: Contacts, pose: Pose, ctx: PlannerCont
       const stretch = Math.hypot(p.x - root.x, p.y - root.y) / limbReach(ctx, limb, pose)
       const w = matched ? 0.5 : raw[i] / total
       const load = share * amplify * w
-      const zGap = shoulderGap(pose.stance) - contactDepth(c, limb, ctx)
-      const shoulder = { x: root.x - p.x, y: root.y - p.y }
-      const pull = holdNeedsLip(hold.type)
-        ? { x: (com.x - p.x) * 0.75 + shoulder.x * 0.25, y: (com.y - p.y) * 0.75 + shoulder.y * 0.25, z: zGap }
-        : { x: shoulder.x, y: shoulder.y, z: zGap }
-      const capacity = handCapacity(hold, ctx.profile, ctx.angleDeg, pull, stretch, spot)
+      const capacity = handCapacity(hold, ctx.profile, ctx.angleDeg, handPull(hold, p, limb, c, pose, ctx), stretch, spot)
       hands.push({ limb, holdId: hold.id, load, capacity, u: load / capacity })
     })
   }

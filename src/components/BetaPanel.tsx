@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { moveDurations } from '../avatar/timing'
 import { formatFeetInches, type ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
 import { planBeta, type PlanOptions } from '../planner/search'
@@ -160,15 +161,16 @@ function BetaResult({
   onPlayback: (p: BetaPlayback) => void
 }) {
   const count = beta?.steps.length ?? 0
+  // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
+  const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
+  const durations = useMemo(() => (beta && ctx ? moveDurations(beta, ctx) : undefined), [beta, ctx])
   // Without steps the clock stands still, and goes on from the same time later.
-  const playback = usePlayback(visible ? count : 0, speed)
+  const playback = usePlayback(visible ? count : 0, speed, durations)
   const step = beta?.steps[playback.stepIndex]
   const atStart = playback.time <= 0
   const atEnd = playback.time >= count
   const showDetails = detailsOpen && !sheetHidden
   const warnings = result.warnings.length
-  // An outdated beta drawn on the changed route would miss its holds, so hide the avatar.
-  const ctx = useMemo(() => (beta && !stale ? buildContext(route, profile) : null), [beta, stale, route, profile])
 
   useEffect(() => {
     onPlayback({ beta, time: playback.time, ctx })
@@ -239,6 +241,8 @@ function BetaResult({
       {beta && (
         <>
           <BetaDetails beta={beta} />
+          {!result.ok && <p className="text-orange-200">This is only the furthest part that could be worked out. It does not reach the finish.</p>}
+          {result.ok && betas.length === 1 && <p className="text-stone-400">No clearly different way up was found.</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button disabled={atStart} onClick={playback.first}>
               First
@@ -312,6 +316,20 @@ const BetaDetails = memo(function BetaDetails({ beta }: { beta: Beta }) {
     <div className="space-y-2">
       <p className="text-stone-200">{beta.summary}</p>
       <p className="font-semibold text-white">Verdict: {beta.verdict}</p>
+      {/* Plans saved by the older planner have none of these. */}
+      {beta.crux && <p className="text-stone-200">{beta.crux}</p>}
+      {beta.confidence && (
+        <p className={beta.confidence === 'low' ? 'text-orange-200' : undefined}>
+          {beta.confidence === 'low' ? 'Low confidence: check these parts on the wall first.' : 'Fair confidence, for an estimate from a photo.'}
+        </p>
+      )}
+      {beta.doubts && beta.doubts.length > 0 && (
+        <ul aria-label="Doubts" className="list-disc space-y-1 pl-4 text-stone-300">
+          {beta.doubts.map((d) => (
+            <li key={d}>{d}</li>
+          ))}
+        </ul>
+      )}
       {beta.caveats.length > 0 && (
         <ul aria-label="Caveats" className="list-disc space-y-1 pl-4 text-stone-400">
           {beta.caveats.map((c) => (
@@ -331,7 +349,7 @@ const StepList = memo(function StepList({ steps, current, onStep }: { steps: Bet
     <ol aria-label="Moves" className="space-y-1">
       {steps.map((s) => {
         const active = s.index === current
-        const effort = Math.max(s.statics.uMax, s.uMid ?? 0)
+        const effort = s.effort ?? Math.max(s.statics.uMax, s.uMid ?? 0)
         return (
           <li key={s.index}>
             <button
