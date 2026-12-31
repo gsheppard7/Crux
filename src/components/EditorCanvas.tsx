@@ -233,6 +233,7 @@ export function EditorCanvas({
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
+      setSpaceDown(false)
     }
   }, [active])
 
