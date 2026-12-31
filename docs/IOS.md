@@ -4,16 +4,16 @@ A small Swift app that shows the existing web app from files inside the app bund
 
 ## Status
 
-Updated 2026-12-31. The author had file tools only, so the descriptions below come from reading the code, and the results from Citadel's runs as the review reported them.
+Updated 2026-12-31. The author had file tools only, so the descriptions below come from reading the code, and the results from Citadel's runs as the review or the project owner reported them.
 
-The latest result is a **pass on commit `7841193`**, 2026-12-31: `npm ci`, `npm run check` and the unsigned simulator build all succeeded, and the web files were inside `Crux.app`. The Xcode version was not reported. This covers the four-step studio, drafts, video posts, the chooser for overlapping holds, the check of uncertain holds, the movement model and the replay in posts. **The repair after it (changes 37 to 41 below) has no recorded run**, and nothing has been started in a simulator or on an iPhone.
+The latest result is a **pass on commit `77add65`** (Repair 3), 2026-12-31: `npm ci`, `npm run check` and the unsigned simulator build all succeeded, and the web files were copied into the app. The Xcode version was not reported. This covers the four-step studio, drafts, video posts, the chooser for overlapping holds, the check of uncertain holds, the movement model, the replay in posts, and changes 1 to 41 below. **The app has not been started** in a simulator or on an iPhone. The commit that records this changes documents only and cannot contain its own check result.
 
 The web check also passed on `ffa79d3` (2026-12-27), and on the ninth and eighth repairs before it. The seventh failed (7 of 307 tests, and 3 test workers did not start). An overloaded machine was the likely cause, but this was never confirmed.
 
 | Level | What it shows | State |
 |---|---|---|
-| Web check | Types, lint, tests and web build pass | **Passed on `7841193`**, 2026-12-31. Not recorded for the repair after it |
-| Compiled | Swift compiles and the web files are in the app | **Passed on `7841193`**, 2026-12-31. Not recorded for the repair after it |
+| Web check | Types, lint, tests and web build pass | **Passed on `77add65`**, 2026-12-31 |
+| Compiled | Swift compiles and the web files are in the app | **Passed on `77add65`**, 2026-12-31 |
 | Run in simulator | The app works in a simulated iPhone | **Not done** |
 | Tested on a physical iPhone | Touch, camera, memory and speed are acceptable | **Not done** |
 
@@ -21,10 +21,10 @@ Each level needs its own evidence. A successful compile does not show that the a
 
 | # | Command, from the repo root | Expected | Outcome |
 |---|---|---|---|
-| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on `7841193`: 329 packages |
-| 2 | `npm run check` | Passes | **Latest:** passed on `7841193`, 2026-12-31. **Earlier:** passed on `ffa79d3`, 2026-12-27; passed on the ninth and eighth repairs; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
+| 1 | `npm ci --ignore-scripts --no-audit --no-fund` | Installs the locked packages | Passed on `77add65`: 329 packages |
+| 2 | `npm run check` | Passes | **Latest:** passed on `77add65`, 2026-12-31: 1068 tests in 52 files. **Earlier:** passed on `7841193`, 2026-12-31; passed on `ffa79d3`, 2026-12-27; passed on the ninth and eighth repairs; failed on the seventh; passed on the sixth; failed on the fifth (1 of 316 tests, in `src/model/serialize.test.ts`), which the sixth fixed; passed on the fourth. Figures are in [CLAUDE_TASKS.md](../tasks/CLAUDE_TASKS.md) under C-005 and C-008 |
 | 3 | `xcodebuild -list -project ios/Crux.xcodeproj` | Lists the `Crux` scheme | Not recorded |
-| 4 | The simulator build below | `BUILD SUCCEEDED` | Succeeded on `7841193`, 2026-12-31 |
+| 4 | The simulator build below | `BUILD SUCCEEDED` | Succeeded on `77add65`, 2026-12-31. The app was not started |
 | 5 | `diff -r dist ios/build/Build/Products/Debug-iphonesimulator/Crux.app/web` | No output: the app holds the current `dist` | Not recorded |
 | 6 | `grep -rEoh "https?://[A-Za-z0-9./_-]+" dist \| sort -u` | Only namespaces, license and documentation links; nothing the app loads | Not recorded |
 | 7 | The simulator tests in [TESTING.md](TESTING.md#iphone-app) | `TEST SUCCEEDED` | Not recorded |
@@ -121,7 +121,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Defects found while writing this
 
-Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 36 are in `7841193`, whose web check passed. Changes 37 to 41 came after it and have no recorded run. None has been tested on an iPhone.
+Found by reading the code, not by running it. "Changed" means the code is written. Changes 1 to 41 are in `77add65`, whose web check passed. None has been tested on an iPhone.
 
 | # | Problem | State |
 |---|---|---|
