@@ -70,12 +70,13 @@ interface Motion {
   unreachable: Set<number>
   /** Overstretched frames in the other steps. */
   stretchedElsewhere: number
+  stretchedAt: string[]
 }
 
 function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
   const out: Motion = {
     drift: 0, driftAt: '-', jump: 0, jumpAt: '-', turn: 0, turnAt: '-', bend: 0, back: -90, support: 1,
-    frames: 0, stretched: 0, unreachable: new Set(), stretchedElsewhere: 0,
+    frames: 0, stretched: 0, unreachable: new Set(), stretchedElsewhere: 0, stretchedAt: [],
   }
   const settledStretch = beta.steps.map((_, j) => animate(beta, ctx, j + 1).overstretched.length > 0)
   let last: Skeleton | null = null
@@ -90,7 +91,10 @@ function measure(beta: Beta, ctx: PlannerContext, animate: Animate): Motion {
       out.frames++
       if (sk.overstretched.length > 0) {
         out.stretched++
-        if (reachable) out.stretchedElsewhere++
+        if (reachable) {
+          out.stretchedElsewhere++
+          out.stretchedAt.push(`${at} ${sk.overstretched.join('+')}`)
+        }
       }
       for (const joint of SKELETON_JOINTS) {
         const d = last ? dist(sk[joint], last[joint]) : 0
@@ -171,7 +175,7 @@ describe.each(movementFixtures)('motion: $name', ({ name, route, profile }) => {
     // Only a deadpoint may be planned beyond the reach. The figure then shows the stretch.
     for (const i of m.unreachable) expect(beta.steps[i].dynamic || beta.steps[i - 1].dynamic, `step ${i} is static but cannot be drawn`).toBe(true)
     expect(m.drift, m.driftAt).toBeLessThan(PLANTED_M)
-    expect(m.stretchedElsewhere / m.frames).toBeLessThan(0.02)
+    expect(m.stretchedElsewhere / m.frames, m.stretchedAt.join(', ')).toBeLessThan(0.02)
     expect(m.bend).toBeLessThanOrEqual(JOINT_LIMITS.bend + 0.5)
     expect(m.back).toBeLessThanOrEqual(JOINT_LIMITS.back)
   })

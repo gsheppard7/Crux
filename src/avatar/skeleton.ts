@@ -333,6 +333,8 @@ interface Move extends Schedule {
   last: Record<Limb, Vec3 | null>
   next: Record<Limb, Vec3 | null>
   bow: Partial<Record<Limb, Vec3>>
+  /** Whether the settled position reaches all its contacts. Not so for a deadpoint caught at a stretch. */
+  settles: boolean
 }
 
 const perLimb = <T>(f: (limb: Limb) => T) => Object.fromEntries(LIMBS.map((limb) => [limb, f(limb)])) as Record<Limb, T>
@@ -352,6 +354,11 @@ function prepareMove(a: Settled, b: Settled, ctx: PlannerContext): Move {
     const end = limbTarget(ctx, b.contacts, b.pose.stance, to, limb, b.statics.flag)
     bow[limb] = bowOf(ctx, limb, start, end, mix(ready[ROOT[limb]], to[ROOT[limb]], 0.5))
   }
+  const next = perLimb((limb) => contactTarget(ctx, b.contacts, limb))
+  const settled: Tether[] = LIMBS.flatMap((limb) => {
+    const point = next[limb]
+    return point ? [{ limb, point, slack: 0 }] : []
+  })
   return {
     ...plan,
     a,
@@ -360,8 +367,9 @@ function prepareMove(a: Settled, b: Settled, ctx: PlannerContext): Move {
     ready,
     to,
     last: perLimb((limb) => contactTarget(ctx, a.contacts, limb)),
-    next: perLimb((limb) => contactTarget(ctx, b.contacts, limb)),
+    next,
     bow,
+    settles: inReach(fitTrunk(to, settled, ctx), settled, ctx),
   }
 }
 
@@ -370,6 +378,20 @@ interface Tether {
   point: Vec3
   /** Extra length: 0 while planted, long once the limb is clear of the contact. */
   slack: number
+}
+
+/** How far from the shoulder or hip a contact may be along the wall. */
+const tetherRadius = (ctx: PlannerContext, { limb, point, slack }: Tether, root: Vec3) =>
+  Math.sqrt(Math.max(0, (limbMax(ctx, limb) + slack) ** 2 - (root.z - point.z) ** 2))
+
+/** Less than the stretch that is flagged, for every body size. */
+const REACH_TOLERANCE_M = 0.002
+
+function inReach(trunk: Trunk, tethers: Tether[], ctx: PlannerContext): boolean {
+  return tethers.every((tether) => {
+    const root = trunk[ROOT[tether.limb]]
+    return Math.hypot(root.x - tether.point.x, root.y - tether.point.y) <= tetherRadius(ctx, tether, root) + REACH_TOLERANCE_M
+  })
 }
 
 /**
@@ -383,9 +405,10 @@ function fitTrunk(trunk: Trunk, tethers: Tether[], ctx: PlannerContext): Trunk {
   let dy = 0
   for (let pass = 0; pass < 120; pass++) {
     let moved = false
-    for (const { limb, point, slack } of tethers) {
+    for (const tether of tethers) {
+      const { limb, point } = tether
       const root = trunk[ROOT[limb]]
-      const r = Math.sqrt(Math.max(0, (limbMax(ctx, limb) + slack) ** 2 - (root.z - point.z) ** 2))
+      const r = tetherRadius(ctx, tether, root)
       const ex = root.x + dx - point.x
       const ey = root.y + dy - point.y
       const d = Math.hypot(ex, ey)
@@ -456,11 +479,27 @@ function skeletonDuring(move: Move, ctx: PlannerContext, u: number): Skeleton {
     if (leaving) tethers.push({ limb, point: leaving, slack: RELEASE_SLACK_M * p })
   }
   // The trunk stays between its three poses, so a contact that all three reach is reached throughout.
-  const trunk = fitTrunk(
-    mapTrunk((key) => mix(mix(move.from[key], move.ready[key], s), move.to[key], q)),
-    tethers,
-    ctx,
-  )
+  const trunkAt = (k: number) =>
+    fitTrunk(
+      mapTrunk((key) => mix(mix(move.from[key], move.ready[key], s), move.to[key], k)),
+      tethers,
+      ctx,
+    )
+  let trunk = trunkAt(q)
+  // A long reach may need the shoulders turned all the way. If the limb lands before that, no position reaches
+  // every contact, so the body turns just far enough ahead of its own pace.
+  if (move.settles && q < 1 && !inReach(trunk, tethers, ctx) && inReach(trunkAt(1), tethers, ctx)) {
+    let short = q
+    let enough = 1
+    for (let i = 0; i < 16; i++) {
+      const k = (short + enough) / 2
+      if (inReach(trunkAt(k), tethers, ctx)) enough = k
+      else short = k
+    }
+    // Gradual while another limb has only just let go, so that the body does not jump ahead.
+    const released = clamp01(4 * Math.min(...LIMBS.filter((limb) => limbs[limb]).map(progress)))
+    trunk = trunkAt(q + (enough - q) * released)
+  }
   return assemble(ctx, trunk, (limb) => {
     const p = progress(limb)
     const root = trunk[ROOT[limb]]
