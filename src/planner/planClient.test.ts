@@ -100,8 +100,8 @@ describe('planClient in the worker', () => {
     }
   })
 
-  it('drops an aborted request and its late answer, keeping the worker alive', async () => {
-    const { client, workers } = make(ManualPlanWorker)
+  it('terminates the worker on abort and starts a fresh one for the next request', async () => {
+    const { client, start, workers } = make(ManualPlanWorker)
     const route = sampleRoutes[0].load()
     const cancel = new AbortController()
     const dropped = client.plan(route, DEFAULT_CLIMBER, FAST_OPTIONS, cancel.signal)
@@ -109,15 +109,63 @@ describe('planClient in the worker', () => {
     await vi.waitFor(() => expect(workers[0].messages).toHaveLength(1))
     cancel.abort()
     await refused
+    expect(workers[0].terminated).toBe(true)
 
     const next = client.plan(route, DEFAULT_CLIMBER, FAST_OPTIONS)
-    await vi.waitFor(() => expect(workers[0].messages).toHaveLength(2))
-    const [first, second] = workers[0].messages
-    const expected = planBeta(stripRouteForWorker(route), DEFAULT_CLIMBER, FAST_OPTIONS)
-    workers[0].reply({ kind: 'done', id: first.id, value: { ok: false, reason: 'stale', diagnostics: [], warnings: [], partial: null, stats: { expanded: 0, ms: 0 } } })
-    workers[0].reply({ kind: 'done', id: second.id, value: expected })
-    expect(withoutMs(await next)).toEqual(withoutMs(expected))
-    expect(workers[0].terminated).toBe(false)
+    await vi.waitFor(() => expect(workers).toHaveLength(2))
+    await vi.waitFor(() => expect(workers[1].messages).toHaveLength(1))
+    const sentinel: PlanResult = { ok: false, reason: 'from-worker-2', diagnostics: [], warnings: [], partial: null, stats: { expanded: 7, ms: 0 } }
+    workers[0].reply({ kind: 'done', id: workers[0].messages[0].id, value: { ok: false, reason: 'stale', diagnostics: [], warnings: [], partial: null, stats: { expanded: 0, ms: 0 } } })
+    workers[1].reply({ kind: 'done', id: workers[1].messages[0].id, value: sentinel })
+    expect(await next).toEqual(sentinel)
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(workers[1].terminated).toBe(false)
+  })
+
+  it('repeated cancel then plan never queues obsolete searches, hits timeout, or falls back to main thread', async () => {
+    const { client, start, workers } = make(ManualPlanWorker)
+    const route = sampleRoutes[0].load()
+    const cycles = 5
+
+    for (let i = 0; i < cycles; i++) {
+      const cancel = new AbortController()
+      const pending = client.plan(route, DEFAULT_CLIMBER, FAST_OPTIONS, cancel.signal)
+      const refused = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await vi.waitFor(() => expect(workers[i]?.messages).toHaveLength(1))
+      cancel.abort()
+      await refused
+      expect(workers[i].terminated).toBe(true)
+    }
+
+    const final = client.plan(route, DEFAULT_CLIMBER, FAST_OPTIONS)
+    await vi.waitFor(() => expect(workers).toHaveLength(cycles + 1))
+    await vi.waitFor(() => expect(workers[cycles].messages).toHaveLength(1))
+    const sentinel: PlanResult = { ok: false, reason: 'from-fresh-worker', diagnostics: [], warnings: [], partial: null, stats: { expanded: 9, ms: 0 } }
+    workers[cycles].reply({ kind: 'done', id: workers[cycles].messages[0].id, value: sentinel })
+    expect(await final).toEqual(sentinel)
+    expect(start).toHaveBeenCalledTimes(cycles + 1)
+    expect(workers[cycles].terminated).toBe(false)
+  })
+
+  it('terminates the worker and rejects the older request when superseded without an AbortSignal', async () => {
+    const { client, start, workers } = make(ManualPlanWorker)
+    const route = sampleRoutes[0].load()
+
+    const first = client.plan(route, DEFAULT_CLIMBER, FAST_OPTIONS)
+    const superseded = expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    await vi.waitFor(() => expect(workers[0].messages).toHaveLength(1))
+
+    const second = client.plan(route, DEFAULT_CLIMBER, FAST_OPTIONS)
+    await superseded
+    expect(workers[0].terminated).toBe(true)
+
+    await vi.waitFor(() => expect(workers).toHaveLength(2))
+    await vi.waitFor(() => expect(workers[1].messages).toHaveLength(1))
+    const sentinel: PlanResult = { ok: false, reason: 'newest-wins', diagnostics: [], warnings: [], partial: null, stats: { expanded: 11, ms: 0 } }
+    workers[1].reply({ kind: 'done', id: workers[1].messages[0].id, value: sentinel })
+    expect(await second).toEqual(sentinel)
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(workers[1].terminated).toBe(false)
   })
 
   it('aborts promptly while waiting for the worker to start', async () => {

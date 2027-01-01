@@ -19,6 +19,14 @@ export interface BetaPlayback {
   ctx: ReturnType<typeof buildContext> | null
 }
 
+function profileSignature(profile: ClimberProfile): string {
+  return JSON.stringify(
+    Object.entries(profile)
+      .filter(([, value]) => value !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  )
+}
+
 /** The Beta step's controls: find, play and step. The rest is in a sheet. */
 export function BetaPanel({
   route,
@@ -60,13 +68,22 @@ export function BetaPanel({
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [savedStamp, setSavedStamp] = useState(sessionStamp)
   const stamp = useMemo(() => planStamp(route, profile), [route, profile])
-  const requestKey = `${route.id}:${stamp}`
+  const profileKey = useMemo(() => profileSignature(profile), [profile])
+  const requestKey = JSON.stringify([route.id, stamp, profileKey])
+  if (planningKey !== null && planningKey !== requestKey) setPlanningKey(null)
+  if (planError !== null && planError.key !== requestKey) setPlanError(null)
   const busy = planningKey === requestKey
   const error = planError?.key === requestKey ? planError.message : null
-  const activeRef = useRef<{ id: number; controller: AbortController; routeId: string; stamp: string } | null>(null)
+  const activeRef = useRef<{
+    id: number
+    controller: AbortController
+    routeId: string
+    stamp: string
+    profileKey: string
+  } | null>(null)
   const requestSeqRef = useRef(0)
   const mountedRef = useRef(true)
-  const latestRef = useRef({ routeId: route.id, stamp })
+  const latestRef = useRef({ routeId: route.id, stamp, profileKey })
   const betas = result?.ok ? result.betas : result?.partial ? [result.partial] : []
   const beta = betas[Math.min(betaIndex, Math.max(0, betas.length - 1))] ?? null
   const stale = result !== null && savedStamp !== stamp
@@ -81,13 +98,13 @@ export function BetaPanel({
   }, [])
 
   useEffect(() => {
-    latestRef.current = { routeId: route.id, stamp }
+    latestRef.current = { routeId: route.id, stamp, profileKey }
     const active = activeRef.current
-    if (active && (active.routeId !== route.id || active.stamp !== stamp)) {
+    if (active && (active.routeId !== route.id || active.stamp !== stamp || active.profileKey !== profileKey)) {
       active.controller.abort()
       activeRef.current = null
     }
-  }, [route.id, stamp])
+  }, [route.id, stamp, profileKey])
 
   const cancel = () => {
     activeRef.current?.controller.abort()
@@ -102,15 +119,21 @@ export function BetaPanel({
     const requestId = ++requestSeqRef.current
     const requestRouteId = route.id
     const requestStamp = stamp
+    const requestProfileKey = profileKey
     const key = requestKey
-    activeRef.current = { id: requestId, controller, routeId: requestRouteId, stamp: requestStamp }
+    activeRef.current = { id: requestId, controller, routeId: requestRouteId, stamp: requestStamp, profileKey: requestProfileKey }
     setPlanError(null)
     setPlanningKey(key)
     void client
       .plan(route, profile, opts, controller.signal)
       .then((res) => {
         if (!mountedRef.current || activeRef.current?.id !== requestId) return
-        if (latestRef.current.routeId !== requestRouteId || latestRef.current.stamp !== requestStamp) return
+        if (
+          latestRef.current.routeId !== requestRouteId ||
+          latestRef.current.stamp !== requestStamp ||
+          latestRef.current.profileKey !== requestProfileKey
+        )
+          return
         activeRef.current = null
         setPlanningKey(null)
         setPlanError(null)
@@ -122,7 +145,12 @@ export function BetaPanel({
       .catch((e) => {
         if (!mountedRef.current || activeRef.current?.id !== requestId) return
         if (controller.signal.aborted) return
-        if (latestRef.current.routeId !== requestRouteId || latestRef.current.stamp !== requestStamp) return
+        if (
+          latestRef.current.routeId !== requestRouteId ||
+          latestRef.current.stamp !== requestStamp ||
+          latestRef.current.profileKey !== requestProfileKey
+        )
+          return
         activeRef.current = null
         setPlanningKey(null)
         setPlanError({ key, message: e instanceof Error ? e.message : 'Could not plan a beta.' })
