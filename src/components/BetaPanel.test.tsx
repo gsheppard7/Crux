@@ -8,6 +8,7 @@ import { normalizedToScreen } from '../model/coords'
 import { createEmptyRoute, createHold, setWall } from '../model/route'
 import type { Route } from '../model/schema'
 import { buildContext } from '../planner/context'
+import type { PlanClient } from '../planner/planClient'
 import { planBeta } from '../planner/search'
 import { planStamp } from '../planner/stamp'
 import { LIMBS, type Beta, type PlanResult } from '../planner/types'
@@ -320,6 +321,252 @@ describe('honest results', () => {
     expect(screen.getByText(/^Verdict/)).toBeVisible()
     expect(screen.queryByText(/confidence/i)).not.toBeInTheDocument()
     expect(screen.getByRole('list', { name: 'Moves' })).toBeVisible()
+  })
+})
+
+describe('async planning states and stale rejection', () => {
+  function deferredClient() {
+    const calls: {
+      route: Route
+      profile: typeof DEFAULT_CLIMBER
+      signal?: AbortSignal
+      resolve: (value: PlanResult) => void
+      reject: (reason: unknown) => void
+    }[] = []
+    const client: PlanClient = {
+      plan: (r, p, _opts, signal) =>
+        new Promise<PlanResult>((resolve, reject) => {
+          calls.push({ route: r, profile: p, signal, resolve, reject })
+        }),
+    }
+    return { client, calls }
+  }
+
+  it('shows planning status and cancel button, and drops cancelled results', async () => {
+    const { client, calls } = deferredClient()
+    const onPlanSaved = vi.fn()
+    render(
+      <BetaPanel
+        route={route}
+        profile={DEFAULT_CLIMBER}
+        sessionStamp=""
+        initialPlan={null}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={() => {}}
+        onPlanSaved={onPlanSaved}
+        client={client}
+      />,
+    )
+    click('Find beta')
+    expect(screen.getByRole('status')).toHaveTextContent('Planning beta…')
+    const cancel = screen.getByRole('button', { name: 'Cancel beta planning' })
+    expect(calls).toHaveLength(1)
+    fireEvent.click(cancel)
+    expect(calls[0].signal?.aborted).toBe(true)
+    expect(screen.getByRole('button', { name: 'Find beta' })).toBeEnabled()
+
+    await act(async () => {
+      calls[0].resolve(plan)
+    })
+    expect(onPlanSaved).not.toHaveBeenCalled()
+  })
+
+  it('shows an error alert when planning fails and lets the user retry', async () => {
+    const { client, calls } = deferredClient()
+    const onPlanSaved = vi.fn()
+    render(
+      <BetaPanel
+        route={route}
+        profile={DEFAULT_CLIMBER}
+        sessionStamp=""
+        initialPlan={null}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={() => {}}
+        onPlanSaved={onPlanSaved}
+        client={client}
+      />,
+    )
+    click('Find beta')
+    await act(async () => {
+      calls[0].reject(new Error('Planner crashed'))
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent('Planner crashed')
+    expect(screen.getByRole('button', { name: 'Find beta' })).toBeEnabled()
+    expect(onPlanSaved).not.toHaveBeenCalled()
+  })
+
+  it('drops a result when the route is edited, switched, profile changed, or unmounted', async () => {
+    const scenarios: {
+      name: string
+      change: (rerender: ReturnType<typeof render>['rerender'], unmount: () => void, client: PlanClient, onPlanSaved: () => void) => void
+    }[] = [
+      {
+        name: 'edited route',
+        change: (rerender, _unmount, client, onPlanSaved) =>
+          rerender(
+            <BetaPanel
+              route={setWall(route, { angleDeg: 25 })}
+              profile={DEFAULT_CLIMBER}
+              sessionStamp=""
+              initialPlan={null}
+              initialBetaIndex={0}
+              onEditClimber={() => {}}
+              onPlayback={() => {}}
+              onPlanSaved={onPlanSaved}
+              client={client}
+            />,
+          ),
+      },
+      {
+        name: 'different climb',
+        change: (rerender, _unmount, client, onPlanSaved) =>
+          rerender(
+            <BetaPanel
+              route={{ ...route, id: 'other-climb' }}
+              profile={DEFAULT_CLIMBER}
+              sessionStamp=""
+              initialPlan={null}
+              initialBetaIndex={0}
+              onEditClimber={() => {}}
+              onPlayback={() => {}}
+              onPlanSaved={onPlanSaved}
+              client={client}
+            />,
+          ),
+      },
+      {
+        name: 'changed profile',
+        change: (rerender, _unmount, client, onPlanSaved) =>
+          rerender(
+            <BetaPanel
+              route={route}
+              profile={{ ...DEFAULT_CLIMBER, heightM: DEFAULT_CLIMBER.heightM + 0.1 }}
+              sessionStamp=""
+              initialPlan={null}
+              initialBetaIndex={0}
+              onEditClimber={() => {}}
+              onPlayback={() => {}}
+              onPlanSaved={onPlanSaved}
+              client={client}
+            />,
+          ),
+      },
+      {
+        name: 'unmounted view',
+        change: (_rerender, unmount) => unmount(),
+      },
+    ]
+
+    for (const s of scenarios) {
+      const { client, calls } = deferredClient()
+      const onPlanSaved = vi.fn()
+      const view = render(
+        <BetaPanel
+          route={route}
+          profile={DEFAULT_CLIMBER}
+          sessionStamp=""
+          initialPlan={null}
+          initialBetaIndex={0}
+          onEditClimber={() => {}}
+          onPlayback={() => {}}
+          onPlanSaved={onPlanSaved}
+          client={client}
+        />,
+      )
+      click('Find beta')
+      s.change(view.rerender, view.unmount, client, onPlanSaved)
+      expect(calls[0].signal?.aborted, s.name).toBe(true)
+      await act(async () => {
+        calls[0].resolve(plan)
+      })
+      expect(onPlanSaved, s.name).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('invalidates a pending plan on a name-only profile change without saving the old profile', async () => {
+    const { client, calls } = deferredClient()
+    const saved: { name: string; stamp: string }[] = []
+    const original = { ...DEFAULT_CLIMBER, name: 'Alex' }
+    const renamed = { ...DEFAULT_CLIMBER, name: 'Sam' }
+    expect(planStamp(route, original)).toBe(planStamp(route, renamed))
+
+    const renderWith = (profile: typeof DEFAULT_CLIMBER) => (
+      <BetaPanel
+        route={route}
+        profile={profile}
+        sessionStamp=""
+        initialPlan={null}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={() => {}}
+        onPlanSaved={(_res, _idx, stamp) => saved.push({ name: profile.name, stamp })}
+        client={client}
+      />
+    )
+
+    const view = render(renderWith(original))
+    click('Find beta')
+    expect(screen.getByRole('status')).toHaveTextContent('Planning beta…')
+
+    view.rerender(renderWith(renamed))
+    expect(calls[0].signal?.aborted).toBe(true)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel beta planning' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Find beta' })).toBeEnabled()
+
+    await act(async () => {
+      calls[0].resolve(plan)
+    })
+    expect(saved).toEqual([])
+  })
+
+  it('clears planning state on invalidation so edit then undo does not show a perpetual spinner', async () => {
+    const { client, calls } = deferredClient()
+    const onPlanSaved = vi.fn()
+    const edited = setWall(route, { angleDeg: 25 })
+
+    const renderWith = (current: Route) => (
+      <BetaPanel
+        route={current}
+        profile={DEFAULT_CLIMBER}
+        sessionStamp=""
+        initialPlan={null}
+        initialBetaIndex={0}
+        onEditClimber={() => {}}
+        onPlayback={() => {}}
+        onPlanSaved={onPlanSaved}
+        client={client}
+      />
+    )
+
+    const view = render(renderWith(route))
+    click('Find beta')
+    expect(screen.getByRole('status')).toHaveTextContent('Planning beta…')
+
+    view.rerender(renderWith(edited))
+    expect(calls[0].signal?.aborted).toBe(true)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    // Undo back to the exact original route.
+    view.rerender(renderWith(route))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel beta planning' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Find beta' })).toBeEnabled()
+
+    await act(async () => {
+      calls[0].resolve(plan)
+    })
+    expect(onPlanSaved).not.toHaveBeenCalled()
+  })
+
+  it('uses planClient instead of calling planBeta directly outside src/planner', () => {
+    const sources = import.meta.glob<string>('../**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true })
+    const app = Object.entries(sources).filter(([path]) => !/\.test\.tsx?$/.test(path) && !path.startsWith('../planner/'))
+    const directCalls = app.filter(([, text]) => /\bplanBeta\s*\(/.test(text)).map(([path]) => path)
+    expect(directCalls).toEqual([])
   })
 })
 

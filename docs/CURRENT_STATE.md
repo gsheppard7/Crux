@@ -16,7 +16,7 @@ Added 2026-12-26 from reading the code at `cd3bebe`, and updated the same way on
 | 3D view (C-012) | Retired on 2026-12-28. The route and beta view is 2D only | The unused `@react-three/drei` and `@react-three/fiber` packages are still installed. `three` is used by one test |
 | iPhone app | Unsigned Swift host with bundled web files. It builds for the simulator | Running it in a simulator, device tests, App Store work. See [IOS.md](IOS.md) |
 
-Planning still freezes the page (problem 8, C-006).
+Interactive beta planning now has a module worker client (`src/planner/planner.worker.ts`, `src/planner/planClient.ts`) with cancel, newest-request-wins, stale-result rejection, and main-thread fallback (C-006, written, not yet run). `npm run check`, `solvePose` profiling, the 100 ms main-thread target, and the 60-hold < 4 s target are not yet run or measured.
 
 ## Summary
 

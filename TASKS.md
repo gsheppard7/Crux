@@ -11,7 +11,7 @@ Statuses: `READY`, `IN_PROGRESS`, `BLOCKED`, `REVIEW`, `DONE`. Complexity is rel
 | C-003 | Claude | P0 | DONE | C-001 | M | Data safety and stale-plan fixes |
 | C-004 | Claude | P0 | DONE | C-002 | M | More reach or flexibility must not break a climb |
 | C-005 | Claude | P1 | IN_PROGRESS | C-002 | M | Continuous limb motion, one body geometry. Written: phases of a move, the same motion in posts. Check passed on `77add65`. Left: watching both samples, comparison with real climbers |
-| C-006 | Claude | P1 | READY | C-002 | M | Planner in a Web Worker |
+| C-006 | Mr. Meeseeks (Gemini, this mission only) | P1 | REVIEW | C-002 | M | Planner in a Web Worker. Written, not run |
 | C-007 | Claude | P1 | IN_PROGRESS | C-003 | L | Mobile-first shell. Written: four-step studio, drafts, several routes per photo, two-page video posts, replay in posts. Check and simulator build passed on `77add65`. Left: screenshots at 390x844, running it in a simulator and on an iPhone |
 | C-008 | Claude | P1 | IN_PROGRESS | C-007, G-003 | M | Detection review UI. Written: one-tap corrections with outlines, detection in a worker, a chooser for overlapping holds, stepping through uncertain holds. Check passed on `77add65`. Left: timing a typical correction on a phone |
 | C-009 | Claude | P1 | BLOCKED | C-007 | S | PWA and static deploy |

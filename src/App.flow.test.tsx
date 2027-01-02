@@ -9,6 +9,7 @@ import { listClimbs, loadClimb } from './lib/library'
 import { listVideoIds, loadVideo } from './media/videoStore'
 import { betasFromSession } from './model/session'
 import { buildContext } from './planner/context'
+import { createPlanHandler, type PlanAnswer, type PlanMessage } from './planner/planner.worker'
 import { planBeta } from './planner/search'
 import { LIMBS } from './planner/types'
 import { sampleRoutes } from './samples/sampleRoutes'
@@ -80,11 +81,48 @@ class DecodedImage {
   }
 }
 
+const clone = globalThis.structuredClone
+
 let workerFails = false
 class DetectWorker extends InProcessWorker {
   override postMessage(message: DetectMessage, transfer?: Transferable[]) {
     if (workerFails && message.kind === 'detect') this.crash()
     else super.postMessage(message, transfer)
+  }
+}
+/** Runs the real planner worker code in the same thread, cloning messages like a browser. */
+class PlanWorker {
+  onmessage: ((e: { data: PlanAnswer }) => void) | null = null
+  onerror: ((e: { preventDefault: () => void }) => void) | null = null
+  onmessageerror: (() => void) | null = null
+  terminated = false
+  private readonly handle = createPlanHandler((answer) => this.answer(clone(answer)))
+
+  constructor() {
+    this.answer({ kind: 'ready' })
+  }
+
+  postMessage(message: PlanMessage) {
+    const copy = clone(message)
+    setTimeout(() => {
+      if (!this.terminated) this.handle(copy)
+    }, 0)
+  }
+
+  terminate() {
+    this.terminated = true
+  }
+
+  private answer(data: PlanAnswer) {
+    setTimeout(() => {
+      if (!this.terminated) this.onmessage?.({ data })
+    }, 0)
+  }
+}
+/** Routes each module worker URL to the matching in-process worker so InProcessWorker.started tracks detection workers only. */
+class AppWorker {
+  constructor(url: string | URL) {
+    return (String(url).includes('planner.worker') ? new PlanWorker() : new DetectWorker()) as unknown as AppWorker
   }
 }
 /** How many times a worker was asked for this. */
@@ -153,7 +191,7 @@ const chooseVideo = () =>
 beforeEach(async () => {
   workerFails = false
   stubMediaQueries(['max-width', 'coarse'])
-  vi.stubGlobal('Worker', DetectWorker)
+  vi.stubGlobal('Worker', AppWorker)
   vi.stubGlobal('Image', DecodedImage)
   vi.stubGlobal('structuredClone', cloneSharingBlobs)
   stubVideoDecoder()

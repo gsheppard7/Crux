@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { moveDurations } from '../avatar/timing'
 import { formatFeetInches, type ClimberProfile } from '../climber/profile'
 import { buildContext } from '../planner/context'
-import { planBeta, type PlanOptions } from '../planner/search'
+import { planClient, type PlanClient } from '../planner/planClient'
+import type { PlanBetaOptions } from '../planner/search'
 import { planStamp } from '../planner/stamp'
 import type { Beta, BetaStep, PlanResult } from '../planner/types'
 import type { Route } from '../model/schema'
@@ -18,6 +19,14 @@ export interface BetaPlayback {
   ctx: ReturnType<typeof buildContext> | null
 }
 
+function profileSignature(profile: ClimberProfile): string {
+  return JSON.stringify(
+    Object.entries(profile)
+      .filter(([, value]) => value !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1)),
+  )
+}
+
 /** The Beta step's controls: find, play and step. The rest is in a sheet. */
 export function BetaPanel({
   route,
@@ -31,6 +40,7 @@ export function BetaPanel({
   visible = true,
   sheetHidden = false,
   onSheetOpen,
+  client = planClient,
 }: {
   /** False while another step or tab is open. Playback then waits. */
   visible?: boolean
@@ -38,6 +48,8 @@ export function BetaPanel({
   sheetHidden?: boolean
   /** Called when the user opens the details. */
   onSheetOpen?: () => void
+  /** Override for tests; defaults to the shared worker client. */
+  client?: PlanClient
   route: Route
   profile: ClimberProfile
   /** When the parent loads a saved climb, pass `route.session?.stamp` to restore plan state. */
@@ -49,42 +61,127 @@ export function BetaPanel({
   onPlanSaved: (plan: PlanResult, betaIndex: number, stamp: string) => void
 }) {
   const [result, setResult] = useState<PlanResult | null>(initialPlan)
-  const [busy, setBusy] = useState(false)
+  const [planningKey, setPlanningKey] = useState<string | null>(null)
+  const [planError, setPlanError] = useState<{ key: string; message: string } | null>(null)
   const [betaIndex, setBetaIndex] = useState(initialBetaIndex)
   const [speed, setSpeed] = useState(1)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [savedStamp, setSavedStamp] = useState(sessionStamp)
   const stamp = useMemo(() => planStamp(route, profile), [route, profile])
+  const profileKey = useMemo(() => profileSignature(profile), [profile])
+  const requestKey = JSON.stringify([route.id, stamp, profileKey])
+  if (planningKey !== null && planningKey !== requestKey) setPlanningKey(null)
+  if (planError !== null && planError.key !== requestKey) setPlanError(null)
+  const busy = planningKey === requestKey
+  const error = planError?.key === requestKey ? planError.message : null
+  const activeRef = useRef<{
+    id: number
+    controller: AbortController
+    routeId: string
+    stamp: string
+    profileKey: string
+  } | null>(null)
+  const requestSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+  const latestRef = useRef({ routeId: route.id, stamp, profileKey })
   const betas = result?.ok ? result.betas : result?.partial ? [result.partial] : []
   const beta = betas[Math.min(betaIndex, Math.max(0, betas.length - 1))] ?? null
   const stale = result !== null && savedStamp !== stamp
 
-  const run = (opts?: PlanOptions) => {
-    setBusy(true)
-    window.setTimeout(() => {
-      try {
-        const res = planBeta(route, profile, opts)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      activeRef.current?.controller.abort()
+      activeRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    latestRef.current = { routeId: route.id, stamp, profileKey }
+    const active = activeRef.current
+    if (active && (active.routeId !== route.id || active.stamp !== stamp || active.profileKey !== profileKey)) {
+      active.controller.abort()
+      activeRef.current = null
+    }
+  }, [route.id, stamp, profileKey])
+
+  const cancel = () => {
+    activeRef.current?.controller.abort()
+    activeRef.current = null
+    setPlanningKey(null)
+    setPlanError(null)
+  }
+
+  const run = (opts?: PlanBetaOptions) => {
+    activeRef.current?.controller.abort()
+    const controller = new AbortController()
+    const requestId = ++requestSeqRef.current
+    const requestRouteId = route.id
+    const requestStamp = stamp
+    const requestProfileKey = profileKey
+    const key = requestKey
+    activeRef.current = { id: requestId, controller, routeId: requestRouteId, stamp: requestStamp, profileKey: requestProfileKey }
+    setPlanError(null)
+    setPlanningKey(key)
+    void client
+      .plan(route, profile, opts, controller.signal)
+      .then((res) => {
+        if (!mountedRef.current || activeRef.current?.id !== requestId) return
+        if (
+          latestRef.current.routeId !== requestRouteId ||
+          latestRef.current.stamp !== requestStamp ||
+          latestRef.current.profileKey !== requestProfileKey
+        )
+          return
+        activeRef.current = null
+        setPlanningKey(null)
+        setPlanError(null)
         setResult(res)
         setBetaIndex(0)
-        setSavedStamp(stamp)
-        onPlanSaved(res, 0, stamp)
-      } finally {
-        setBusy(false)
-      }
-    }, 20)
+        setSavedStamp(requestStamp)
+        onPlanSaved(res, 0, requestStamp)
+      })
+      .catch((e) => {
+        if (!mountedRef.current || activeRef.current?.id !== requestId) return
+        if (controller.signal.aborted) return
+        if (
+          latestRef.current.routeId !== requestRouteId ||
+          latestRef.current.stamp !== requestStamp ||
+          latestRef.current.profileKey !== requestProfileKey
+        )
+          return
+        activeRef.current = null
+        setPlanningKey(null)
+        setPlanError({ key, message: e instanceof Error ? e.message : 'Could not plan a beta.' })
+      })
   }
 
   const hasHolds = route.holds.some((h) => h.inRoute)
-  const find = (
-    <BarButton primary={!result || stale} disabled={busy || !hasHolds} onClick={() => run()}>
-      {busy ? 'Working…' : 'Find beta'}
+  const find = busy ? (
+    <BarButton label="Cancel beta planning" onClick={cancel}>
+      Cancel
+    </BarButton>
+  ) : (
+    <BarButton primary={!result || stale} disabled={!hasHolds} onClick={() => run()}>
+      Find beta
     </BarButton>
   )
 
   if (!result) {
     return (
       <>
-        {!hasHolds && !sheetHidden && (
+        {busy && !sheetHidden && (
+          <div role="status" aria-live="polite" className="studio-panel px-4 py-2.5 text-sm text-stone-200">
+            Planning beta…
+          </div>
+        )}
+        {!busy && error && !sheetHidden && (
+          <div role="alert" className="studio-panel px-4 py-2.5 text-sm text-rose-100">
+            {error}
+          </div>
+        )}
+        {!busy && !error && !hasHolds && !sheetHidden && (
           <div className="studio-panel px-4 py-2.5 text-sm text-stone-300">There are no holds in the route yet. Tap some in the Holds step first.</div>
         )}
         <StepBar label="Beta controls">
@@ -98,6 +195,8 @@ export function BetaPanel({
     <BetaResult
       key={`${beta?.id ?? 'none'}-${sessionStamp}`}
       find={find}
+      planning={busy}
+      planError={error}
       result={result}
       betas={betas}
       beta={beta}
@@ -126,6 +225,8 @@ export function BetaPanel({
 
 function BetaResult({
   find,
+  planning,
+  planError,
   result,
   betas,
   beta,
@@ -144,6 +245,8 @@ function BetaResult({
   onPlayback,
 }: {
   find: ReactNode
+  planning: boolean
+  planError: string | null
   detailsOpen: boolean
   setDetailsOpen: (open: boolean) => void
   visible: boolean
@@ -191,6 +294,16 @@ function BetaResult({
     <>
     {/* What is playing now, in a strip that covers little of the photo. */}
     <div role="group" aria-label="Beta player" hidden={sheetHidden || detailsOpen} className="studio-panel px-4 pt-2.5 pb-2 text-sm">
+      {planning && (
+        <p role="status" aria-live="polite" className="text-amber-300">
+          Planning beta…
+        </p>
+      )}
+      {planError && (
+        <p role="alert" className="text-rose-100">
+          {planError}
+        </p>
+      )}
       {stale && <p className="text-orange-200">Route or climber changed — re-run to refresh. The climber is hidden until then.</p>}
       {!result.ok && <p className="font-medium text-rose-100">{result.reason}</p>}
       {beta && (

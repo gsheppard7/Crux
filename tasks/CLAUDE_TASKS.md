@@ -138,11 +138,13 @@ Status lives in [TASKS.md](../TASKS.md). Line numbers refer to commit `d3f8aa1`;
 
 ## C-006: Planner in a Web Worker
 - **Priority / complexity:** P1 / M. **Depends on:** C-002.
+- **Reassignment:** reassigned to Mr. Meeseeks (Gemini) for this mission only. Ownership of all other tasks is unchanged.
 - **Objective:** the page stays responsive while planning.
 - **Files:** new `src/planner/planner.worker.ts`, new `src/planner/planClient.ts`, `src/components/BetaPanel.tsx:50` (`run`).
 - **Steps:** send route (without the photo) and profile to a module worker. Support cancel and "newest request wins". Fall back to a direct call where workers are unavailable. Then profile `solvePose`.
 - **Acceptance:** no main-thread task over 100 ms while planning. The 60-hold synthetic route finishes in under 4 s on the development Mac (it hit the 8 s limit in the audit).
 - **Tests:** client protocol with a fake worker; same result as a direct call.
+- **Result (2026-12-31):** written, **not run** (shell commands are blocked in this environment). Added `src/planner/planner.worker.ts` (handler guarded by `typeof document === 'undefined'`), `src/planner/planClient.ts` (lazy module worker matching `detectClient.ts`, strips `route.image.dataUrl` and `route.session`, abort/newest-request-wins, 4 s start / 20 s answer timeouts, fallback to direct `planBeta` on unavailable/silent/failing/crashed workers), and updated `src/components/BetaPanel.tsx` to use `planClient` with `Planning beta…` status, `Cancel beta planning` button (`>=44 px` via `BarButton`), error alert, and stale-result rejection for edited routes, different climbs, changed profiles, and unmounted views. Planner output, scoring, determinism, saved formats, and time limits are unchanged. Tests added in `src/planner/planClient.test.ts` and `src/components/BetaPanel.test.tsx` (including a source check that no app file outside `src/planner/` calls `planBeta` directly). **Not measured / not run:** `npm run check`, `solvePose` profiling (left untouched in `src/planner/body.ts` because it could not be profiled or verified here), no main-thread task > 100 ms, and 60-hold synthetic route < 4 s.
 
 ## C-007: Mobile-first shell
 - **Priority / complexity:** P1 / L. **Depends on:** C-003.

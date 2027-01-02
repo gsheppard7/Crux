@@ -67,6 +67,7 @@ The simulator uses the Mac's network, so disconnect the Mac to test offline use.
 - JSON exports are handed to the iOS share sheet.
 - Videos play inside the page (`allowsInlineMediaPlayback`), and only sound needs a tap to start (`mediaTypesRequiringUserActionForPlayback = .audio`). The navigation rules refuse to open a blob as a page. They should not affect a blob used by a video inside the page. `testLoadsMetadataOfABlobVideo` checks this in a simulator; it has no recorded run.
 - Hold detection runs in a module worker loaded from `crux://app`. Whether WKWebView starts one from a custom scheme is **not proven on a device**. If it does not start within 4 seconds or fails, the same code runs on the main thread. The answer is the same, but the screen does not respond while it works.
+- Beta planning uses the same module worker pattern (`planner.worker.ts` via `planClient.ts`) loaded from `crux://app`, sending the route without its photo or saved session. It falls back to direct `planBeta` if the worker is unavailable, does not start within 4 seconds, times out waiting for an answer, fails or crashes. Whether WKWebView starts it under `crux://app` is **not proven on a device**.
 - The page sets `viewport-fit=cover` and handles safe areas in CSS (`src/index.css`). The host adds no insets of its own.
 - If the web process stops, a retry screen reloads the page.
 
@@ -113,7 +114,7 @@ Everything is in the web view's persistent storage, inside the app's own contain
 
 ## Known limits
 
-- Planning freezes the screen for up to about 8 seconds, its time limit (C-006). It ran for 1.7 s on the samples on the development Mac; there is no iPhone figure. If a slower phone reaches the limit, it can return a different beta from the Mac.
+- Interactive planning is now wired through a module worker (C-006, written, not yet run). On a main-thread fallback it can still freeze the screen for up to about 8 seconds, its time limit. It ran for 1.7 s on the samples on the development Mac; there is no iPhone figure, and the 100 ms main-thread / 60-hold < 4 s targets are not yet measured. If a slower phone reaches the limit, it can return a different beta from the Mac.
 - Beta is an estimate. It does not show that a move is safe or possible.
 - Detection finds 65.9% of the labeled holds on 19 real photos, and 52.2% of what it reports is a hold. On the held-out gym (two photos, 128 labels) these are 73.4% and 77.7%. It takes about 0.2 s per photo on the development Mac; **there is no iPhone figure**. Expect to correct holds. See [tools/cv/README.md](../tools/cv/README.md).
 - The route and beta view is 2D only, so depth is not shown.
